@@ -104,7 +104,7 @@ class LuaSourceChangeTracker(
         if (!state.needsCheck(epoch)) return state.drift()
         val moved =
             try {
-                lookups.any { answerOf(it.key, epoch).fingerprint != it.fingerprint }
+                lookups.any { answerOf(it.key, epoch).fileIds != it.fileIds }
             } catch (_: IndexNotReadyException) {
                 return state.drift() + DUMB_OFFSET
             } catch (_: ServiceNotReadyException) {
@@ -150,7 +150,7 @@ class LuaSourceChangeTracker(
         lookups.map { lookup ->
             val answer = answerOf(lookup.key, epoch)
             sources.addAll(answer.urls)
-            LuaIndexLookup(lookup.key, answer.fingerprint)
+            LuaIndexLookup(lookup.key, answer.fileIds)
         }
 
     private fun indexStamps(): LongArray =

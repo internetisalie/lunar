@@ -37,22 +37,25 @@ data class LuaLookupKey(
     val key: String,
 )
 
-/** The files that answered a [LuaLookupKey]: a fingerprint of the set, and their URLs. */
+/**
+ * The files that answered a [LuaLookupKey]: their ids, sorted, and their URLs. The ids are compared
+ * exactly, not hashed, so two different answers never compare equal (BUG-125).
+ */
 data class LuaLookupAnswer(
-    val fingerprint: Int,
+    val fileIds: List<Int>,
     val urls: List<String>,
 )
 
-/** A lookup a build made, with the fingerprint of the answer it saw. */
+/** A lookup a build made, with the answering file ids it saw. */
 data class LuaIndexLookup(
     val key: LuaLookupKey,
-    val fingerprint: Int,
+    val fileIds: List<Int>,
 )
 
 /**
  * MAINT-69 design §3.1 — answers a [LuaLookupKey] with the set of files that hold the key.
  *
- * Only which files answer is fingerprinted: what an answering file says is covered by its URL,
+ * Only which files answer is recorded: what an answering file says is covered by its URL,
  * which the recorder adds to the frame as a source (design §3.2). Runs in a read action; in dumb
  * mode the index queries throw `IndexNotReadyException`, which the callers handle.
  */
@@ -101,8 +104,7 @@ object LuaIndexLookups {
     private fun answerOf(files: Iterator<VirtualFile>): LuaLookupAnswer {
         val answering = mutableListOf<VirtualFile>()
         files.forEach { answering.add(it) }
-        val fingerprint = answering.map { fileIdOf(it) }.sorted().hashCode()
-        return LuaLookupAnswer(fingerprint, answering.map { it.url })
+        return LuaLookupAnswer(answering.map { fileIdOf(it) }.sorted(), answering.map { it.url })
     }
 
     private fun fileIdOf(file: VirtualFile): Int = (file as? VirtualFileWithId)?.id ?: file.url.hashCode()

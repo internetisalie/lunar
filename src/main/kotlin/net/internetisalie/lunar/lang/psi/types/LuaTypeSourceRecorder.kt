@@ -211,7 +211,7 @@ object LuaTypeSourceRecorder {
         val tracker = LuaSourceChangeTracker.getInstance(targetProject)
         val epoch = tracker.currentEpoch() ?: return
         val answer = tracker.answerOf(lookupKey, epoch)
-        val lookup = LuaIndexLookup(lookupKey, answer.fingerprint)
+        val lookup = LuaIndexLookup(lookupKey, answer.fileIds)
         stack.forEach { it.lookups.add(lookup) }
         report(answer.urls)
     }
