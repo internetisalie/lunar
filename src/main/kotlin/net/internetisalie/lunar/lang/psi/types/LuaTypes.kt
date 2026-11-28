@@ -345,6 +345,7 @@ class LuaTypesSnapshot(
             if (LuaTypeSourceRecorder.depth() > 0) {
                 LuaTypeSourceRecorder.reportWarmSnapshot(psiFile, cachedTypes)
             }
+            LuaSnapshotRetention.getInstance(psiFile.project).retain(psiFile)
             return cachedTypes
         }
 

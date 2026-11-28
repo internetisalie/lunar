@@ -153,7 +153,6 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-95 | A member call whose name has two untagged declarations (`foo.bar` on a global and on a local table in another file) resolves to one target or to none, depending on which tests the run selects | todo | S | — | found by MAINT-56 TC-8 (DR-14) | ✓ |
 | BUG-101 | The package browser runs a downloaded rockspec in a Lua interpreter whenever its fields are built from locals or concatenation; the literal reader should follow them | todo | S | — | — | ✓ |
 | BUG-104 | Type checking stops after 5 s of wall-clock time, so a large file's findings depend on machine speed | todo | S | — | MAINT-63 digest gates on luals | ✓ |
-| BUG-105 | Type snapshots of library files are lost when their `PsiFile` is garbage-collected, so an edit elsewhere rebuilds them | todo | M | MAINT-63 *(done)* | v0.21.21 goal 1 (edit misses) | ✓ |
 | BUG-106 | One call in the luacheck type audit resolves its callee in some runs and not in others | todo | S | — | MAINT-63 TC 11 compares around it | ✓ |
 | BUG-107 | The corpus sweep's highlight failure names its file and exception only in test stdout, which CI does not keep; a CI-only zerobrane failure could not be identified | todo | S | — | one CI flake on PR 252, green on re-run and on the builder | ✓ |
 | BUG-113 | An `io.open` file is judged incompatible with the `{ seek = fun(p, p) }` demand its own `:seek` call creates (luarocks `zip.lua`) | todo | S | — | found gating BUG-97 part 2; a hidden hypothesis today | ✓ |

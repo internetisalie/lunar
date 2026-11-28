@@ -590,6 +590,8 @@
     <!-- MAINT-63: per-source change counters for unpinned type snapshots -->
     <projectService serviceImplementation="net.internetisalie.lunar.lang.psi.types.LuaSourceChangeTracker"/>
     <psi.treeChangePreprocessor implementation="net.internetisalie.lunar.lang.psi.types.LuaSourceChangePreprocessor"/>
+    <!-- BUG-105: keeps recently read files' type snapshots past an ordinary GC -->
+    <projectService serviceImplementation="net.internetisalie.lunar.lang.psi.types.LuaSnapshotRetention"/>
 
     <applicationConfigurable
             parentId="language"

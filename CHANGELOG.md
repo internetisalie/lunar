@@ -2,6 +2,11 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **Type information for files you are not editing survives memory clean-up** (BUG-105). Lunar
+  kept each file's type analysis only for as long as the IDE kept the file itself loaded, and the IDE
+  unloads files no editor shows at every garbage collection. An edit elsewhere then re-analysed them
+  from scratch, although nothing they depend on had changed. Lunar now keeps the 256 most recently
+  analysed files loaded, releasing them first if memory runs short.
 - **A file's type findings no longer depend on the order the checker reaches its code** (BUG-114). The
   checker judged each value against each use once, against whatever it had worked out by then, and
   kept the verdict, so the same file could get different findings, messages and severities depending
