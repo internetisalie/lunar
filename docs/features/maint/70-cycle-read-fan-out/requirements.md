@@ -1,0 +1,34 @@
+---
+id: "MAINT-70"
+title: "70: Edit Fan-Out Through Cycle Reads"
+type: "feature"
+status: "todo"
+priority: "high"
+parent_id: "MAINT"
+folders:
+  - "[[features/maint/requirements|maint]]"
+---
+
+# MAINT-70: Edit Fan-Out Through Cycle Reads
+
+## Overview
+A snapshot built while another file's build is in progress on the same thread (a `require` cycle
+through the edited file) holds that build's frame as pending, and its tracker follows everything the
+pending build consumes. An edit to any of those files rebuilds the reader, whether or not what it
+read changed. This is factoryplanner's edit fan-out, which [[MAINT-67]]'s door reads do not reach.
+
+Goal (v0.21.22): every type-corpus file's snapshot builds in under 250 ms, cold and after an edit.
+
+## Evidence
+[[MAINT-67]] risks-and-gaps DR-02: with every source but the file's own frozen (*ubAll*),
+factoryplanner has 21 edit misses; with only declared-type and settled-read sources frozen
+(*ubBoth*) it has 66, against 76 to 78 at the base. The attribution probe puts 1081 of 2309 foreign rebuilds on reads of a
+build still in progress. Re-verifying such a read needs the answer to be independent of which
+module started the cycle, which is [[MAINT-66]].
+
+It holds the 62 factoryplanner passes of [[MAINT-61]]'s
+[files over target](../61-own-build-cost/files-over-target.md), filed there before this split.
+
+## Dependencies
+[[MAINT-66]] (root-independent answers inside `require` cycles); [[MAINT-67]] (the door-read
+tracker this would extend).

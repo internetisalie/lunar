@@ -14,7 +14,7 @@ Every pass that this item's two change sweeps (`change-sweep1`, `change-sweep2`,
 parentheses when that sweep filed it elsewhere. *Hub* is `own` when the file's own build reached
 250 ms, else the dominant dependency the sweep named. *Item* is decided from the member and the hub alone:
 
-1. a factoryplanner pass is MAINT-67;
+1. a factoryplanner pass is MAINT-70;
 2. a pass whose member and hub are listed below is MAINT-68;
 3. any other pass is MAINT-61.
 
@@ -77,68 +77,68 @@ prints MAINT-61 for all of them (Gap 2.2).
 | druid | `druid/extended/swipe.lua` | edit-250 | 580 ms | 681 ms | `druid/component.lua` | MAINT-68 |
 | druid | `druid/extended/timer.lua` | edit-250 | 639 ms | 515 ms | own | MAINT-61 |
 | druid | `druid/system/druid_instance.lua` | edit-250 | timeout | timeout | `druid/base/button.lua` | MAINT-61 |
-| factoryplanner | `modfiles/backend/calculation/LUDecomposition.lua` | cold-250 | 3132 ms | 3223 ms | `modfiles/backend/data/Machine.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/calculation/LUDecomposition.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/calculation/SimplexTableau.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/calculation/gaussian_engine.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/calculation/sequential_engine.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/calculation/simplex_engine.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/calculation/solver.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/calculation/solver_util.lua` | edit-250 | timeout | timeout | `modfiles/backend/data/Machine.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/calculation/structures.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/Beacon.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/District.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/DistrictItemSet.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/Factory.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/Floor.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/Fuel.lua` | edit-250 | timeout | timeout (MAINT-63) | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/Line.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/Machine.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/Module.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/ModuleSet.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/Object.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/Recipe.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/data/SimpleItem.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/handlers/defaults.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/handlers/generator_util.lua` | edit-250 | timeout | timeout (MAINT-63) | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/handlers/integrator.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/handlers/interface.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/handlers/loader.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/init.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/migrations/migration_2_0_2.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/migrations/migration_2_0_41.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/migrations/migration_2_0_45.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/migrations/migration_2_1_17.lua` | edit-250 | timeout | timeout (MAINT-63) | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/backend/migrations/migrator.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/control.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/base/calculator_dialog.lua` | edit-250 | timeout | timeout | `modfiles/backend/data/Machine.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/base/compact_dialog.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/base/main_dialog.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/base/modal_dialog.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/components/item_highlights.lua` | edit-250 | timeout | timeout | `modfiles/backend/data/Machine.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/components/item_views.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/components/module_configurator.lua` | edit-250 | timeout | timeout (MAINT-63) | `modfiles/backend/data/Machine.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/dialogs/beacon_dialog.lua` | edit-250 | timeout | timeout | `modfiles/backend/data/Machine.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/event_handler.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/main/district_list.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/main/districts_box.lua` | edit-250 | timeout | timeout | `modfiles/backend/data/Machine.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/main/factory_list.lua` | edit-250 | 636 ms | timeout | `modfiles/backend/data/Line.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/main/item_boxes.lua` | edit-250 | pass | 792 ms | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/ui/main/production_box.lua` | edit-250 | pass | timeout | `modfiles/backend/data/Machine.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/availability.lua` | edit-250 | pass | timeout | `modfiles/backend/data/Machine.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/clipboard.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/context.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/cursor.lua` | edit-250 | timeout (MAINT-63) | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/dictionary.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/effects.lua` | edit-250 | timeout | timeout (MAINT-63) | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/format.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/globals.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/gui.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/lib.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/nth_tick.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/porter.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/preferences.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
-| factoryplanner | `modfiles/util/temperature.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-67 |
+| factoryplanner | `modfiles/backend/calculation/LUDecomposition.lua` | cold-250 | 3132 ms | 3223 ms | `modfiles/backend/data/Machine.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/calculation/LUDecomposition.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/calculation/SimplexTableau.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/calculation/gaussian_engine.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/calculation/sequential_engine.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/calculation/simplex_engine.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/calculation/solver.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/calculation/solver_util.lua` | edit-250 | timeout | timeout | `modfiles/backend/data/Machine.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/calculation/structures.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/Beacon.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/District.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/DistrictItemSet.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/Factory.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/Floor.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/Fuel.lua` | edit-250 | timeout | timeout (MAINT-63) | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/Line.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/Machine.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/Module.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/ModuleSet.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/Object.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/Recipe.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/data/SimpleItem.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/handlers/defaults.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/handlers/generator_util.lua` | edit-250 | timeout | timeout (MAINT-63) | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/handlers/integrator.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/handlers/interface.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/handlers/loader.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/init.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/migrations/migration_2_0_2.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/migrations/migration_2_0_41.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/migrations/migration_2_0_45.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/migrations/migration_2_1_17.lua` | edit-250 | timeout | timeout (MAINT-63) | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/backend/migrations/migrator.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/control.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/base/calculator_dialog.lua` | edit-250 | timeout | timeout | `modfiles/backend/data/Machine.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/base/compact_dialog.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/base/main_dialog.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/base/modal_dialog.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/components/item_highlights.lua` | edit-250 | timeout | timeout | `modfiles/backend/data/Machine.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/components/item_views.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/components/module_configurator.lua` | edit-250 | timeout | timeout (MAINT-63) | `modfiles/backend/data/Machine.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/dialogs/beacon_dialog.lua` | edit-250 | timeout | timeout | `modfiles/backend/data/Machine.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/event_handler.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/main/district_list.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/main/districts_box.lua` | edit-250 | timeout | timeout | `modfiles/backend/data/Machine.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/main/factory_list.lua` | edit-250 | 636 ms | timeout | `modfiles/backend/data/Line.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/main/item_boxes.lua` | edit-250 | pass | 792 ms | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/ui/main/production_box.lua` | edit-250 | pass | timeout | `modfiles/backend/data/Machine.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/availability.lua` | edit-250 | pass | timeout | `modfiles/backend/data/Machine.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/clipboard.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/context.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/cursor.lua` | edit-250 | timeout (MAINT-63) | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/dictionary.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/effects.lua` | edit-250 | timeout | timeout (MAINT-63) | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/format.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/globals.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/gui.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/lib.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/nth_tick.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/porter.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/preferences.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
+| factoryplanner | `modfiles/util/temperature.lua` | edit-250 | timeout | timeout | `modfiles/backend/handlers/generator.lua` | MAINT-70 |
 | gitsigns | `lua/gitsigns/diff_int.lua` | cold-250 | 567 ms | 481 ms | `definitions:uv/_meta.lua` | MAINT-61 |
 | gitsigns | `lua/gitsigns/diff_int.lua` | edit-250 | pass | 575 ms | `definitions:uv/_meta.lua` | MAINT-61 |
 | kong | `kong/clustering/compat/checkers.lua` | cold-250 | 312 ms | pass | `definitions:openresty-17f581b2e6f2d3a30ab0e6564eb2eb40426db6b5/ngx.lua` | MAINT-61 |
