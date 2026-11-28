@@ -2,7 +2,7 @@
 id: "MAINT-69"
 title: "69: Index Stamps Invalidate Every Snapshot"
 type: "feature"
-status: "planned"
+status: "done"
 priority: "high"
 parent_id: "MAINT"
 folders:
@@ -54,10 +54,10 @@ load-bearing*), so the last row is not the expected landing of the two together.
 
 | ID | Requirement | Priority | Status | Description |
 |----|-------------|----------|--------|-------------|
-| MAINT-69-01 | **An edit that changes no looked-up answer keeps the snapshot** | M | Not Implemented | After an edit to file F, a cached unpinned snapshot that did not record F stays valid when no index lookup it recorded has a different answer, even when index modification stamps moved. |
-| MAINT-69-02 | **No stale snapshot** | M | Not Implemented | An unpinned snapshot is rebuilt when an index lookup it recorded (design §2.4) answers differently, when a file in such an answer changes (design §2.4, *The choke point*), and in every case MAINT-63's tests cover: its recorded sources, file-less events, dumb mode and an unavailable index. |
-| MAINT-69-03 | **Fewer edit misses on the four measured members** | M | Not Implemented | The MAINT-60 sweep of luals, factoryplanner, druid and opensmce with the function-body edit: the higher edit-miss count of two sweeps at this item's commit is at least 5 below the lower count of two sweeps at the base commit. Margin and measured counts: risks DR-03. |
-| MAINT-69-04 | **Checking is cheap** | S | Not Implemented | The higher cold-miss count of the same two sweeps at this item's commit is at most the lower base cold-miss count plus 6. Measured counts: risks DR-03. |
+| MAINT-69-01 | **An edit that changes no looked-up answer keeps the snapshot** | M | Full | After an edit to file F, a cached unpinned snapshot that did not record F stays valid when no index lookup it recorded has a different answer, even when index modification stamps moved. |
+| MAINT-69-02 | **No stale snapshot** | M | Full | An unpinned snapshot is rebuilt when an index lookup it recorded (design §2.4) answers differently, when a file in such an answer changes (design §2.4, *The choke point*), and in every case MAINT-63's tests cover: its recorded sources, file-less events, dumb mode and an unavailable index. |
+| MAINT-69-03 | **Fewer edit misses on the four measured members** | M | Full | The MAINT-60 sweep of luals, factoryplanner, druid and opensmce with the function-body edit: the higher edit-miss count of two sweeps at this item's commit is at least 5 below the lower count of two sweeps at the base commit. Margin and measured counts: risks DR-03. |
+| MAINT-69-04 | **Checking is cheap** | S | Full | The higher cold-miss count of the same two sweeps at this item's commit is at most the lower base cold-miss count plus 6. Measured counts: risks DR-03. |
 
 ## Test Cases
 TC 1 to TC 6 and TC 9 to TC 11 are methods of `net.internetisalie.lunar.type.LuaIndexLookupTest` (design §2.6), and TC 12 of `LuaIndexLookupPinnedTest` (design §2.7): each
@@ -92,14 +92,14 @@ snapshot, "rebuilt" is `assertNotSame`.
 | 6 | `resolveCalleeDeclaration` drops `recordNameKeys` | TC 9, TC 11; MAINT-63 `mfield2` (risks DR-05) |
 | 7 | `LuaLookupState.checked` assigns `validatedEpoch` without the `epoch > validatedEpoch` test, or increments `drift` without `moved` | TC 6: the second call returns 2; or the fourth returns 2 |
 | 8 | `currentEpoch` catches nothing | `LuaTypesSnapshotCacheTest.testTargetSwitchInvalidatesSnapshot`, `StubGlobalSeedTypeTest.testTargetSwitchInvalidatesSeededSnapshot_DR_03b` (TC 7; risks DR-05) |
-| 9 | `reportLookup` drops `report(answer.urls)` | TC 9, TC 10, TC 11 (risks DR-07) |
+| 9 | `reportLookup` drops `report(answer.urls)` | TC 9, TC 10, TC 11, on their asserted `urls` premise only (risks DR-07) |
 | 10 | `lookupTerm` step 1 returns `state.drift()` without `DUMB_OFFSET` | TC 5: the count inside dumb mode is below `DUMB_OFFSET` (risks DR-05) |
 | 11 | `trackerFor` keeps `frame.lookups` as recorded instead of re-taking them (design §3.5 step 2) | TC 12: `s2` is not `s1` (risks DR-05) |
 
 ## Acceptance Criteria
-- [ ] TC 1 to TC 7 and TC 9 to TC 12 pass, and each mutation listed above with a red test turns it red.
-- [ ] TC 8 holds on the recorded sweeps.
-- [ ] `ktlintCheck` and the full unit suite pass.
+- [x] TC 1 to TC 7 and TC 9 to TC 12 pass, and each mutation listed above with a red test turns it red.
+- [x] TC 8 holds on the recorded sweeps.
+- [x] `ktlintCheck` and the full unit suite pass.
 
 ## Non-Functional Requirements
 - Every new method runs in a read action and holds no `Project`, `PsiFile` or `VirtualFile` in a

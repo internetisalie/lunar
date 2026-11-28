@@ -12,9 +12,11 @@ import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.DumbModeTestUtils
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import net.internetisalie.lunar.lang.psi.LuaNameRef
+import net.internetisalie.lunar.lang.psi.types.LuaLookupState
 import net.internetisalie.lunar.lang.psi.types.LuaSourceChangeTracker
 import net.internetisalie.lunar.lang.psi.types.LuaSourceSetTracker
 import net.internetisalie.lunar.lang.psi.types.LuaStampTotal
+import net.internetisalie.lunar.lang.psi.types.LuaTrackedSources
 import net.internetisalie.lunar.lang.psi.types.LuaTypeSourceRecorder
 import net.internetisalie.lunar.lang.psi.types.LuaTypes
 import net.internetisalie.lunar.lang.psi.types.LuaTypesSnapshot
@@ -197,7 +199,14 @@ class LuaSourceChangeTrackerTest : BasePlatformTestCase() {
         val clean = LuaTypeSourceRecorder.SourceFrame().apply { urls += "file:///clean.lua" }
         val owner = LuaSourceChangeTracker.getInstance(project)
         val sources = setOf(f.virtualFile.url)
-        val trackers = listOf(warm, unidentified, nested, clean).map { LuaSourceSetTracker(owner, sources, listOf(it)) }
+        val trackers =
+            listOf(warm, unidentified, nested, clean).map {
+                LuaSourceSetTracker(
+                    owner,
+                    LuaTrackedSources(sources, listOf(it), emptyList()),
+                    LuaLookupState(Long.MIN_VALUE),
+                )
+            }
 
         val before = runReadAction { trackers.map { it.modificationCount } }
         append(g, "\n")

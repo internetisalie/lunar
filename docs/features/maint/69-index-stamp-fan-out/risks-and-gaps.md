@@ -158,7 +158,9 @@ with drift 0 (DR-02).
 These sweeps ran before design §3.5's re-take. Where a re-taken fingerprint equals the recorded one,
 the re-take adds no URL beyond those the frame already recorded; where it differs (a lookup replayed
 from a pinned frame whose answer has grown, as in TC 12's `s1`, which gains `shared.lua`) it adds the
-new answer's URLs. That effect is not measured on the sweep; Phase 3's sweeps measure it.
+new answer's URLs. Phase 3's sweeps, at the implementation commit with the re-take, measured edit
+misses 137 and 141 and cold misses 28 and 31, against a fresh base at `f03d764e` of 146 and 29
+(base 2 above is the other base).
 
 **DR-04: the stamps cover late declarations, and nothing else does. CONFIRMED.**
 `test --rerun --tests *LuaSourceChangeTracker* --tests *TypeEleven* --tests *LuaTypeSourceRecorder* --tests *LuaTypeManagerRecording* --tests *LuaTypesSnapshotCache* --tests *StubGlobalSeed*`:
@@ -224,6 +226,15 @@ change (`od.lua` answers `GLOBAL_DECLARATION`/`O69.f` before and after), so the 
 see either edit; in TC 10 `other.lua` already answers `RECEIVER_MEMBER`/`C69` and gains a method.
 `resolve()` returns null unless exactly one declaration survives (TC 11's `before`), which is why
 no consumer reads `od.lua` there.
+
+The rows above ran without design §3.5's re-take. With it, `trackerFor` adds every re-taken
+lookup's answering URLs to the tracker's sources, so the tracker holds `od.lua` even when
+`report(answer.urls)` is removed. Measured on the implementation with mutation 9 applied: TC 9, TC 10
+and TC 11 fail only on their asserted premise that the answering file is in the frame's `urls`. With
+those premises disabled, all three type assertions pass. The frame's `urls` still matter: they
+decide `isPinnable`, and a pending frame's answering URLs reach its reader only through them:
+`collectPending` adds that frame's lookups but takes their URLs from the frame's `urls`, not from a
+re-take.
 
 **DR-06: the design passes the existing suite. CONFIRMED.** `test --rerun --no-build-cache` at
 `dcbadc49` with the prototype of this design, design §3.5's re-take and `LuaIndexLookupPinnedTest`

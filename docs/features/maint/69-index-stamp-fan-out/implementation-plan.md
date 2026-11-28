@@ -25,28 +25,28 @@ Each run deletes `build/snapshot-cost/`; after it, copy
 ### Phase 0: Base sweeps [Must]
 - **Goal**: the base counts TC 8 compares against.
 - **Tasks**:
-  - [ ] Two Sweeps at the base commit.
+  - [x] Two Sweeps at the base commit.
 - **Exit criteria**: two base `sweep.jsonl` files, every row's member one of the four.
 
 ### Phase 1: Lookup recording [Must]
 - **Goal**: builds record their index lookups; nothing reads them yet.
 - **Tasks**:
-  - [ ] Create `lang/psi/types/LuaIndexLookups.kt` — design §2.1, §3.1.
-  - [ ] `SourceFrame.lookups`, `absorb`, `isEmpty`, `reportLookup` (recording the answer's URLs) in `LuaTypeSourceRecorder` — design §2.2, §3.2.
-  - [ ] `LuaSourceChangeTracker.currentEpoch`, `answerOf`, `LuaAnswerMemo` — design §2.3, §3.3.
-  - [ ] The `LuaTypeManagerImpl` records of design §2.4's table and the `record` helper — design §2.4.
-  - [ ] `LuaNameReference.lookupKeys` and `LuaExpectedCallbackResolver.recordNameKeys` — design §2.4, §2.5, §3.7.
+  - [x] Create `lang/psi/types/LuaIndexLookups.kt` — design §2.1, §3.1.
+  - [x] `SourceFrame.lookups`, `absorb`, `isEmpty`, `reportLookup` (recording the answer's URLs) in `LuaTypeSourceRecorder` — design §2.2, §3.2.
+  - [x] `LuaSourceChangeTracker.currentEpoch`, `answerOf`, `LuaAnswerMemo` — design §2.3, §3.3.
+  - [x] The `LuaTypeManagerImpl` records of design §2.4's table and the `record` helper — design §2.4.
+  - [x] `LuaNameReference.lookupKeys` and `LuaExpectedCallbackResolver.recordNameKeys` — design §2.4, §2.5, §3.7.
 - **Exit criteria**: the full unit suite passes unmodified (the tracker still sums the stamps).
 
 ### Phase 2: Per-key tracker [Must]
 - **Goal**: the stamps stop being a count term.
 - **Tasks**:
-  - [ ] `LuaLookupState`, `LuaTrackedSources`, `lookupTerm`, `structureCount`; the new
+  - [x] `LuaLookupState`, `LuaTrackedSources`, `lookupTerm`, `structureCount`; the new
     `LuaSourceSetTracker` shape and `getModificationCount`; `trackerFor`'s last statement and `currentAnswers`; remove
     `resolutionCount`, `LuaStampTotal.dumbValue` and `lastIndexTerm` — design §2.3, §3.4 to §3.6.
-  - [ ] TC 15's construction line in `LuaSourceChangeTrackerTest` — design §2.6.
-  - [ ] Create `LuaIndexLookupTest` with TC 1 to TC 6 and TC 9 to TC 11 — design §2.6.
-  - [ ] Create `LuaIndexLookupPinnedTest` with TC 12 — design §2.7.
+  - [x] TC 15's construction line in `LuaSourceChangeTrackerTest` — design §2.6.
+  - [x] Create `LuaIndexLookupTest` with TC 1 to TC 6 and TC 9 to TC 11 — design §2.6.
+  - [x] Create `LuaIndexLookupPinnedTest` with TC 12 — design §2.7.
 - **Exit criteria**: TC 1 to TC 7 and TC 9 to TC 12 pass; each mutation in requirements *Mutation checks* with a red
   test turns that test red, run one at a time with `--tests *LuaIndexLookup* --tests *LuaSourceChangeTracker* --tests *LuaTypesSnapshotCacheTest* --tests *StubGlobalSeedTypeTest* --tests *TypeEleven*`
   and restored after each; full unit suite and `ktlintCheck` pass.
@@ -54,8 +54,8 @@ Each run deletes `build/snapshot-cost/`; after it, copy
 ### Phase 3: Change sweeps [Must]
 - **Goal**: TC 8.
 - **Tasks**:
-  - [ ] Two Sweeps at the Phase 2 commit.
-  - [ ] Count misses in the four base and change files; record the counts in the PR.
+  - [x] Two Sweeps at the Phase 2 commit.
+  - [x] Count misses in the four base and change files; record the counts in the PR.
 - **Exit criteria**: MAINT-69-03 and MAINT-69-04's rules hold.
 
 ## Requirement → Phase Coverage
@@ -68,15 +68,15 @@ Each run deletes `build/snapshot-cost/`; after it, copy
 | MAINT-69-04 | S | Phases 0, 3 |
 
 ## Verification Tasks
-- [ ] `LuaIndexLookupTest` — TC 1 to TC 6, TC 9 to TC 11; `LuaIndexLookupPinnedTest` — TC 12.
-- [ ] MAINT-63's suites, unmodified apart from TC 15's construction line — TC 7.
-- [ ] Sweeps — TC 8.
+- [x] `LuaIndexLookupTest` — TC 1 to TC 6, TC 9 to TC 11; `LuaIndexLookupPinnedTest` — TC 12.
+- [x] MAINT-63's suites, unmodified apart from TC 15's construction line — TC 7.
+- [x] Sweeps — TC 8.
 
 ## Task Summary
 
 | Phase | Status | Priority |
 |-------|--------|----------|
-| Phase 0: Base sweeps | todo | Must |
-| Phase 1: Lookup recording | todo | Must |
-| Phase 2: Per-key tracker | todo | Must |
-| Phase 3: Change sweeps | todo | Must |
+| Phase 0: Base sweeps | done | Must |
+| Phase 1: Lookup recording | done | Must |
+| Phase 2: Per-key tracker | done | Must |
+| Phase 3: Change sweeps | done | Must |

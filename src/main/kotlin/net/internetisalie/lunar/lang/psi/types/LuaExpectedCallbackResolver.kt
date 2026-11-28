@@ -1,6 +1,7 @@
 package net.internetisalie.lunar.lang.psi.types
 
 import com.intellij.psi.PsiElement
+import net.internetisalie.lunar.lang.LuaNameReference
 import net.internetisalie.lunar.lang.psi.LuaFile
 import net.internetisalie.lunar.lang.psi.LuaFuncCall
 import net.internetisalie.lunar.lang.psi.LuaFuncDecl
@@ -61,10 +62,20 @@ internal class LuaExpectedCallbackResolver(
 
     private fun resolveCalleeDeclaration(callee: PsiElement): PsiElement? {
         val nameRef = calleeNameRef(callee) ?: return null
+        recordNameKeys(nameRef)
         val resolved = nameRef.reference?.resolve() ?: return null
         return resolved.parent as? LuaLocalFuncDecl
             ?: resolved as? LuaFuncDecl
             ?: resolved.parent?.parent as? LuaFuncDecl
+    }
+
+    /**
+     * MAINT-69 design §2.4 — records the index lookups the callee's resolution makes, here rather
+     * than inside `resolveByText`, because `ResolveCache` can serve the resolution with no query.
+     */
+    private fun recordNameKeys(nameRef: LuaNameRef) {
+        val reference = nameRef.reference as? LuaNameReference ?: return
+        reference.lookupKeys().forEach { LuaTypeSourceRecorder.reportLookup(nameRef.project, it) }
     }
 
     private fun calleeNameRef(callee: PsiElement): LuaNameRef? =

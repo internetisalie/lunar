@@ -225,10 +225,12 @@ class LuaTypeManagerImpl(
         // once bare `function assert(...)` declarations became indexable both files declare the
         // name, with nothing but index order deciding. Searching project scope first makes the
         // answer the one the user wrote; the fallback keeps stub-only globals resolvable.
+        record(LuaLookupIndex.GLOBAL_ASSIGNMENT, LuaLookupScope.PROJECT, name)
         typeOfGlobalIn(GlobalSearchScope.projectScope(project), name, here)?.let { return it }
         // §3.1 step 5b / §1.10 V2: the whole call succeeds, so §3.1 step 5's absence never fires —
         // yet the answer is exactly the one a project declaration written later out-ranks, by the
         // ordering above. Marked only when the fallback answers; when neither does, step 5 covers it.
+        record(LuaLookupIndex.GLOBAL_ASSIGNMENT, LuaLookupScope.ALL, name)
         return typeOfGlobalIn(GlobalSearchScope.allScope(project), name, here)
             ?.also { LuaTypeSourceRecorder.reportRescuedGlobal("global:$name") }
     }
@@ -338,6 +340,7 @@ class LuaTypeManagerImpl(
     ): LuaType? {
         if ('<' in name) return resolveParameterized(name, context)
         val scope = GlobalSearchScope.allScope(project)
+        record(LuaLookupIndex.CLASS_NAME, LuaLookupScope.ALL, name)
         val classDecls = StubIndex.getElements(LuaClassNameIndex.KEY, name, project, scope, LuaLocalVarDecl::class.java)
         if (classDecls.isNotEmpty()) {
             return materializeClass(name, classDecls)
@@ -350,6 +353,7 @@ class LuaTypeManagerImpl(
         // built for exactly this; it was already wired to Go-to-Class and quick-doc, but not here.
         materializeUnhostedClass(name, project)?.let { return it }
 
+        record(LuaLookupIndex.ALIAS, LuaLookupScope.ALL, name)
         val aliasDecls = StubIndex.getElements(LuaAliasIndex.KEY, name, project, scope, LuaLocalVarDecl::class.java)
         if (aliasDecls.isNotEmpty()) {
             val aliasDecl = aliasDecls.first()
@@ -511,6 +515,7 @@ class LuaTypeManagerImpl(
     ): List<LuaCatsClassTag> {
         val psiManager = PsiManager.getInstance(project)
         val scope = GlobalSearchScope.allScope(project)
+        record(LuaLookupIndex.CATS_TYPE_NAME, LuaLookupScope.ALL, name)
         return FileBasedIndex
             .getInstance()
             .getContainingFiles(LuaCatsTypeNameIndex.KEY, name, scope)
@@ -635,6 +640,7 @@ class LuaTypeManagerImpl(
         // allScope, for the same reason doResolveType uses it: `function Class.method` declarations
         // in a library file are a class's members just as much as a project file's are (BUG-399).
         val scope = GlobalSearchScope.allScope(project)
+        if (scan.onlyIn == null) record(LuaLookupIndex.RECEIVER_MEMBER, LuaLookupScope.ALL, scan.receiver)
         for (member in LuaReceiverMemberIndex.membersIn(scan.receiver, project, candidateScope(scan, scope))) {
             ProgressManager.checkCanceled()
             if (sink.members.containsKey(member.name)) continue
@@ -672,10 +678,12 @@ class LuaTypeManagerImpl(
         scope: GlobalSearchScope,
     ): LuaFuncDecl? {
         val separator = if (member.separator == LuaReceiverMember.Separator.COLON) ":" else "."
+        val qualifiedName = "${scan.receiver}$separator${member.name}"
+        if (scan.onlyIn == null) record(LuaLookupIndex.GLOBAL_DECLARATION, LuaLookupScope.ALL, qualifiedName)
         val decls =
             StubIndex.getElements(
                 LuaGlobalDeclarationIndex.KEY,
-                "${scan.receiver}$separator${member.name}",
+                qualifiedName,
                 project,
                 scope,
                 LuaFuncDecl::class.java,
@@ -820,6 +828,13 @@ class LuaTypeManagerImpl(
             }
         return LuaAliasType(name, LuaTypeReference(targetTypeStr ?: "any", decl))
     }
+
+    /** MAINT-69 design §2.4 — records the index lookup the caller is about to make. */
+    private fun record(
+        index: LuaLookupIndex,
+        scope: LuaLookupScope,
+        key: String,
+    ) = LuaTypeSourceRecorder.reportLookup(project, LuaLookupKey(index, scope, key))
 
     override fun inferType(element: PsiElement): LuaType = LuaPrimitiveType.ANY
 

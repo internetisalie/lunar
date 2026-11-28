@@ -2,6 +2,11 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **Typing in one file no longer re-analyses every other file** (MAINT-69). An edit that changed what
+  the project's indexes hold, such as adding a `local` inside a function, made Lunar treat every
+  analysed file as out of date. Lunar now notes which global, class, alias and member names each
+  file's analysis looked up, and which files declared them. An edit elsewhere now re-analyses a file
+  only when one of those names gains or loses a declaring file, or when a file it depends on changes.
 - **Type information for files you are not editing survives memory clean-up** (BUG-105). Lunar
   kept each file's type analysis only for as long as the IDE kept the file itself loaded, and the IDE
   unloads files no editor shows at every garbage collection. An edit elsewhere then re-analysed them

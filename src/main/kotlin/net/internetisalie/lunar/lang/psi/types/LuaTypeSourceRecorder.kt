@@ -1,5 +1,6 @@
 package net.internetisalie.lunar.lang.psi.types
 
+import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFile
 import java.util.Collections
 import java.util.WeakHashMap
@@ -41,6 +42,8 @@ object LuaTypeSourceRecorder {
      *   did, which a later project declaration out-ranks (design §1.10 V2).
      * @property pendingFrames the frames of in-progress builds this build read, held by identity
      *   and still filling: what they consume later is consumed by this build too (MAINT-63 §3.2).
+     * @property lookups the index lookups made for other files' declarations, each with the
+     *   fingerprint of the files that answered (MAINT-69 design §2.2).
      *
      * Every set is concurrent: a `LuaSourceSetTracker` reads a pending frame while another
      * thread's build may still be adding to it (MAINT-63 design §2.2).
@@ -52,6 +55,7 @@ object LuaTypeSourceRecorder {
         val inProgressHits: MutableSet<String> = ConcurrentHashMap.newKeySet()
         val rescuedGlobals: MutableSet<String> = ConcurrentHashMap.newKeySet()
         val pendingFrames: MutableSet<SourceFrame> = ConcurrentHashMap.newKeySet()
+        val lookups: MutableSet<LuaIndexLookup> = ConcurrentHashMap.newKeySet()
 
         fun absorb(other: SourceFrame) {
             urls.addAll(other.urls)
@@ -60,6 +64,7 @@ object LuaTypeSourceRecorder {
             inProgressHits.addAll(other.inProgressHits)
             rescuedGlobals.addAll(other.rescuedGlobals)
             pendingFrames.addAll(other.pendingFrames)
+            lookups.addAll(other.lookups)
         }
 
         /** Nothing was consumed and nothing was unknown — [absorb]ing this frame cannot change one. */
@@ -69,7 +74,8 @@ object LuaTypeSourceRecorder {
                 unreplayedWarm.isEmpty() &&
                 inProgressHits.isEmpty() &&
                 rescuedGlobals.isEmpty() &&
-                pendingFrames.isEmpty()
+                pendingFrames.isEmpty() &&
+                lookups.isEmpty()
     }
 
     private val openFrames = ThreadLocal.withInitial { ArrayDeque<SourceFrame>() }
@@ -189,6 +195,27 @@ object LuaTypeSourceRecorder {
         report(listOf(psiFile?.originalFile?.virtualFile?.url ?: UNIDENTIFIED_CONSUMED))
     }
 
+    /**
+     * MAINT-69 design §3.2 — an index lookup [lookupKey], with the fingerprint of the files that
+     * answer it now, into every open frame, and every answering file's URL as a source: a change to
+     * what an answering file says then moves that file's counter, so the fingerprint only has to
+     * cover which files answer. Called before the query it describes; a no-op outside a build, and
+     * while an index is unavailable (such a snapshot takes the dumb term and is rebuilt).
+     */
+    fun reportLookup(
+        targetProject: Project,
+        lookupKey: LuaLookupKey,
+    ) {
+        val stack = openFrames.get()
+        if (stack.isEmpty()) return
+        val tracker = LuaSourceChangeTracker.getInstance(targetProject)
+        val epoch = tracker.currentEpoch() ?: return
+        val answer = tracker.answerOf(lookupKey, epoch)
+        val lookup = LuaIndexLookup(lookupKey, answer.fingerprint)
+        stack.forEach { it.lookups.add(lookup) }
+        report(answer.urls)
+    }
+
     /** A resolution that answered nothing — design §3.1 step 5 / 5d. */
     fun reportAbsence(resolutionKey: String) {
         openFrames.get().forEach { it.absences.add(resolutionKey) }
@@ -247,10 +274,10 @@ object LuaTypeSourceRecorder {
     }
 
     /**
-     * Absorbs a stored frame — all five sets — into every open frame (design §3.1 step 6).
+     * Absorbs a stored frame — every set — into every open frame (design §3.1 step 6).
      *
      * The empty-frame short-circuit is an optimisation and provably nothing else: [SourceFrame.absorb]
-     * is five `addAll`s, and five `addAll`s of empty collections change no receiver. It earns its
+     * is one `addAll` per set, and an `addAll` of an empty collection changes no receiver. It earns its
      * place because BUG-434 made every read of a memoized [LuaTypeReference] a replay, and the great
      * majority of those resolve names that consumed nothing — a primitive, or a type no file declares.
      */

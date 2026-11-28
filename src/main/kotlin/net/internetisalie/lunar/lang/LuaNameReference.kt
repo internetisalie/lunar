@@ -26,6 +26,9 @@ import net.internetisalie.lunar.lang.psi.LuaResolveUtil
 import net.internetisalie.lunar.lang.psi.LuaVar
 import net.internetisalie.lunar.lang.psi.LuaVarList
 import net.internetisalie.lunar.lang.psi.LuaVarSuffix
+import net.internetisalie.lunar.lang.psi.types.LuaLookupIndex
+import net.internetisalie.lunar.lang.psi.types.LuaLookupKey
+import net.internetisalie.lunar.lang.psi.types.LuaLookupScope
 import net.internetisalie.lunar.lang.psi.types.LuaTypesVisitor
 import net.internetisalie.lunar.project.PlatformLibraryIndex
 import org.jetbrains.annotations.VisibleForTesting
@@ -316,6 +319,32 @@ class LuaNameReference(
             results.add(PsiElementResolveResult(targetElement))
         }
     }
+
+    /**
+     * MAINT-69 design §3.7 — the index keys [resolveByText] queries for this reference, in its phase
+     * order, so a caller inside a snapshot build can record them even when `ResolveCache` serves the
+     * answer. [resolveByText]'s file-bindings query is not keyed (MAINT-69 risks Risk 1.2).
+     */
+    internal fun lookupKeys(): List<LuaLookupKey> {
+        val element = myElement ?: return emptyList()
+        if (lexicalTargetOf(element) != null) return emptyList()
+        val qualifiedName = getQualifiedName(element)
+        if (qualifiedName != null) {
+            return listOf(
+                allScopeKey(LuaLookupIndex.GLOBAL_DECLARATION, qualifiedName),
+                allScopeKey(LuaLookupIndex.MEMBER_FIELD, qualifiedName),
+            )
+        }
+        if (namesATableKey(element)) return emptyList()
+        val declarationKey = allScopeKey(LuaLookupIndex.GLOBAL_DECLARATION, name)
+        if (isBareWriteTarget(element)) return listOf(declarationKey)
+        return listOf(declarationKey, allScopeKey(LuaLookupIndex.GLOBAL_ASSIGNMENT, name))
+    }
+
+    private fun allScopeKey(
+        index: LuaLookupIndex,
+        key: String,
+    ): LuaLookupKey = LuaLookupKey(index, LuaLookupScope.ALL, key)
 
     override fun resolve(): PsiElement? {
         val resolveResults = multiResolve(false)
