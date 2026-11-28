@@ -325,7 +325,7 @@ the depth-0 record gives `rootSelfMs`, the largest depth-≥1 record gives `topD
 DR-06's gitsigns row in risks-and-gaps, cause **reach**.
 
 ### Example 2: an edit
-`appendNewline(file)` bumps `MODIFICATION_COUNT`; every non-pinned snapshot is stale; the edit read
+`insertBodyStatement(file)` bumps `MODIFICATION_COUNT`; every non-pinned snapshot is stale; the edit read
 rebuilds the file and everything it reaches (DR-09).
 
 ## 6. Edge Cases

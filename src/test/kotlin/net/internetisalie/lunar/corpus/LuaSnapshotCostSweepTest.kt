@@ -1,6 +1,7 @@
 package net.internetisalie.lunar.corpus
 
 import com.google.gson.Gson
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.SimpleModificationTracker
@@ -8,6 +9,7 @@ import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiManager
 import com.intellij.psi.util.ParameterizedCachedValue
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import net.internetisalie.lunar.corpus.SnapshotCostVerdict.NOT_RUN
 import net.internetisalie.lunar.corpus.SnapshotCostVerdict.OK
@@ -15,7 +17,11 @@ import net.internetisalie.lunar.corpus.SnapshotCostVerdict.SKIPPED
 import net.internetisalie.lunar.corpus.SnapshotCostVerdict.TIMEOUT
 import net.internetisalie.lunar.corpus.SnapshotCostVerdict.UNMEASURED
 import net.internetisalie.lunar.definitions.LuaDefinitionLibraryFetcher
+import net.internetisalie.lunar.lang.psi.LuaBlock
 import net.internetisalie.lunar.lang.psi.LuaFile
+import net.internetisalie.lunar.lang.psi.LuaFuncDecl
+import net.internetisalie.lunar.lang.psi.LuaFuncDef
+import net.internetisalie.lunar.lang.psi.LuaLocalFuncDecl
 import net.internetisalie.lunar.lang.psi.types.LuaSnapshotBuildMeter
 import net.internetisalie.lunar.lang.psi.types.LuaTypePairScanDifferential
 import net.internetisalie.lunar.lang.psi.types.LuaTypesVisitor
@@ -333,7 +339,7 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
         }
 
     private fun editedRead(file: LuaFile): Read {
-        appendNewline(file)
+        insertBodyStatement(file)
         return readTimed(file, SnapshotCostVerdict.EDIT_DEADLINE_MS)
     }
 
@@ -356,12 +362,25 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
         return Read(ms, outcome.first, digest, records.toList())
     }
 
-    private fun appendNewline(file: LuaFile) {
+    /**
+     * The edit a user makes while typing: a statement inside a function body, which changes the
+     * file's tokens but nothing another file can read from it. Appending whitespace would let a
+     * change filter that ignores whitespace pass this gate while doing nothing for real edits.
+     * Goes into the last function in the file, or before the first statement when there is none.
+     */
+    private fun insertBodyStatement(file: LuaFile) {
         val documentManager = PsiDocumentManager.getInstance(project)
         val document = documentManager.getDocument(file) ?: error("No document for ${file.virtualFile.path}")
-        WriteCommandAction.runWriteCommandAction(project) { document.insertString(document.textLength, "\n") }
+        val offset = runReadAction { lastFunctionBlock(file)?.textRange?.startOffset ?: 0 }
+        WriteCommandAction.runWriteCommandAction(project) { document.insertString(offset, BODY_EDIT) }
         documentManager.commitDocument(document)
     }
+
+    private fun lastFunctionBlock(file: LuaFile): LuaBlock? =
+        PsiTreeUtil
+            .findChildrenOfAnyType(file, LuaFuncDecl::class.java, LuaLocalFuncDecl::class.java, LuaFuncDef::class.java)
+            .lastOrNull()
+            ?.let { PsiTreeUtil.getChildOfType(it, LuaBlock::class.java) }
 
     private fun measuredMs(): Long = System.currentTimeMillis() - RUN_START_MS - REBUILD_MS.get()
 
@@ -428,6 +447,7 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
 
         const val OUTPUT_DIR = "build/snapshot-cost"
         const val FAILURES_SHOWN = 40
+        const val BODY_EDIT = "\nlocal _ = 0\n"
     }
 }
 
