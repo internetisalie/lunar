@@ -93,7 +93,7 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | TARGET-10 | `wx`/`wxstc`/`wxaui` definition libraries — investigate, then catalog; includes the ZeroBrane corpus `wxlua` pin (TARGET-10-12, ex-MAINT-37 Phase 5) | **in_progress** | C | — | — | ✓ |
 | TARGET-13 | LuaJIT 2.1 syntax extensions backported from LuaJIT 3.0 (`?.`, `??`, `?:`, compound assignment, `continue`, `const`, bit and customary operators, …) — accept on the LuaJIT target only | todo | M | TARGET-12 *(done)* | withdraws MAINT-55's `luals-syntax` deviation | ✓ |
 | TYPE-15 | Too many arguments to an unannotated function, as a weak warning from its own inspection (today a hidden hypothesis), with an *Add parameter* fix | todo | S | BUG-74 | withdraws MAINT-55's `undeclared-arity` deviation | ✓ |
-| TYPE-16 | `@overload` signatures in the type engine: a call fitting any overload is accepted and typed by it, one fitting none is reported | todo | M | — | TYPE-18 | ✓ |
+| TYPE-16 | `@overload` signatures in the type engine: a call fitting any overload is accepted and typed by it, one fitting none is reported | todo | M | — | TYPE-18; seen on go-screeps (12 false *Too many arguments* errors on `getRangeTo(x, y)`) | ✓ |
 | TYPE-17 | Inline generic function types `fun<T>(...)` in `@field` and `@type` (LuaLS #1170, 3.17.0) | todo | S | TYPE-14 *(done)* | — | ✓ |
 | TYPE-18 | `@generic` names inside `@overload` signatures (LuaLS #723, 3.17.0) | todo | S | TYPE-16 | — | — |
 | TYPE-19 | `---@param self T` with `---@return T` returns the receiver's type at the call site (LuaLS #1000, 3.17.0) | todo | S | TYPE-14 *(done)* | — | ✓ |
@@ -159,6 +159,10 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-113 | An `io.open` file is judged incompatible with the `{ seek = fun(p, p) }` demand its own `:seek` call creates (luarocks `zip.lua`) | todo | S | — | found gating BUG-97 part 2; a hidden hypothesis today | ✓ |
 | BUG-115 | A union value's table arm is rejected for members an inferred demand lists, where a lone table is not (the `nil \| { ... } is not assignable to { ... }` family; 36 `compile.lua` anchors) | todo | M | — | found diagnosing BUG-114's fix; present on main as HYPOTHESIS | ✓ |
 | BUG-119 | A union with an `Any` arm wires an arm only when it is already compatible, so the closure depends on check order (luarocks `zip.lua`) | todo | M | — | found diagnosing BUG-114's fix; BUG-114 §5 | ✓ |
+| BUG-120 | A `---@type` at the end of a line types the next statement instead of the local on its own line | todo | S | — | found on go-screeps: ~32 of its 59 errors; 137 trailing tags there | ✓ |
+| BUG-121 | A `---@type` above a statement it cannot bind to (an `if`) types a local further down; its alias displays as `undefined[]` | todo | S | — | found on go-screeps: 10 errors in `raider/colony.lua` | ✓ |
+| BUG-122 | Inspect Code lists thousands of empty `Annotator` information items (`#loc`) on Lua identifiers | todo | S | — | found on go-screeps: 8,128 items over 21 files | ✓ |
+| BUG-124 | A LuaLS project's `.luarc.json` is ignored: `runtime.path`, `workspace.library` and `runtime.version` have no effect | todo | M | — | found on go-screeps: 162 Luacheck warnings on its definition stubs | ✓ |
 | BUG-42 | Arguments to a function on a local table in the same file (`local M = {}`, `M.f(true)`) are not checked | todo | S | — | found by MAINT-54's false-negative audit; also MAINT-54 DR-01b | ✓ |
 | BUG-43 | A method called on `io.open`'s possibly-nil file (`fd:seek(true)`) is not checked; only a dropped hypothesis remains | todo | C | — | found by MAINT-54's false-negative audit | ✓ |
 | BUG-44 | Assigning a wrong value to a class `@field` (`self.b = 'x'` for a `boolean`) is reported only as a hypothesis | todo | S | — | found by MAINT-54's false-negative audit | ✓ |
