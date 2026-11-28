@@ -44,7 +44,8 @@ Each of these is a filed item (design §3.3), not part of this feature:
 Every time below is measured on the libvirt builder by the sweep of MAINT-60-05, whose setup is
 MAINT-56 DR-16's. *Cold* is a file's first read in the sweep, so it includes building every snapshot
 the file reaches that is not yet built. *After an edit* is the same file read again after the statement
-`local _ = 0` is inserted at the start of its last function body (before its first statement when it
+`local _ = 0;` is inserted at the start of its last function body, on the line of its first
+statement (before its first statement when it
 has no function) and committed: an edit to the file's tokens that no other file can observe. A *p99* is the nearest-rank 99th percentile over every swept file,
 a file not measured counting as over it (design §3.2); it is one verdict line.
 

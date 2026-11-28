@@ -367,6 +367,9 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
      * file's tokens but nothing another file can read from it. Appending whitespace would let a
      * change filter that ignores whitespace pass this gate while doing nothing for real edits.
      * Goes into the last function in the file, or before the first statement when there is none.
+     * It shares the line of the statement it precedes: a line of its own would leave the body's
+     * indentation as trailing whitespace, which the trailing-space stripper rewrites when documents
+     * are saved, leaving every edited document uncommitted (the platform rejects over 100).
      */
     private fun insertBodyStatement(file: LuaFile) {
         val documentManager = PsiDocumentManager.getInstance(project)
@@ -447,7 +450,7 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
 
         const val OUTPUT_DIR = "build/snapshot-cost"
         const val FAILURES_SHOWN = 40
-        const val BODY_EDIT = "\nlocal _ = 0\n"
+        const val BODY_EDIT = "local _ = 0; "
     }
 }
 
