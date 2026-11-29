@@ -2,6 +2,16 @@ package net.internetisalie.lunar.run.test
 
 import com.intellij.execution.configuration.EnvironmentVariablesData
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import net.internetisalie.lunar.lang.LuaLanguageLevel
+import net.internetisalie.lunar.platform.LuaPlatform
+import net.internetisalie.lunar.toolchain.model.LuaRegisteredTool
+import net.internetisalie.lunar.toolchain.model.LuaRuntimeInfo
+import net.internetisalie.lunar.toolchain.model.LuaToolHealth
+import net.internetisalie.lunar.toolchain.model.Origin
+import net.internetisalie.lunar.toolchain.registry.LuaToolchainAppState
+import net.internetisalie.lunar.toolchain.registry.LuaToolchainProjectSettings
+import net.internetisalie.lunar.toolchain.registry.LuaToolchainProjectState
+import net.internetisalie.lunar.toolchain.registry.LuaToolchainRegistry
 
 class LuaTestRunConfigurationTest : BasePlatformTestCase() {
     /** BUG-128: a new test configuration passes the parent environment (HOME, PATH) to the process. */
@@ -148,6 +158,103 @@ class LuaTestRunConfigurationTest : BasePlatformTestCase() {
         assertEquals(LuaTestFramework.LUNITY, config.testFramework)
         assertEquals("FILE", config.testTargetType)
         assertEquals(psiFile.virtualFile.path, config.testTarget)
+    }
+
+    /** BUG-129: a file the gutter marks is runnable whatever its name. */
+    fun testProducerAcceptsMarkedTestFunctionInAnyFile() {
+        val psiFile =
+            myFixture.configureByText(
+                "exits.lua",
+                "local function track() end\n\nfunction test_exits()\nend\n",
+            )
+        val element = psiFile.findElementAt(psiFile.text.indexOf("test_exits")) ?: throw AssertionError("no element")
+        val context =
+            com.intellij.execution.actions
+                .ConfigurationContext(element)
+        val configFromContext =
+            LuaTestRunConfigurationProducer().createConfigurationFromContext(context)
+                ?: throw AssertionError("Expected config")
+        val config = configFromContext.configuration as LuaTestRunConfiguration
+
+        assertEquals(LuaTestFramework.LUNITY, config.testFramework)
+        assertEquals("FILE", config.testTargetType)
+        assertEquals(psiFile.virtualFile.path, config.testTarget)
+    }
+
+    /** A file with no test in it still gets no test configuration. */
+    fun testProducerIgnoresFileWithoutTests() {
+        val psiFile = myFixture.configureByText("helpers.lua", "local function track() end\nreturn track\n")
+        val context =
+            com.intellij.execution.actions
+                .ConfigurationContext(psiFile)
+        assertNull(LuaTestRunConfigurationProducer().createConfigurationFromContext(context))
+    }
+
+    /** BUG-129: a configuration made from context keeps the interpreter set on the template. */
+
+    /** BUG-129: `on_exit(` contains `it(`, which must not make a Lunity file look like busted. */
+    fun testProducerDetectsLunityDespiteItSubstring() {
+        val psiFile = myFixture.configureByText("exits.lua", "function test_role_on_exit()\nend\n")
+        val context =
+            com.intellij.execution.actions
+                .ConfigurationContext(psiFile)
+        val configFromContext =
+            LuaTestRunConfigurationProducer().createConfigurationFromContext(context)
+                ?: throw AssertionError("Expected config")
+        val config = configFromContext.configuration as LuaTestRunConfiguration
+        assertEquals(LuaTestFramework.LUNITY, config.testFramework)
+    }
+
+    fun testProducerKeepsTemplateInterpreter() {
+        val factory = LuaTestRunConfigurationType.getInstance().configurationFactories[0]
+        val template =
+            com.intellij.execution.RunManager
+                .getInstance(project)
+                .getConfigurationTemplate(factory)
+                .configuration as LuaTestRunConfiguration
+        val saved = template.options.interpreter
+        template.options.interpreter = "/opt/runner/scenario"
+        bindProjectRuntime("/opt/lua/bin/lua5.4")
+        try {
+            val psiFile = myFixture.configureByText("test_math.lua", "function test_addition()\nend\n")
+            val context =
+                com.intellij.execution.actions
+                    .ConfigurationContext(psiFile)
+            val configFromContext =
+                LuaTestRunConfigurationProducer().createConfigurationFromContext(context)
+                    ?: throw AssertionError("Expected config")
+            val config = configFromContext.configuration as LuaTestRunConfiguration
+            assertEquals("/opt/runner/scenario", config.options.interpreter)
+        } finally {
+            template.options.interpreter = saved
+            LuaToolchainRegistry.getInstance().loadState(LuaToolchainAppState())
+            LuaToolchainProjectSettings.getInstance(project).loadState(LuaToolchainProjectState())
+        }
+    }
+
+    /** Binds a project-default runtime, which the producer must not copy over the template's interpreter. */
+    private fun bindProjectRuntime(path: String) {
+        val tool =
+            LuaRegisteredTool(
+                id = "bug-129-runtime",
+                kindId = "lua",
+                path = path,
+                version = "5.4.0",
+                luaVersion = "5.4",
+                runtime = LuaRuntimeInfo("Lua", "5.4.0", LuaLanguageLevel.LUA54, LuaPlatform.STANDARD, "Lua 5.4.0"),
+                origin = Origin.MANUAL,
+                environmentId = null,
+                health =
+                    LuaToolHealth(
+                        fileExists = true,
+                        executable = true,
+                        probeOk = true,
+                        probedAtMtime = 1L,
+                        reason = null,
+                    ),
+            )
+        LuaToolchainRegistry.getInstance().registerProvisioned(tool)
+        LuaToolchainProjectSettings.getInstance(project).setBinding("lua", tool.id)
     }
 
     fun testValidationFailsWhenTargetEmpty() {

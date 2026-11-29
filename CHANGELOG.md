@@ -2,6 +2,12 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **The gutter run button works on every test it marks** (BUG-129). A `test_` function or a
+  `describe`/`it` block in a file that did not mention lunity or busted, and was not named like a test
+  file, showed a run icon whose popup read *Nothing here*. It now offers Run and Debug, and a Lunity
+  file is no longer run as busted because a name such as `on_exit(` contains `it(`. A configuration
+  created from the gutter or the context menu also keeps the interpreter set on the Lua Test template,
+  such as a project's own test runner, instead of replacing it with the project runtime.
 - **Lua run and test configurations pass the IDE's environment to the process** (BUG-128). A configuration
   created from the gutter or context menu started its program with no inherited environment, so `HOME`,
   `LANG` and the rest were unset. It now inherits the environment, as LuaRocks configurations already did,

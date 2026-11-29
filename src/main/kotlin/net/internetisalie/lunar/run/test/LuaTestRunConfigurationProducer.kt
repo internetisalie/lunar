@@ -12,7 +12,6 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.util.PsiTreeUtil
 import net.internetisalie.lunar.lang.psi.LuaElementTypes
 import net.internetisalie.lunar.lang.psi.LuaFuncCall
-import net.internetisalie.lunar.toolchain.resolve.LuaToolResolver
 
 class LuaTestRunConfigurationProducer : LazyRunConfigurationProducer<LuaTestRunConfiguration>() {
     override fun getConfigurationFactory(): ConfigurationFactory =
@@ -28,7 +27,7 @@ class LuaTestRunConfigurationProducer : LazyRunConfigurationProducer<LuaTestRunC
         val targetVirtualFile = targetLocation.virtualFile ?: return false
 
         if (targetPsiElement is PsiDirectory) {
-            setupDirectoryConfiguration(configuration, targetPsiElement, targetVirtualFile)
+            setupDirectoryConfiguration(configuration, targetVirtualFile)
             sourceElement.set(targetPsiElement)
             return true
         }
@@ -43,16 +42,11 @@ class LuaTestRunConfigurationProducer : LazyRunConfigurationProducer<LuaTestRunC
 
     private fun setupDirectoryConfiguration(
         configuration: LuaTestRunConfiguration,
-        directory: PsiDirectory,
         virtualFile: VirtualFile,
     ) {
         configuration.testTargetType = "DIRECTORY"
         configuration.testTarget = virtualFile.path
         configuration.name = "Lua Tests in ${virtualFile.name}"
-        val defaultInterpreter = LuaToolResolver.getInstance().resolveRuntime(directory.project)
-        if (defaultInterpreter != null) {
-            configuration.interpreter = defaultInterpreter
-        }
         configuration.workingDirectory = virtualFile.path
     }
 
@@ -69,12 +63,7 @@ class LuaTestRunConfigurationProducer : LazyRunConfigurationProducer<LuaTestRunC
         val framework = detectFramework(targetFile)
         configuration.testFramework = framework
 
-        val targetProject = context.project
-        val defaultInterpreter = LuaToolResolver.getInstance().resolveRuntime(targetProject)
-        if (defaultInterpreter != null) {
-            configuration.interpreter = defaultInterpreter
-        }
-        configuration.workingDirectory = targetVirtualFile.parent?.path ?: targetProject.basePath
+        configuration.workingDirectory = targetVirtualFile.parent?.path ?: context.project.basePath
 
         val targetCall =
             runReadActionBlocking {
@@ -132,7 +121,7 @@ class LuaTestRunConfigurationProducer : LazyRunConfigurationProducer<LuaTestRunC
 
     private fun detectFramework(file: PsiFile): LuaTestFramework {
         val text = runReadActionBlocking { file.text }
-        if (text.contains("busted") || text.contains("describe") || text.contains("it(")) {
+        if (text.contains("busted") || BUSTED_CALL.containsMatchIn(text)) {
             return LuaTestFramework.BUSTED
         }
         return LuaTestFramework.LUNITY
@@ -148,7 +137,10 @@ class LuaTestRunConfigurationProducer : LazyRunConfigurationProducer<LuaTestRunC
             return true
         }
         val text = runReadActionBlocking { file.text }
-        return text.contains("lunity") || text.contains("busted")
+        return text.contains("lunity") ||
+            text.contains("busted") ||
+            LUNITY_TEST.containsMatchIn(text) ||
+            BUSTED_CALL.containsMatchIn(text)
     }
 
     private fun getFirstStringArgument(call: LuaFuncCall): String? {
@@ -169,5 +161,13 @@ class LuaTestRunConfigurationProducer : LazyRunConfigurationProducer<LuaTestRunC
         val varOrExp = call.varOrExp
         val nameRef = varOrExp.`var`?.nameRef ?: return null
         return nameRef.text
+    }
+
+    private companion object {
+        /** A Lunity test, as [LuaTestRunLineMarkerProvider] marks it: a `test_` function. */
+        val LUNITY_TEST = Regex("""(?m)^\s*(?:local\s+)?function\s+test_""")
+
+        /** A busted block, as [LuaTestRunLineMarkerProvider] marks it: a `describe`/`it`/`context` call. */
+        val BUSTED_CALL = Regex("""(?m)^\s*(?:describe|it|context)\s*\(""")
     }
 }
