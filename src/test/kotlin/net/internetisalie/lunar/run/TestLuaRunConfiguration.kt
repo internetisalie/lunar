@@ -1,5 +1,6 @@
 package net.internetisalie.lunar.run
 
+import com.intellij.execution.configuration.EnvironmentVariablesData
 import com.intellij.execution.configurations.RuntimeConfigurationException
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.util.Disposer
@@ -65,6 +66,20 @@ class TestLuaRunConfiguration : BaseDocumentTest() {
         assertEquals("myscript.lua", config.scriptName)
         assertEquals("/home/user/work", config.workingDirectory)
         assertEquals("--arg1 val1", config.programArguments)
+    }
+
+    /** BUG-128: a new configuration passes the parent environment (HOME, PATH) to the process. */
+    @Test
+    fun testPassParentEnvDefaultsOn() {
+        val config =
+            LuaRunConfiguration(
+                myFixture.project,
+                LuaRunConfigurationFactory(LuaRunConfigurationType()),
+                "cfg",
+            )
+        assertEquals(true, config.environmentVariables?.isPassParentEnvs)
+        config.environmentVariables = EnvironmentVariablesData.create(emptyMap(), false)
+        assertEquals(false, config.environmentVariables?.isPassParentEnvs)
     }
 
     /** TC 10: unset config resolves to the project RUNTIME binding (the project default). */

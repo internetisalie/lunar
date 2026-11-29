@@ -4,6 +4,15 @@ import com.intellij.execution.configuration.EnvironmentVariablesData
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 
 class LuaTestRunConfigurationTest : BasePlatformTestCase() {
+    /** BUG-128: a new test configuration passes the parent environment (HOME, PATH) to the process. */
+    fun testPassParentEnvDefaultsOn() {
+        val factory = LuaTestRunConfigurationType.getInstance().configurationFactories[0]
+        val config = factory.createTemplateConfiguration(project) as LuaTestRunConfiguration
+        assertTrue(config.environmentVariables?.isPassParentEnvs ?: false)
+        config.environmentVariables = EnvironmentVariablesData.create(emptyMap(), false)
+        assertFalse(config.environmentVariables?.isPassParentEnvs ?: true)
+    }
+
     fun testConfigurationProperties() {
         val targetProject = project
         val type = LuaTestRunConfigurationType.getInstance()

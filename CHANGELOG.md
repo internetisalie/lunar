@@ -2,6 +2,10 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **Lua run and test configurations pass the IDE's environment to the process** (BUG-128). A configuration
+  created from the gutter or context menu started its program with no inherited environment, so `HOME`,
+  `LANG` and the rest were unset. It now inherits the environment, as LuaRocks configurations already did,
+  unless *Include system environment variables* is switched off.
 - **Re-checking a large file after an edit is faster** (BUG-97). The checker no
   longer re-reads everything a variable holds each time it returns to it, skips the uses a variable has
   already paired, and stops copying and hashing types and error lists to answer questions it

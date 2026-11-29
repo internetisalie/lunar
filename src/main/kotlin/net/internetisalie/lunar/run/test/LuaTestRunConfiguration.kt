@@ -96,8 +96,11 @@ class LuaTestRunConfigurationOptions : RunConfigurationOptions() {
             this,
             "environmentFile",
         )
+
+    // Pass the parent environment by default, as the platform does (BUG-128): HOME, PATH and LANG
+    // must reach the process.
     private val myEnvironmentProcess: StoredProperty<String?> =
-        string("").provideDelegate(
+        string("true").provideDelegate(
             this,
             "environmentProcess",
         )
