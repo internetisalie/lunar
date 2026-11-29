@@ -495,25 +495,53 @@ private class WriteWalk(
 class OrderedSet<T>(
     private val onAdd: () -> Unit = {},
 ) : Iterable<T> {
-    private val set = LinkedHashSet<T>()
+    private val set = HashSet<T>()
+
+    /** The entries in insertion order. Entries are never removed, so an index stays valid (BUG-97). */
+    private val order = ArrayList<T>()
 
     /** Returns true if [item] was newly added (false if already present). */
     fun add(item: T): Boolean {
         if (!set.add(item)) return false
+        order += item
         onAdd()
         return true
     }
 
     /** Adds [item] without firing [onAdd]: a merge rebuilding a set re-homes edges, it adds none. */
     internal fun addWithoutCounting(item: T) {
-        set.add(item)
+        if (set.add(item)) order += item
     }
 
     operator fun contains(item: T): Boolean = item in set
 
-    override fun iterator(): Iterator<T> = set.iterator()
+    /** The entry added [index]-th, so a reader that has seen the first entries can resume after them. */
+    internal operator fun get(index: Int): T = order[index]
 
-    val size: Int get() = set.size
+    override fun iterator(): Iterator<T> = Cursor()
+
+    val size: Int get() = order.size
+
+    /**
+     * Iterates as a `LinkedHashSet` does, which the closure walk relies on: an entry added after the
+     * cursor has returned the last entry is not seen, and one added while entries remain makes the
+     * next step throw. [LuaTypeGraph]'s propagation appends to a set it is iterating only at its end.
+     */
+    private inner class Cursor : Iterator<T> {
+        private val expectedSize = order.size
+        private var index = 0
+        private var more = expectedSize > 0
+
+        override fun hasNext(): Boolean = more
+
+        override fun next(): T {
+            if (order.size != expectedSize) throw ConcurrentModificationException()
+            if (!more) throw NoSuchElementException()
+            val item = order[index++]
+            more = index < expectedSize
+            return item
+        }
+    }
 }
 
 /**

@@ -368,6 +368,16 @@ error (`File:seek(whence, offset)` is valid), so it is a latent false report of 
 against a synthesized demand. It is a HYPOTHESIS, `luarocks` inspection findings are unchanged (242), and it is
 not fixed here.
 
+**Contracts under test.** `LuaCheckerStructuresTest` pins what each replaced structure promised: `OrderedSet` iterates
+as a `LinkedHashSet` does, including an entry added after the last was returned; a resumed `MemberLog` lists what a
+walk of the whole set lists, across merges upstream, a cluster gaining a member and the variable itself merging;
+`addError` keeps the first report of an element and message, in its place; `LuaCompatGuard` answers as a
+`HashSet<Pair>`; `firstUseIndex` skips only uses with no pair left. The first four tests fail with their structure
+mutated back (an unconditional resume, a list iterator, no de-duplication, no first-pair comparison); the
+`firstUseIndex` test asserts its return values directly and was not run against a mutation. A resume that ignores only
+the merge count is not caught: in the scenarios tried, a merge that changes a walked entry's cluster also appends the
+merged variable to the set first.
+
 **What remains.**
 - `isCompatible(File, { seek = fun(p, p) })` is false in the final graph (above). Any pair examined at the final
   state reports it; the collapse changes when a pair is examined, not the check.
@@ -509,3 +519,88 @@ Pair attempts are 2 064 383 on both, as intended (the attempt count is the loop'
 Allocation was not re-measured: the saving is the `kotlin.Pair` share of §9's profile (24.4 % of sampled
 allocation, 17.1 % from this line). The steady state is 773 ms against the 250 ms target; the remaining candidates
 are §9's 2-9.
+
+## 11. Part 4: the checker's bookkeeping
+Measured on `cd78d93c` (base) and the working tree on it (after), builder `libvirt` (idle before every run: 1-minute
+load under 1.00, no `~/sim-app` process), GoLand 2026.2.3 test platform. The probe is §10's, with two changes: 20
+reads after an edit (`loop-1..20`) instead of six, and an order-sensitive digest of the findings (offset, message,
+severity and inferred type of each, in `getErrors()` order). On this base the file has 1 150 findings, not §10's 831:
+the checker's findings changed between the two bases (BUG-114 among them).
+
+**What changed**, by §9 candidate.
+
+- **2, `MemberLog` resumes.** `OrderedSet` keeps its entries in an insertion-ordered list beside a hash set, so a
+  reader can address the `i`-th entry. A `MemberLog` records the set it last walked, how far, and the graph's
+  cluster-merge count at the time (`LuaTypeGraph.clusterMerges`, counted in `recordMergedEdges`). While the set is the
+  same and no merge has happened, the entries already walked would append nothing, so the walk resumes after them;
+  otherwise it starts over. Either way it appends the same members in the same order. It returns a view of its first
+  `size` entries instead of copying the list. The set's iterator reproduces `LinkedHashSet`'s: the closure walk
+  appends to a set it is iterating once the iterator has returned its last entry, which ends a `LinkedHashSet`
+  iterator and would make a list iterator throw.
+- **3, a visit with nothing new builds no scan.** When no value was added since the variable's last visit, a use
+  seen then has no pair left to try, so the walk over the down-set starts at the first newer use
+  (`LuaPairScan.firstUseIndex`); with no newer use either, no `VisitScan` is built. Visit facts no longer exist on this
+  base (BUG-114 removed them), so the saving is the walk over the old uses and their `checkedPairs.forUse` lookups.
+- **4, the compatibility guard costs nothing until a check recurses.** `checkCompatibility` built a hash set per call,
+  before its early returns, and hashed the pair structurally. `LuaCompatGuard` holds the first pair in two fields and
+  builds a set only when a second arrives; `checkCompatibility` creates one only past its early returns. Pairs still
+  compare by equality, so the guard answers as the set did. Two parts of the candidate are not done: keying by identity
+  would treat two equal tables built separately as different pairs, and one `CompatContext` per pair would carry the
+  guard of one `isCompatible` call into the next, where a pair the first entered reads as a cycle and is assumed
+  compatible. Each `isCompatible` call keeps a fresh context, now without a set.
+- **5, table checks.** `getMembers` returns a table's own map when it has no supertype, instead of a copy.
+  `checkTableCompatibility` asks `isWrittenToMember`, a PSI walk, last, after the phase, `isRequired` and optionality
+  tests. A missing member's `read` and `write` are still resolved in both phases, as before.
+- **7, `addError` de-duplicates through a hash set** of `(element, message)` instead of scanning the list. The first
+  report is kept, in its place.
+- **8, `DownwardStep` and `UpwardStep` hand back the next pair through two fields** instead of a `Pair` per entry.
+
+**Timing, one JVM per row, cumulative.** Six reads after an edit, as §10; single runs, so a row is noisy.
+
+| `compile.lua` own build | run 1 | run 2 | run 3 | `loop-1..6` median | findings |
+|---|---|---|---|---|---|
+| base | 3 499 ms | 2 238 ms | 1 576 ms | 1 295 ms | 1 150 |
+| + 2, 3 | 3 142 ms | 1 425 ms | 1 428 ms | 1 027 ms | 1 150 |
+| + 4 | 2 801 ms | 1 500 ms | 1 416 ms | 908 ms | 1 150 |
+| + 5 | 2 483 ms | 1 152 ms | 1 207 ms | 790 ms | 1 150 |
+| + 7, 8 | 2 590 ms | 1 503 ms | 1 369 ms | 902 ms | 1 150 |
+
+**Timing, interleaved.** The last row above is within the noise of the one before it, so base, base plus 2-5, and
+all six ran in turn, twice, each with 20 reads after an edit.
+
+| `compile.lua` own build | round | run 1 | run 2 | run 3 | `loop-1..20` median (range) |
+|---|---|---|---|---|---|
+| base | 1 | 2 641 ms | 1 812 ms | 1 610 ms | 1 102 ms (944-1 562) |
+| + 2-5 | 1 | 2 696 ms | 1 748 ms | 1 287 ms | 883 ms (754-1 038) |
+| + 2-5, 7, 8 | 1 | 2 418 ms | 1 130 ms | 1 104 ms | 689 ms (628-822) |
+| base | 2 | 2 527 ms | 1 866 ms | 2 014 ms | 1 164 ms (1 048-1 486) |
+| + 2-5 | 2 | 2 327 ms | 1 260 ms | 1 284 ms | 731 ms (659-931) |
+| + 2-5, 7, 8 | 2 | 2 401 ms | 1 367 ms | 1 019 ms | 689 ms (626-870) |
+
+Every read of every run has 1 150 findings and the same digest, and every run makes 2 064 383 pair attempts over a
+closure of 158 840 entries, as on the base. Candidates 7 and 8 were measured together; their joint saving is 42-194 ms
+of median, and neither was measured alone.
+
+**A second workload.** This is BUG-126's workload: druid `druid/system/druid_instance.lua`, read through BUG-126's probe
+(the member's own target and definition libraries, one cold read, then six reads after appending `"\n"`). One JVM
+each, base then after, back to back. *Own* is the file's own build; *read* is the whole read, whose dependency builds
+(35-46 of them) are most of it.
+
+| `druid_instance.lua` | cold own | cold read | `loop-1..6` own, sorted | own median | read median | findings |
+|---|---|---|---|---|---|---|
+| base | 6 884 ms | 21 392 ms | 6 267, 6 339, 6 346, 6 961, 6 978, 6 996 ms | 6 654 ms | 18 840 ms | 140 |
+| after | 8 134 ms | 21 012 ms | 5 673, 6 007, 6 015, 6 325, 7 031, 8 173 ms | 6 170 ms | 17 310 ms | 140 |
+
+Both runs have a closure of 1 185 540 entries and 614 240 pair attempts on every read. The own-build medians differ by
+about 7 %, inside the spread of either row, so on this file this part's gain is not established by six reads.
+
+**Findings control.** `test --rerun --no-build-cache -PwithCorpus` passed on the base and after (3 966 and 3 971
+tests, 0 failures; the five added are this part's `LuaCheckerStructuresTest`), so every baseline holds. Each
+member's `build/corpus-findings/<member>.json` findings list is identical between the two runs, entry for entry and
+in order: lazynvim 32, luacheck 137, luarocks 242, penlight 99, zerobrane 2 389. The routine suite, `test --rerun --no-build-cache`, ran
+3 962 tests with 0 failures, and `ktlintCheck` passed.
+
+**What remains.** The steady state is about 690 ms against the 250 ms target, from about 1 130 ms. The build was not
+re-profiled after this part. Of §9's list, candidate 6 (a `write` cache across revisions) is untried, and candidate 9
+was prototyped on `ae6d9432`, showed no wall-time gain and changed findings, and is not pursued. The visitor phase and
+the dependency builds are outside all of them.

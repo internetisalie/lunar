@@ -259,14 +259,8 @@ sealed class LuaGraphType {
 
     fun getMembers(): Map<kotlin.String, VariableNode> =
         when (this) {
-            is Table -> {
-                val result = mutableMapOf<kotlin.String, VariableNode>()
-                for (superType in superTypes.reversed()) {
-                    result.putAll(superType.getMembers())
-                }
-                result.putAll(localMembers)
-                result
-            }
+            // A table with no supertype has nothing to merge, so its own map is the answer (BUG-97).
+            is Table -> if (superTypes.isEmpty()) localMembers else inheritedMembers()
             is Union -> {
                 val allMembers = mutableMapOf<kotlin.String, VariableNode>()
                 for (type in types) {
@@ -277,6 +271,16 @@ sealed class LuaGraphType {
             is Generic -> bound?.getMembers() ?: emptyMap()
             else -> emptyMap()
         }
+
+    /** A table's members over its supertypes': its own win, then the first supertype's, and so on. */
+    private fun Table.inheritedMembers(): Map<kotlin.String, VariableNode> {
+        val result = mutableMapOf<kotlin.String, VariableNode>()
+        for (superType in superTypes.reversed()) {
+            result.putAll(superType.getMembers())
+        }
+        result.putAll(localMembers)
+        return result
+    }
 
     companion object {
         /**

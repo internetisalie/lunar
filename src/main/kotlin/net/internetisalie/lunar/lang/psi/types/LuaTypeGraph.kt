@@ -19,7 +19,7 @@ class LuaTypeGraph {
      * only on union-member recursion (it tracks distribution nesting, not structural depth).
      */
     private class CompatContext(
-        val visited: MutableSet<Pair<LuaGraphType, LuaGraphType>> = mutableSetOf(),
+        val visited: LuaCompatGuard = LuaCompatGuard(),
         val depth: Int = 0,
     ) {
         fun deeper(): CompatContext = CompatContext(visited, depth + 1)
@@ -97,9 +97,17 @@ class LuaTypeGraph {
 
     private var edgesMerged = 0L
 
-    /** BUG-97: set entries a cluster merge folded away, so [edgeAdds] less this is the live closure. */
+    /** BUG-97: cluster merges so far. A [MemberLog] resumes its walk only while this has not moved. */
+    internal var clusterMerges = 0L
+        private set
+
+    /**
+     * BUG-97: set entries a cluster merge folded away, so [edgeAdds] less this is the live closure.
+     * Called once by every merge.
+     */
     internal fun recordMergedEdges(count: Int) {
         edgesMerged += count
+        clusterMerges++
     }
 
     private var writeInsertions = 0L
@@ -336,6 +344,9 @@ class LuaTypeGraph {
 
     private val _errors: MutableList<ElementError> = mutableListOf()
 
+    /** The element and message of every entry of [_errors], which [addError] de-duplicates on (BUG-97). */
+    private val errorKeys = HashSet<Pair<PsiElement, String>>()
+
     /** BUG-112: the declared-demand mismatches whose severity is settled once the graph is final. */
     private val severityClaims = LuaSeverityClaims()
 
@@ -364,7 +375,7 @@ class LuaTypeGraph {
         // five file-wide errors, all 126 undeclared-variable warnings gone). The compatibility
         // sites re-anchor to the value element first; this is the safety net for everything else.
         if (isFileWide(error.element)) return
-        if (_errors.any { it.element == error.element && it.message == error.message }) return
+        if (!errorKeys.add(error.element to error.message)) return
         _errors += error
     }
 
@@ -656,15 +667,18 @@ class LuaTypeGraph {
         checkedPairs: LuaCheckedPairs,
     ) {
         val logs = checkNotNull(scanLogs).getOrPut(node) { MemberLogs() }
-        val upSnapshot = logs.up.extendedBy(node.upSet)
-        val downSnapshot = logs.down.extendedBy(node.downSet)
+        val upSnapshot = logs.up.extendedBy(node.upSet, clusterMerges)
+        val downSnapshot = logs.down.extendedBy(node.downSet, clusterMerges)
         val marks = checkNotNull(scanMarks)
         val mark = marks[node]
         marks[node] = PairScanMark(upSnapshot.size, downSnapshot.size)
-        val scan = VisitScan(upSnapshot, checkedPairs)
-        for (downIndex in downSnapshot.indices) {
-            val useNode = downSnapshot[downIndex]
-            if (useNode is UseNode) scan.scanUse(useNode, LuaPairScan.firstValueIndex(downIndex, mark))
+        val firstUse = LuaPairScan.firstUseIndex(mark, upSnapshot.size)
+        if (firstUse < downSnapshot.size) {
+            val scan = VisitScan(upSnapshot, checkedPairs)
+            for (downIndex in firstUse until downSnapshot.size) {
+                val useNode = downSnapshot[downIndex]
+                if (useNode is UseNode) scan.scanUse(useNode, LuaPairScan.firstValueIndex(downIndex, mark))
+            }
         }
         if (LuaTypePairScanDifferential.enabled) verifyScan(upSnapshot, downSnapshot, checkedPairs)
     }
@@ -773,7 +787,7 @@ class LuaTypeGraph {
         useType: LuaGraphType,
         valueElement: PsiElement,
         useElement: PsiElement,
-        visited: MutableSet<Pair<LuaGraphType, LuaGraphType>> = mutableSetOf(),
+        visited: LuaCompatGuard? = null,
         certain: Boolean = false,
         declaredDemand: Boolean = false,
     ) {
@@ -798,8 +812,9 @@ class LuaTypeGraph {
             return
         }
 
-        // Recursion guard for head-to-head structural matching
-        if (!visited.add(valueType to useType)) return
+        // Recursion guard for head-to-head structural matching, built only for a pair that gets this far
+        val guard = visited ?: LuaCompatGuard()
+        if (!guard.enter(valueType, useType)) return
 
         // A trait is satisfied or it is not — there is no structure to propagate into (BUG-423).
         // Falling through when unsatisfied is deliberate: the branches below produce the specific
@@ -854,7 +869,7 @@ class LuaTypeGraph {
                         useType,
                         valueElement,
                         useElement,
-                        visited,
+                        guard,
                         certain,
                         declaredDemand,
                     )
@@ -900,7 +915,7 @@ class LuaTypeGraph {
                                 member,
                                 valueElement,
                                 useElement,
-                                visited,
+                                guard,
                                 certain,
                                 declaredDemand,
                             )
@@ -940,12 +955,12 @@ class LuaTypeGraph {
         }
 
         if (valueType is LuaGraphType.Function && useType is LuaGraphType.Function) {
-            checkFunctionCompatibility(valueType, useType, valueElement, useElement, visited)
+            checkFunctionCompatibility(valueType, useType, valueElement, useElement)
             return
         }
 
         if (valueType is LuaGraphType.Table && useType is LuaGraphType.Table) {
-            checkTableCompatibility(valueType, useType, valueElement, useElement, visited)
+            checkTableCompatibility(valueType, useType, valueElement, useElement)
             return
         }
 
@@ -957,7 +972,7 @@ class LuaTypeGraph {
                 useType.elementType,
                 valueElement,
                 useElement,
-                visited,
+                guard,
                 certain,
                 declaredDemand,
             )
@@ -1020,7 +1035,7 @@ class LuaTypeGraph {
         val memoisable = !(value is LuaGraphType.Table && use is LuaGraphType.Array)
         if (memoisable) compatMemo[key]?.let { return it }
 
-        if (!ctx.visited.add(value to use)) return true // Cycle = assume compatible (NOT memoized)
+        if (!ctx.visited.enter(value, use)) return true // Cycle = assume compatible (NOT memoized)
 
         // Depth grows ONLY on union-member recursion (distribution nesting); structural/array/
         // function recursion reuses ctx unchanged.
@@ -1153,7 +1168,6 @@ class LuaTypeGraph {
         use: LuaGraphType.Function,
         valueElement: PsiElement,
         useElement: PsiElement,
-        visited: MutableSet<Pair<LuaGraphType, LuaGraphType>>,
     ) {
         if (phase == CheckPhase.REPORT) {
             reportArity(value, use, useElement)
@@ -1289,7 +1303,6 @@ class LuaTypeGraph {
         use: LuaGraphType.Table,
         valueElement: PsiElement,
         useElement: PsiElement,
-        visited: MutableSet<Pair<LuaGraphType, LuaGraphType>>,
     ) {
         if (isNominallyCompatible(value, use, mutableSetOf())) return
 
@@ -1317,9 +1330,13 @@ class LuaTypeGraph {
                 val isRequired = use.isExact && !isMethodOnClass
 
                 // If the field is missing, it's only an error if it's required (non-optional).
-                // BUG-75: a table literal written to a member is not a construction of the member's class.
-                val constructs = !LuaMemberAssignmentSites.isWrittenToMember(valueElement)
-                if (phase == CheckPhase.REPORT && !LuaTypeAlgebra.isOptional(readType) && isRequired && constructs) {
+                // BUG-75: a table literal written to a member is not a construction of the member's class;
+                // asked last because it walks the PSI.
+                if (phase == CheckPhase.REPORT &&
+                    isRequired &&
+                    !LuaTypeAlgebra.isOptional(readType) &&
+                    !LuaMemberAssignmentSites.isWrittenToMember(valueElement)
+                ) {
                     addError(ElementError(valueElement, "Missing required field '$key'", ErrorSeverity.ERROR))
                 }
             }
@@ -1363,13 +1380,14 @@ class LuaTypeGraph {
         val steps = ArrayDeque<DownwardStep>()
         steps.addLast(DownwardStep(from, to))
         while (steps.isNotEmpty()) {
-            val pair = steps.last().next()
-            when {
-                pair == null -> steps.removeLast()
-                pair.second.upSet.add(
-                    canonical(pair.first),
-                ) -> steps.addLast(DownwardStep(canonical(pair.first), pair.second))
+            val step = steps.last()
+            if (!step.advance()) {
+                steps.removeLast()
+                continue
             }
+            val source = canonical(step.nextFrom)
+            val target = step.nextTo
+            if (target.upSet.add(source)) steps.addLast(DownwardStep(source, target))
         }
     }
 
@@ -1382,13 +1400,14 @@ class LuaTypeGraph {
         val steps = ArrayDeque<UpwardStep>()
         steps.addLast(UpwardStep(from, to))
         while (steps.isNotEmpty()) {
-            val pair = steps.last().next()
-            when {
-                pair == null -> steps.removeLast()
-                pair.first.downSet.add(
-                    canonical(pair.second),
-                ) -> steps.addLast(UpwardStep(pair.first, canonical(pair.second)))
+            val step = steps.last()
+            if (!step.advance()) {
+                steps.removeLast()
+                continue
             }
+            val source = step.nextFrom
+            val target = canonical(step.nextTo)
+            if (source.downSet.add(target)) steps.addLast(UpwardStep(source, target))
         }
     }
 
@@ -1609,17 +1628,48 @@ internal class PairScanMark(
 internal class MemberLog {
     private val seen: MutableSet<TypeNode> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
     private val members = ArrayList<TypeNode>()
+    private var walkedSet: OrderedSet<TypeNode>? = null
+    private var walkedEntries = 0
+    private var walkedAtMerges = -1L
 
-    /** The log after appending whatever [set] holds that it has not listed, as a stable copy. */
-    fun extendedBy(set: OrderedSet<TypeNode>): List<TypeNode> {
-        for (node in set) {
+    /**
+     * The log after appending whatever [set] holds that it has not listed. The result is the log's
+     * first entries as they stand now, and stays so while later calls append.
+     *
+     * [merges] is the graph's cluster-merge count. A set only grows at its end and a cluster only
+     * changes in a merge, so while [set] is the one last walked and no merge has happened since, the
+     * entries walked before add nothing and the walk resumes after them. Otherwise it starts over,
+     * which appends the same members in the same order as a walk that never resumed.
+     */
+    fun extendedBy(
+        set: OrderedSet<TypeNode>,
+        merges: Long,
+    ): List<TypeNode> {
+        val first = if (set === walkedSet && merges == walkedAtMerges) walkedEntries else 0
+        for (index in first until set.size) {
+            val node = set[index]
             if (node is VariableElement) node.clusterMembers().forEach(::append) else append(node)
         }
-        return members.toList()
+        walkedSet = set
+        walkedEntries = set.size
+        walkedAtMerges = merges
+        return MemberPrefix(members, members.size)
     }
 
     private fun append(node: TypeNode) {
         if (seen.add(node)) members += node
+    }
+}
+
+/** BUG-97: the first [size] entries of a list that only ever grows at its end. */
+private class MemberPrefix(
+    private val entries: List<TypeNode>,
+    override val size: Int,
+) : AbstractList<TypeNode>(),
+    RandomAccess {
+    override fun get(index: Int): TypeNode {
+        if (index !in 0 until size) throw IndexOutOfBoundsException("$index of $size")
+        return entries[index]
     }
 }
 
@@ -1636,6 +1686,16 @@ internal object LuaPairScan {
         downIndex: Int,
         mark: PairScanMark?,
     ): Int = if (mark == null || downIndex >= mark.down) 0 else mark.up
+
+    /**
+     * BUG-97: where a visit's walk over the down-set starts. When no value was added since [mark], a
+     * use seen there has no pair left to try ([firstValueIndex] is [upSize]), so the walk starts at
+     * the first newer use; a visit with neither builds no scan at all.
+     */
+    fun firstUseIndex(
+        mark: PairScanMark?,
+        upSize: Int,
+    ): Int = if (mark != null && mark.up == upSize) mark.down else 0
 }
 
 /**
@@ -1681,15 +1741,33 @@ private class DownwardStep(
     private val upstreams: Iterator<TypeNode>? = (from as? VariableElement)?.upSet?.iterator()
     private var downstreams: Iterator<TypeNode>? = null
 
-    /** The next pair to add, upstreams of [from] into [to] first, then [from] into each downstream of [to]. */
-    fun next(): Pair<TypeNode, VariableElement>? {
-        if (upstreams != null && upstreams.hasNext()) return upstreams.next() to to
+    /** The node of the pair [advance] found, to be added into [nextTo]'s up-set. */
+    var nextFrom: TypeNode = from
+        private set
+    var nextTo: VariableElement = to
+        private set
+
+    /**
+     * Moves to the next pair to add, upstreams of [from] into [to] first, then [from] into each
+     * downstream of [to]; false when there is none. Fields, not a `Pair`, carry it (BUG-97).
+     */
+    fun advance(): Boolean {
+        if (upstreams != null && upstreams.hasNext()) return found(upstreams.next(), to)
         val pending = downstreams ?: to.downSet.iterator().also { downstreams = it }
         while (pending.hasNext()) {
             val downstream = pending.next()
-            if (downstream is VariableElement) return from to downstream
+            if (downstream is VariableElement) return found(from, downstream)
         }
-        return null
+        return false
+    }
+
+    private fun found(
+        source: TypeNode,
+        target: VariableElement,
+    ): Boolean {
+        nextFrom = source
+        nextTo = target
+        return true
     }
 }
 
@@ -1701,14 +1779,32 @@ private class UpwardStep(
     private val downstreams: Iterator<TypeNode>? = (to as? VariableElement)?.downSet?.iterator()
     private var upstreams: Iterator<TypeNode>? = null
 
-    /** The next pair to add, [from] onto each downstream of [to] first, then each upstream of [from] onto [to]. */
-    fun next(): Pair<VariableElement, TypeNode>? {
-        if (downstreams != null && downstreams.hasNext()) return from to downstreams.next()
+    /** The variable of the pair [advance] found, whose down-set gets [nextTo]. */
+    var nextFrom: VariableElement = from
+        private set
+    var nextTo: TypeNode = to
+        private set
+
+    /**
+     * Moves to the next pair to add, [from] onto each downstream of [to] first, then each upstream of
+     * [from] onto [to]; false when there is none. Fields, not a `Pair`, carry it (BUG-97).
+     */
+    fun advance(): Boolean {
+        if (downstreams != null && downstreams.hasNext()) return found(from, downstreams.next())
         val pending = upstreams ?: from.upSet.iterator().also { upstreams = it }
         while (pending.hasNext()) {
             val upstream = pending.next()
-            if (upstream is VariableElement) return upstream to to
+            if (upstream is VariableElement) return found(upstream, to)
         }
-        return null
+        return false
+    }
+
+    private fun found(
+        source: VariableElement,
+        target: TypeNode,
+    ): Boolean {
+        nextFrom = source
+        nextTo = target
+        return true
     }
 }

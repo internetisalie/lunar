@@ -2,6 +2,11 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **Re-checking a large file after an edit is faster** (BUG-97). The checker no
+  longer re-reads everything a variable holds each time it returns to it, skips the uses a variable has
+  already paired, and stops copying and hashing types and error lists to answer questions it
+  could answer directly. Re-checking luals' 5 164-line `script/parser/compile.lua` after an edit takes
+  about 0.7 s instead of about 1.1 s. Its findings are unchanged.
 - **An edit inside a function body no longer re-analyses every file that uses a type declared there** (MAINT-67).
   A file that used a LuaCATS class, alias or method declared in another file was re-analysed after
   any edit to that file, even one inside a function body that left the declaration as it was. Lunar
