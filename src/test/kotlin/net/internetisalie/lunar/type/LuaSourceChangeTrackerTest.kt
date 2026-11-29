@@ -16,6 +16,7 @@ import net.internetisalie.lunar.lang.psi.types.LuaLookupState
 import net.internetisalie.lunar.lang.psi.types.LuaSourceChangeTracker
 import net.internetisalie.lunar.lang.psi.types.LuaSourceSetTracker
 import net.internetisalie.lunar.lang.psi.types.LuaStampTotal
+import net.internetisalie.lunar.lang.psi.types.LuaTrackedAnswers
 import net.internetisalie.lunar.lang.psi.types.LuaTrackedSources
 import net.internetisalie.lunar.lang.psi.types.LuaTypeSourceRecorder
 import net.internetisalie.lunar.lang.psi.types.LuaTypes
@@ -203,7 +204,11 @@ class LuaSourceChangeTrackerTest : BasePlatformTestCase() {
             listOf(warm, unidentified, nested, clean).map {
                 LuaSourceSetTracker(
                     owner,
-                    LuaTrackedSources(sources, listOf(it), emptyList()),
+                    LuaTrackedSources(
+                        sources,
+                        listOf(it),
+                        LuaTrackedAnswers(emptyList(), emptyList(), f.virtualFile.url),
+                    ),
                     LuaLookupState(Long.MIN_VALUE),
                 )
             }

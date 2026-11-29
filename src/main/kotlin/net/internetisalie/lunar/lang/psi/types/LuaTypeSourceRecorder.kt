@@ -44,11 +44,20 @@ object LuaTypeSourceRecorder {
      *   and still filling: what they consume later is consumed by this build too (MAINT-63 §3.2).
      * @property lookups the index lookups made for other files' declarations, each with the
      *   fingerprint of the files that answered (MAINT-69 design §2.2).
+     * @property isDoor the frame of a type door (`LuaTypeManagerImpl.resolveType`): what is
+     *   reported inside it reaches the frames below as covered (MAINT-67 design §3.1).
+     * @property coveredUrls files consumed inside a type door, verified through [doorReads] rather
+     *   than by their own counters.
+     * @property coveredLookups the index lookups made inside a type door.
+     * @property doorReads the type-door answers consumed, each with its fingerprint and the counter
+     *   values of the sources it consumed (MAINT-67 design §2.2).
      *
      * Every set is concurrent: a `LuaSourceSetTracker` reads a pending frame while another
      * thread's build may still be adding to it (MAINT-63 design §2.2).
      */
-    class SourceFrame {
+    class SourceFrame(
+        val isDoor: Boolean = false,
+    ) {
         val urls: MutableSet<String> = ConcurrentHashMap.newKeySet()
         val absences: MutableSet<String> = ConcurrentHashMap.newKeySet()
         val unreplayedWarm: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -56,15 +65,37 @@ object LuaTypeSourceRecorder {
         val rescuedGlobals: MutableSet<String> = ConcurrentHashMap.newKeySet()
         val pendingFrames: MutableSet<SourceFrame> = ConcurrentHashMap.newKeySet()
         val lookups: MutableSet<LuaIndexLookup> = ConcurrentHashMap.newKeySet()
+        val coveredUrls: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        val coveredLookups: MutableSet<LuaIndexLookup> = ConcurrentHashMap.newKeySet()
+        val doorReads: MutableSet<LuaDoorRead> = ConcurrentHashMap.newKeySet()
 
         fun absorb(other: SourceFrame) {
             urls.addAll(other.urls)
+            lookups.addAll(other.lookups)
+            coveredUrls.addAll(other.coveredUrls)
+            coveredLookups.addAll(other.coveredLookups)
+            doorReads.addAll(other.doorReads)
+            absorbMarks(other)
+        }
+
+        /**
+         * MAINT-67 design §3.1 step 4 — [other] replayed below a door: everything it consumed is
+         * covered. Its door reads are not copied; the enclosing door reports its own read instead.
+         */
+        fun absorbCovered(other: SourceFrame) {
+            coveredUrls.addAll(other.urls)
+            coveredUrls.addAll(other.coveredUrls)
+            coveredLookups.addAll(other.lookups)
+            coveredLookups.addAll(other.coveredLookups)
+            absorbMarks(other)
+        }
+
+        private fun absorbMarks(other: SourceFrame) {
             absences.addAll(other.absences)
             unreplayedWarm.addAll(other.unreplayedWarm)
             inProgressHits.addAll(other.inProgressHits)
             rescuedGlobals.addAll(other.rescuedGlobals)
             pendingFrames.addAll(other.pendingFrames)
-            lookups.addAll(other.lookups)
         }
 
         /** Nothing was consumed and nothing was unknown — [absorb]ing this frame cannot change one. */
@@ -75,7 +106,10 @@ object LuaTypeSourceRecorder {
                 inProgressHits.isEmpty() &&
                 rescuedGlobals.isEmpty() &&
                 pendingFrames.isEmpty() &&
-                lookups.isEmpty()
+                lookups.isEmpty() &&
+                coveredUrls.isEmpty() &&
+                coveredLookups.isEmpty() &&
+                doorReads.isEmpty()
     }
 
     private val openFrames = ThreadLocal.withInitial { ArrayDeque<SourceFrame>() }
@@ -141,6 +175,58 @@ object LuaTypeSourceRecorder {
 
     internal fun isUnidentified(url: String): Boolean = url.startsWith(UNIDENTIFIED_SOURCE)
 
+    /**
+     * MAINT-67 design §3.2 — runs [body] inside a type door. What [body] consumes reaches the frames
+     * below as covered. If [body] does not complete, the door's sources are reported to the frames
+     * below as raw sources, since no door read will verify them (steps 1–2).
+     */
+    fun <T> recordingDoor(body: () -> T): Pair<T, SourceFrame> {
+        val door = SourceFrame(isDoor = true)
+        var completed = false
+        try {
+            val result = recordingInto(door, body)
+            completed = true
+            return result
+        } finally {
+            if (!completed) report(door.urls + door.coveredUrls)
+        }
+    }
+
+    /** MAINT-67 design §3.4 step 5 — runs [body] with no frame open, so it records into no build. */
+    fun <T> isolated(body: () -> T): T {
+        val saved = openFrames.get()
+        openFrames.set(ArrayDeque())
+        try {
+            return body()
+        } finally {
+            openFrames.set(saved)
+        }
+    }
+
+    /**
+     * MAINT-67 design §3.1 steps 1–2 — the frames at or above the innermost open door take a report
+     * raw; the frames below it take it covered. With no door open every frame is raw.
+     */
+    private inline fun routed(
+        raw: (SourceFrame) -> Unit,
+        covered: (SourceFrame) -> Unit,
+    ) {
+        val stack = openFrames.get()
+        val innermostDoor = stack.indexOfLast { it.isDoor }
+        stack.forEachIndexed { index, frame -> if (index >= innermostDoor) raw(frame) else covered(frame) }
+    }
+
+    /** MAINT-67 design §3.1 step 6 — a type-door answer consumed, verified by its fingerprint. */
+    fun reportDoorRead(read: LuaDoorRead) {
+        routed(
+            raw = {
+                it.doorReads.add(read)
+                it.coveredUrls.addAll(read.sources.keys)
+            },
+            covered = { it.coveredUrls.addAll(read.sources.keys) },
+        )
+    }
+
     private fun <T> recordingInto(
         frame: SourceFrame,
         body: () -> T,
@@ -155,7 +241,8 @@ object LuaTypeSourceRecorder {
     }
 
     /**
-     * Adds [sourceUrls] to **every** open frame, not only the innermost (design §3.1 step 3).
+     * Adds [sourceUrls] to **every** open frame, not only the innermost (design §3.1 step 3): to its
+     * `urls`, or to its `coveredUrls` below an open type door (MAINT-67 design §3.1 step 3).
      *
      * That is the whole correctness of nesting: `forFile(libraryA)` can nest inside
      * `forFile(libraryB)`, and filling only the innermost frame would judge `libraryB` pinnable
@@ -163,7 +250,7 @@ object LuaTypeSourceRecorder {
      */
     fun report(sourceUrls: Collection<String>) {
         if (sourceUrls.isEmpty()) return
-        openFrames.get().forEach { it.urls.addAll(sourceUrls) }
+        routed(raw = { it.urls.addAll(sourceUrls) }, covered = { it.coveredUrls.addAll(sourceUrls) })
     }
 
     /**
@@ -206,13 +293,12 @@ object LuaTypeSourceRecorder {
         targetProject: Project,
         lookupKey: LuaLookupKey,
     ) {
-        val stack = openFrames.get()
-        if (stack.isEmpty()) return
+        if (openFrames.get().isEmpty()) return
         val tracker = LuaSourceChangeTracker.getInstance(targetProject)
         val epoch = tracker.currentEpoch() ?: return
         val answer = tracker.answerOf(lookupKey, epoch)
         val lookup = LuaIndexLookup(lookupKey, answer.fileIds)
-        stack.forEach { it.lookups.add(lookup) }
+        routed(raw = { it.lookups.add(lookup) }, covered = { it.coveredLookups.add(lookup) })
         report(answer.urls)
     }
 
@@ -274,7 +360,8 @@ object LuaTypeSourceRecorder {
     }
 
     /**
-     * Absorbs a stored frame — every set — into every open frame (design §3.1 step 6).
+     * Absorbs a stored frame — every set — into every open frame (design §3.1 step 6); below an open
+     * type door, as covered (MAINT-67 design §3.1 step 4).
      *
      * The empty-frame short-circuit is an optimisation and provably nothing else: [SourceFrame.absorb]
      * is one `addAll` per set, and an `addAll` of an empty collection changes no receiver. It earns its
@@ -283,9 +370,19 @@ object LuaTypeSourceRecorder {
      */
     fun replay(sourceFrame: SourceFrame) {
         if (sourceFrame.isEmpty()) return
-        openFrames.get().forEach { it.absorb(sourceFrame) }
+        routed(raw = { it.absorb(sourceFrame) }, covered = { it.absorbCovered(sourceFrame) })
     }
 
     /** How many frames are open on this thread; `0` means no snapshot build is in flight. */
     fun depth(): Int = openFrames.get().size
 }
+
+/**
+ * MAINT-67 design §2.2 — one type-door answer a build consumed: the resolved [name], the
+ * [fingerprint] of the answer, and the counter value of every source it consumed, by URL.
+ */
+data class LuaDoorRead(
+    val name: String,
+    val fingerprint: LuaTypeDigest,
+    val sources: Map<String, Long>,
+)

@@ -410,6 +410,7 @@ class LuaTypesSnapshot(
             val provenance = LuaLibraryProvenance.getInstance(targetProject)
             if (!provenance.isProvisioned(psiFile)) return false
             if (sourceFrame.urls.any { !provenance.isProvisionedUrl(it) }) return false
+            if (sourceFrame.coveredUrls.any { !provenance.isProvisionedUrl(it) }) return false
             return sourceFrame.absences.isEmpty() &&
                 sourceFrame.unreplayedWarm.isEmpty() &&
                 sourceFrame.inProgressHits.isEmpty() &&

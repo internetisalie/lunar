@@ -54,7 +54,9 @@ class LuaTypeManagerImpl(
     private data class CachedAnswer(
         val resolvedType: LuaType?,
         val sourceFrame: LuaTypeSourceRecorder.SourceFrame,
-    )
+    ) {
+        val fingerprint: LuaTypeDigest by lazy { LuaTypeFingerprint.of(resolvedType) }
+    }
 
     private val typeCache: CachedValue<MutableMap<String, CachedAnswer>> =
         CachedValuesManager.getManager(project).createCachedValue(
@@ -105,10 +107,37 @@ class LuaTypeManagerImpl(
         answerCache: MutableMap<String, CachedAnswer>,
         cacheKey: String,
         body: () -> LuaType?,
-    ): LuaType? {
+    ): CachedAnswer {
         val (resolvedType, sourceFrame) = LuaTypeSourceRecorder.recording(body)
-        answerCache[cacheKey] = CachedAnswer(resolvedType, sourceFrame)
-        return resolvedType
+        val answer = CachedAnswer(resolvedType, sourceFrame)
+        answerCache[cacheKey] = answer
+        return answer
+    }
+
+    /**
+     * MAINT-67 design §3.2 steps 3–5 — hands a `resolveType` answer to the open frames as a door
+     * read: its sources reach them as covered, and the read records the answer's fingerprint with
+     * the counter value of each source, so a tracker can re-verify it instead of rebuilding.
+     */
+    private fun reportTypeAnswer(
+        name: String,
+        answer: CachedAnswer,
+    ) {
+        if (LuaTypeSourceRecorder.depth() == 0) return
+        LuaTypeSourceRecorder.recordingDoor { LuaTypeSourceRecorder.replay(answer.sourceFrame) }
+        val tracker = LuaSourceChangeTracker.getInstance(project)
+        val consumed = answer.sourceFrame.urls + answer.sourceFrame.coveredUrls
+        val sources = consumed.associateWith { tracker.countOf(it) }
+        LuaTypeSourceRecorder.reportDoorRead(LuaDoorRead(name, answer.fingerprint, sources))
+    }
+
+    /** MAINT-67 design §2.3 — the fingerprint of the current answer for [name], resolved from [context]. */
+    internal fun typeFingerprint(
+        name: String,
+        context: PsiElement,
+    ): LuaTypeDigest {
+        val resolved = resolveType(name, context)
+        return typeCache.value[name]?.fingerprint ?: LuaTypeFingerprint.of(resolved)
     }
 
     private val resolvingModules = ThreadLocal.withInitial { mutableSetOf<String>() }
@@ -127,14 +156,17 @@ class LuaTypeManagerImpl(
         if (DumbService.isDumb(project)) return null
         val cache = typeCache.value
         cache[name]?.let {
-            LuaTypeSourceRecorder.replay(it.sourceFrame)
+            reportTypeAnswer(name, it)
             return it.resolvedType
         }
         if (name in resolvingTypes.get()) return null // Break reentrant cycles
 
         return try {
             resolvingTypes.get().add(name)
-            recordInto(cache, name) { doResolveType(name, context) }
+            val answer =
+                recordInto(cache, name) { LuaTypeSourceRecorder.recordingDoor { doResolveType(name, context) }.first }
+            reportTypeAnswer(name, answer)
+            answer.resolvedType
         } catch (e: ProcessCanceledException) {
             throw e
         } catch (e: IndexNotReadyException) {
@@ -170,7 +202,7 @@ class LuaTypeManagerImpl(
             return LuaPrimitiveType.ANY // Cycle detected
         }
         try {
-            return recordInto(cache, moduleName) { doResolveModule(moduleName, context) }
+            return recordInto(cache, moduleName) { doResolveModule(moduleName, context) }.resolvedType
         } finally {
             active.remove(moduleName)
         }
@@ -209,7 +241,7 @@ class LuaTypeManagerImpl(
                 doResolveGlobal(name, context).also {
                     if (it == null) LuaTypeSourceRecorder.reportAbsence("global:$name")
                 }
-            }
+            }.resolvedType
         } finally {
             resolvingGlobals.get().remove(name)
         }

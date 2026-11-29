@@ -24,7 +24,10 @@ class LuaIndexLookupPinnedTest : TypeElevenDefinitionLibraryTestCase() {
         val alpha = psiFileOf(checkNotNull(root.findChild("alpha.lua")))
         val alphaTypes = snapshotOf(alpha.virtualFile)
         val alphaFrame = frameOf(alphaTypes)
-        assertTrue("alpha must record K12: ${alphaFrame.lookups}", K12_CLASS in alphaFrame.lookups.map { it.key })
+        assertTrue(
+            "alpha must record K12: ${alphaFrame.lookups}",
+            K12_CLASS in (alphaFrame.lookups + alphaFrame.coveredLookups).map { it.key },
+        )
         val alphaDependency = runReadAction { LuaTypesSnapshot.churnDependencyFor(alpha, alphaFrame) }
         assertSame(
             "alpha must be pinned",
@@ -35,7 +38,10 @@ class LuaIndexLookupPinnedTest : TypeElevenDefinitionLibraryTestCase() {
         val shared = myFixture.addFileToProject("shared.lua", "local unrelated = 1\n")
         val other = myFixture.addFileToProject("other.lua", "local q = 1\n")
         val s0 = readerSnapshot(reader)
-        assertTrue("reader must replay K12: ${frameOf(s0).lookups}", K12_CLASS in frameOf(s0).lookups.map { it.key })
+        assertTrue(
+            "reader must replay K12: ${frameOf(s0).lookups}",
+            K12_CLASS in frameOf(s0).let { it.lookups + it.coveredLookups }.map { it.key },
+        )
 
         append(shared, "---@class K12\nlocal K12x = {}\n")
         val s1 = readerSnapshot(reader)

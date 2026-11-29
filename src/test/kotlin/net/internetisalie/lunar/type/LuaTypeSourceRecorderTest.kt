@@ -92,6 +92,22 @@ class LuaTypeSourceRecorderTest : BasePlatformTestCase() {
         assertEquals("a throwing build must leave no frame open", 0, LuaTypeSourceRecorder.depth())
     }
 
+    /** MAINT-67 TC 12. Mutation: `recordingDoor` reports nothing on an exception → red. */
+    fun testADoorAbandonedByAnExceptionReportsItsSourcesRaw() {
+        val (abandoned, outer) =
+            LuaTypeSourceRecorder.recording {
+                runCatching {
+                    LuaTypeSourceRecorder.recordingDoor<Unit> {
+                        LuaTypeSourceRecorder.report(listOf("file:///x67.lua"))
+                        throw IllegalStateException("build cancelled")
+                    }
+                }
+            }
+
+        assertTrue("premise: the door's body threw", abandoned.exceptionOrNull() is IllegalStateException)
+        assertTrue("the abandoned door's source is a raw source: ${outer.urls}", "file:///x67.lua" in outer.urls)
+    }
+
     /**
      * `depth()` is what §3.7 step 3 reads to decide a warm hit is nested rather than top-level, so
      * it has to count frames, not merely detect them.

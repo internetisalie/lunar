@@ -78,7 +78,7 @@ class LuaIndexLookupTest : BasePlatformTestCase() {
         val uc = myFixture.addFileToProject("uc.lua", "---@type C69\nlocal o\nlocal y = o:go()\nprint(y)\n")
         val other = myFixture.addFileToProject("other.lua", "local q = 1\n")
         assertEquals("undefined", typeOf(uc, "y"))
-        val keys = frameOf(uc).lookups.map { it.key }
+        val keys = frameOf(uc).let { it.lookups + it.coveredLookups }.map { it.key }
         assertTrue(
             "uc must record C69's members: $keys",
             LuaLookupKey(LuaLookupIndex.RECEIVER_MEMBER, LuaLookupScope.ALL, "C69") in keys,
@@ -127,7 +127,7 @@ class LuaIndexLookupTest : BasePlatformTestCase() {
         val uc = myFixture.addFileToProject("uc.lua", "---@type C69\nlocal o\nlocal y = o:go()\nprint(y)\n")
         val other = myFixture.addFileToProject("other.lua", "C69.x = 1\n")
         assertEquals("undefined", typeOf(uc, "y"))
-        assertTrue("uc must record other.lua", other.virtualFile.url in frameOf(uc).urls)
+        assertTrue("uc must record other.lua", other.virtualFile.url in frameOf(uc).let { it.urls + it.coveredUrls })
 
         append(other, "---@return number\nfunction C69:go() return 1 end\n")
 

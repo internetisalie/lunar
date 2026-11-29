@@ -96,7 +96,7 @@ class TypeElevenDr07LazyReferenceProbeTest : TypeElevenDefinitionLibraryTestCase
     ) {
         println(describe(label, libraryFile))
         val snapshot = snapshotOf(libraryFile)
-        val consumedNames = frameOf(snapshot).urls.map { it.substringAfterLast('/') }
+        val consumedNames = frameOf(snapshot).let { it.urls + it.coveredUrls }.map { it.substringAfterLast('/') }
         assertTrue(
             "$label: gadget.lua declares the type `Widget.part` names, so building lib.lua's snapshot " +
                 "consumed it; the recorded sources were $consumedNames",

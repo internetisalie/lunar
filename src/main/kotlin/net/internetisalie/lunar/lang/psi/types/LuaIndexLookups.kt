@@ -38,7 +38,8 @@ data class LuaLookupKey(
 )
 
 /**
- * The files that answered a [LuaLookupKey]: their ids, sorted, and their URLs. The ids are compared
+ * The files that answered a [LuaLookupKey]: their ids, sorted, and their URLs, index for index:
+ * `urls[i]` is the file whose id is `fileIds[i]` (MAINT-67 design §3.5). The ids are compared
  * exactly, not hashed, so two different answers never compare equal (BUG-125).
  */
 data class LuaLookupAnswer(
@@ -104,7 +105,8 @@ object LuaIndexLookups {
     private fun answerOf(files: Iterator<VirtualFile>): LuaLookupAnswer {
         val answering = mutableListOf<VirtualFile>()
         files.forEach { answering.add(it) }
-        return LuaLookupAnswer(answering.map { fileIdOf(it) }.sorted(), answering.map { it.url })
+        val pairs = answering.map { fileIdOf(it) to it.url }.sortedBy { it.first }
+        return LuaLookupAnswer(pairs.map { it.first }, pairs.map { it.second })
     }
 
     private fun fileIdOf(file: VirtualFile): Int = (file as? VirtualFileWithId)?.id ?: file.url.hashCode()

@@ -2,6 +2,13 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **An edit inside a function body no longer re-analyses every file that uses a type declared there** (MAINT-67).
+  A file that used a LuaCATS class, alias or method declared in another file was re-analysed after
+  any edit to that file, even one inside a function body that left the declaration as it was. Lunar
+  now remembers what each declared type it read looked like, and an edit that leaves those types as
+  they were no longer re-analyses the file on their account. A file that reads a value another file infers, or that
+  is analysed while one of its dependencies is itself still being analysed, is still re-analysed
+  after an edit to that dependency.
 - **Typing in one file no longer re-analyses every other file** (MAINT-69). An edit that changed what
   the project's indexes hold, such as adding a `local` inside a function, made Lunar treat every
   analysed file as out of date. Lunar now notes which global, class, alias and member names each

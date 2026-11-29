@@ -123,6 +123,7 @@ committed).
 | DR-05 | Soundness tests and their mutations | MAINT-67-01 to -04 | done |
 | DR-06 | A walk of kept snapshots for other files' PSI | Risk 1.3 | done |
 | DR-07 | Close Risk 1.5 by recorded answer sets, prototyped at `4a791d5b` | Risk 1.5 | done |
+| DR-08 | Mutation 10 against the DR-07 rule | requirements TC 14 | done |
 
 ### DR-01: base and change sweeps
 Counts over 316 files (luals 21, opensmce 126, factoryplanner 124, druid 45). The per-member columns
@@ -271,6 +272,15 @@ that run's `TEST-*.xml` output, which is no longer kept. Its printed line, `befo
 `forceFullRebuild()` gives `v` as `boolean` in both runs: it bumps the target tracker and so unpins
 `alpha` (TYPE-11), which then reads the project's `K12`. That is pinning policy, not this rule, so TC 23
 asserts the rebuild and the unchanged types and does not compare with `forceFullRebuild()`.
+
+### DR-08: mutation 10 against the DR-07 rule
+Mutation 10 was last run before design §3.5 step 5 gained `newlyAnswering` (DR-05). Run on the
+implementation with TC 14 as first written, whose covered lookup recorded no file ids, it stayed
+green: `b67.lua` answers the lookup and was not recorded, so `newlyAnswering` made it a source and
+covered for the dropped `addAll(coveredAnswerUrls)`. TC 14 then reached the second rule, which TC 23
+already isolates, and not the first. TC 14's lookup now records the current answer's file ids, with
+a premise that both files are among them, so only the first rule makes `b67.lua` a source: mutation
+10 turns TC 14 red and mutation 42 turns only TC 23 red.
 
 ## Test Case Gaps
 - design §3.4 steps 3 and 5's catch (dumb mode, `IndexNotReadyException`): why no fixture reaches

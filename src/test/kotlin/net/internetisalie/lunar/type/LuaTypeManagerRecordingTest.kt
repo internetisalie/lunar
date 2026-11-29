@@ -169,7 +169,7 @@ class LuaTypeManagerRecordingTest : TypeElevenDefinitionLibraryTestCase() {
         assertSame("the second call must be the memoized answer, or this asserts nothing", cold, warm)
         assertTrue(
             "a cache hit must replay the sources of the answer it serves, but the frame holds ${frame.urls}",
-            frame.urls.contains(urlOf(declaring)),
+            (frame.urls + frame.coveredUrls).contains(urlOf(declaring)),
         )
     }
 

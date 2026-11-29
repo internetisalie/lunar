@@ -105,6 +105,14 @@ class TypeElevenIncompleteFrameDecisionTest : TypeElevenDefinitionLibraryTestCas
         )
     }
 
+    /** MAINT-67: a project file read through a type door denies the pin. */
+    fun testAProjectFileReadThroughATypeDoorDeniesThePin() {
+        val sourceFrame = LuaTypeSourceRecorder.SourceFrame()
+        sourceFrame.coveredUrls.add(myFixture.addFileToProject("door.lua", "---@class Door\n").virtualFile.url)
+
+        assertFalse("a door-covered project source is still a source", verdictOn(sourceFrame))
+    }
+
     /** §3.3 step 7 / §1.10 V2. Mutation: delete the `rescuedGlobals` clause → red. */
     fun testAGlobalRescuedByTheAllScopeFallbackDeniesThePin() {
         val sourceFrame = LuaTypeSourceRecorder.SourceFrame()

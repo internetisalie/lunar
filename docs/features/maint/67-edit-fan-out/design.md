@@ -353,8 +353,9 @@ stops answering *after* the tracker is made changes the lookup's answer set, whi
 turns into a count move; it compares `LuaIndexLookup.fileIds` exactly since BUG-125. What is left is
 a file that answers now but was not recorded: a lookup replayed from a frame recorded at an earlier
 epoch (a pinned frame). No door read of this frame read that file for the lookup, so a read listing
-it for another reason says nothing about it; `newlyAnswering` keeps it raw whatever lists it (TC 14
-with no door read listing it, TC 23 with one; risks DR-07). For a lookup recorded at the current
+it for another reason says nothing about it; `newlyAnswering` keeps it raw whatever lists it (TC 23,
+where a door read lists it; risks DR-07). TC 14's lookup records the current answer, so it reaches
+only step 5's first `addAll`: a file no door read lists (risks DR-08). For a lookup recorded at the current
 epoch the recorded and current ids are equal and `newlyAnswering` is empty.
 
 ## 4. External Data & Parsing
