@@ -351,6 +351,9 @@ class LuaRunConfiguration(
                         .createColoredProcessHandler(commandLine)
 
                 ProcessTerminatedListener.attach(processHandler)
+                if (executor.getId() == DefaultDebugExecutor.EXECUTOR_ID) {
+                    processHandler.addProcessListener(LuaMissingSocketListener(project))
+                }
                 return processHandler
             }
         }

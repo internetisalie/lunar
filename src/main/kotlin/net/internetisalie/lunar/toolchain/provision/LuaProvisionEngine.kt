@@ -32,6 +32,7 @@ class LuaProvisionEngine(
     private val strategies: List<LuaProvisioningStrategy> = defaultStrategies(),
     private val sink: LuaProvisionResultSink = RegistryProvisionResultSink(),
     private val notifier: LuaProvisionNotifier = BalloonProvisionNotifier(),
+    private val socketInstall: LuaSocketInstall = LuaSocketInstall(),
 ) {
     /**
      * Runs the pipeline for [job]. A [LuaProvisionException] surfaces as an ERROR balloon;
@@ -357,6 +358,16 @@ class LuaProvisionEngine(
                 "Provisioned Lua toolchain '${result.environmentName}'"
             }
         notifier.notify(setup.job.project, "$label (${run.components.size} tools)", NotificationType.INFORMATION)
+        if (!run.skippedAll && run.manifest.components.containsKey("luarocks")) installDebugSupport(setup)
+    }
+
+    /** BUG-538: the debugger needs luasocket; a failure warns but leaves the provisioning successful. */
+    private fun installDebugSupport(setup: LuaProvisionSetup) {
+        setup.job.indicator.text = "Installing luasocket for debugging"
+        val rootDir = Path.of(setup.job.request.rootDir)
+        val failure = socketInstall.installInto(rootDir, setup.platform, setup.job.indicator) ?: return
+        val warning = "Could not install luasocket, so debugging will not work in this environment: $failure"
+        notifier.notify(setup.job.project, warning, NotificationType.WARNING)
     }
 
     private fun strategyById(id: String): LuaProvisioningStrategy? = strategies.firstOrNull { it.id == id }

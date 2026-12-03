@@ -3,7 +3,7 @@ id: "BUG-538"
 title: "Debugging in a wizard-provisioned environment fails: mobdebug requires luasocket, which provisioning does not install"
 type: "bug"
 parent_id: "BUG"
-status: "todo"
+status: "done"
 priority: "medium"
 folders:
   - "[[features/bug-fixes|bug-fixes]]"
@@ -76,7 +76,7 @@ Evidence, under `~/.cache/claude-scratch/lunar/maint-44/hv/`:
 - Earlier verification ran against interpreters that already had luasocket: MAINT-22's checklist uses
   "PUC 5.1 env (+luasocket)", and DEBUG-13 used "`lua 5.4.7` + luasocket".
 
-## 4. Open design question (for planning, not decided here)
+## 4. Design decision
 Which layer should own the dependency?
 1. **Provisioning installs luasocket** into every environment it creates, or offers it as a catalog
    option that defaults on when LuaRocks is included. That needs LuaRocks and a C compiler, and it does
@@ -88,3 +88,43 @@ Which layer should own the dependency?
    launch) and report "Debugging needs luasocket in this environment" with an action such as
    `luarocks install luasocket` into the active environment. This is the cheapest change, and it could
    be combined with either option above.
+
+**Decision: options 1 and 3 together.** Lunar provisions runtimes and rocks itself, so an environment
+it creates should be debuggable as created, and a guidance message alone is not enough.
+
+1. **Provisioning installs luasocket.** When a provisioning run (not an all-skipped one) leaves LuaRocks
+   in the environment, `LuaProvisionEngine` runs the environment's own `bin/luarocks install luasocket`
+   (`LuaSocketInstall`, reusing `LuaRocksInstallStrategy.buildArgv`/`classify` and `ExecServiceRockInstaller`).
+   It is best-effort: a failure (for example no C compiler) leaves provisioning successful and raises a
+   WARNING balloon naming the failure. It is not a feed kind, so the dialogs, manifest and hashes are
+   unchanged. Environments Lunar did not provision are covered by part 2.
+2. **The debug launch explains or fixes a missing socket.** The preloader (`src/main/lua/debug.lua`)
+   probes `pcall(require, "socket")` before loading the debugger and, on failure, writes
+   "debugging needs luasocket in this Lua environment" plus the `luarocks install luasocket` hint to
+   stderr and exits 1. In the preloader it sees exactly the `LUA_PATH`/`LUA_CPATH` the environment applied,
+   and a pre-launch probe would spawn a second interpreter on every Debug launch. `LuaMissingSocketListener`
+   (attached to Debug launches only) matches that line in the process output and raises an error
+   notification: with an "Install luasocket" action when a `luarocks` resolves for the project, else the
+   command as text. The install runs in a background task, never on the EDT.
+
+The install action is offered only for a Lunar-managed luarocks: the project's resolved `luarocks`
+tool must have `Origin.PROVISIONED`, and its env root is `<root>/bin/luarocks`'s grandparent
+(`LuaDebugSocketGuidance.managedRoot`, pure and unit-tested). It runs `LuaRocksInstallStrategy.buildArgv`
+for that root, so Windows gets `--lua-dir`/`--tree`. Any other luarocks (system, discovered, manual)
+gets the plain `luarocks install luasocket` hint only, so Lunar never installs into a system tree.
+Bundling luasocket with the debugger (option 2) remains a possible follow-up.
+
+## 5. Root Cause
+`debug.lua` called `require("lunar.debug")` directly, so mobdebug's load-time `require "socket"`
+(`mobdebug/init.lua:107`) surfaced as a raw traceback. Nothing named luasocket.
+
+## 6. Fix Strategy and Test Strategy
+See section 4. Tests: `LuaDebugPreloaderSocketTest` runs `~/bin/lua` with the preloader as `LUA_INIT` and
+`LUA_PATH`/`LUA_CPATH` that hide `socket` (exit 1, guidance text, no traceback);
+`LuaDebugSocketGuidanceTest` (marker match, message variants, managed vs non-managed install decision); `LuaSocketInstallTest` (argv, failure
+returned not thrown, no luarocks means no-op).
+
+## Resolution
+Provisioning now installs luasocket into a new environment that includes LuaRocks (warning on failure),
+and a Debug launch whose `require "socket"` fails reports "Debugging needs luasocket in this Lua
+environment" with an install action for a Lunar-managed environment, else the `luarocks install luasocket` hint.
