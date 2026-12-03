@@ -3,7 +3,7 @@ id: "BUG-451"
 title: "Lunar's unconditional `--std` overrides the project's own `.luacheckrc`, producing false warnings on every rockspec and spec file"
 type: "bug"
 parent_id: "BUG"
-status: "todo"
+status: "done"
 priority: "high"
 folders:
   - "[[features/bug-fixes|bug-fixes]]"
@@ -75,3 +75,10 @@ No test in `src/test/kotlin` places a `.luacheckrc` on disk, asserts the working
 asserts the *effective* std. That is why this survived. A regression test must run luacheck for
 real against a fixture project containing a `.luacheckrc` and a rockspec, and assert warning
 counts — asserting the argument vector is what produced the false confidence in the first place.
+
+## Resolution
+
+`resolveArguments` in `LuaCheckCommandLine.kt` now adds the target's `--std` only when neither the
+user's configured arguments contain `--std` nor a `.luacheckrc` exists in the working directory or
+any ancestor (luacheck's own discovery rule). Option 1 of the fix strategy. Covered by three
+`LuaCheckCommandLineTest` cases; `TC1` no longer pins the defect.

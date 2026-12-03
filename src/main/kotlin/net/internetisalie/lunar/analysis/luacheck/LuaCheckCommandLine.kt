@@ -22,7 +22,7 @@ fun newLuaCheckCommandLine(
         GeneralCommandLine(tool.path)
             .withWorkDirectory(workDirectory.path)
 
-    cmd.addParameters(dedupePairs(resolveArguments(project)))
+    cmd.addParameters(dedupePairs(resolveArguments(project, workDirectory)))
     if (useStdin) {
         cmd.addParameters("--filename", targetFileName, "-")
     } else {
@@ -71,23 +71,33 @@ private class DedupAccumulator {
     }
 }
 
-private fun resolveArguments(project: Project): List<String> {
-    val args = mutableListOf<String>()
+private const val LUACHECK_CONFIG_NAME = ".luacheckrc"
 
+private fun resolveArguments(
+    project: Project,
+    workDirectory: VirtualFile,
+): List<String> {
     val configured =
         LuaToolchainProjectSettings
             .getInstance(project)
             .effectiveKindOption(LuaKindOptionKeys.LUACHECK_ARGUMENTS)
-    if (configured.isNotEmpty()) {
-        args.addAll(ParametersListUtil.parseToArray(configured))
-    }
+    val args = ParametersListUtil.parseToArray(configured).toMutableList()
 
-    // Add target-specific --std if available (TARGET-05)
-    LuaProjectSettings.getInstance(project).state.getTarget().getLuacheckStd()?.let { std ->
-        args.add("--std")
-        args.add(std)
+    // The target std is a default for projects without luacheck configuration (TARGET-05, BUG-451):
+    // a CLI --std outranks .luacheckrc and disables its per-path (rockspec, busted) defaults.
+    val userStd = args.any { it == "--std" || it.startsWith("--std=") }
+    val readsConfig = "--no-config" !in args && hasProjectConfig(workDirectory)
+    if (!userStd && !readsConfig) {
+        LuaProjectSettings.getInstance(project).state.getTarget().getLuacheckStd()?.let { std ->
+            args.add("--std")
+            args.add(std)
+        }
     }
 
     args.addAll(DEFAULT_ARGS)
     return args
 }
+
+/** luacheck looks for [LUACHECK_CONFIG_NAME] in the working directory and each of its ancestors. */
+private fun hasProjectConfig(workDirectory: VirtualFile): Boolean =
+    generateSequence(workDirectory) { it.parent }.any { it.findChild(LUACHECK_CONFIG_NAME) != null }

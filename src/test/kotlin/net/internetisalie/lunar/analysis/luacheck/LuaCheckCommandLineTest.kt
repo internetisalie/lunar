@@ -13,12 +13,7 @@ import java.util.UUID
  * TOOLING-02 kind-scoped option; an empty registry yields `null` (no hardcoded default path).
  */
 class LuaCheckCommandLineTest : ToolchainSettingsTestCase() {
-    /**
-     * PINS KNOWN-DEFECTIVE BEHAVIOUR (BUG-451): `containsAll` passes because `--std max` is present,
-     * but production appends `--std lua54` after it and that one wins, overriding the project's
-     * `.luacheckrc`. When BUG-451 is fixed this expectation is meant to change.
-     */
-    fun `test TC1 PINS BUG-451 resolves bound tool and merges configured plus default arguments`() {
+    fun `test TC1 resolves bound tool and merges configured plus default arguments`() {
         val luaCheck = seedToolAt("luacheck", "/tmp/tools/luacheck")
         settings.setBinding("luacheck", luaCheck.id)
         settings.setKindOption(LuaKindOptionKeys.LUACHECK_ARGUMENTS, "--std max")
@@ -30,6 +25,40 @@ class LuaCheckCommandLineTest : ToolchainSettingsTestCase() {
         val params = cmd.parametersList.list
         assertTrue(params.containsAll(listOf("--std", "max", "--codes", "--ranges", "a.lua")))
         assertEquals("a.lua", params.last())
+    }
+
+    fun `test BUG-451 target std is sent when no luacheckrc exists`() {
+        assertEquals(listOf("--std"), stdFlags(configuredArgs = "", rcPresent = false).take(1))
+    }
+
+    fun `test BUG-451 target std is omitted when luacheckrc is discoverable`() {
+        assertEquals(emptyList<String>(), stdFlags(configuredArgs = "", rcPresent = true))
+    }
+
+    fun `test BUG-451 explicit std in settings is the only std sent`() {
+        assertEquals(listOf("--std", "max"), stdFlags(configuredArgs = "--std max", rcPresent = false))
+    }
+
+    fun `test BUG-451 explicit std in equals form suppresses the target std`() {
+        assertEquals(emptyList<String>(), stdFlags(configuredArgs = "--std=max", rcPresent = false))
+    }
+
+    fun `test BUG-451 no-config sends the target std despite a luacheckrc`() {
+        assertEquals(listOf("--std"), stdFlags(configuredArgs = "--no-config", rcPresent = true).take(1))
+    }
+
+    private fun stdFlags(
+        configuredArgs: String,
+        rcPresent: Boolean,
+    ): List<String> {
+        val luaCheck = seedToolAt("luacheck", "/tmp/tools/luacheck")
+        settings.setBinding("luacheck", luaCheck.id)
+        settings.setKindOption(LuaKindOptionKeys.LUACHECK_ARGUMENTS, configuredArgs)
+        val root = myFixture.tempDirFixture.getFile(".")!!
+        if (rcPresent) myFixture.addFileToProject(".luacheckrc", "std = 'min'")
+        val params = newLuaCheckCommandLine(project, "a.lua", root)!!.parametersList.list
+        val at = params.indexOf("--std")
+        return if (at < 0) emptyList() else params.subList(at, at + 2)
     }
 
     fun `test TC2 empty registry yields null without default path`() {
