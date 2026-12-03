@@ -97,7 +97,7 @@ sealed class LuaGraphType {
          *
          * **That is the intent, and on the `@class` path it is not what the code does** (COMP-09-05).
          * A `---@class V` declaring `__add` has always completed it on the instance, because
-         * [Companion.classTable] copies every member into [localMembers] — measured, `v.` offers
+         * [Companion.canonicalClass] copies every member into [localMembers] — measured, `v.` offers
          * `[__add, len, x]` and `v:` offers `[len]`. COMP-09-05 makes that member reach this set
          * *as well*, so the operator position sees it; it deliberately does **not** remove it from
          * [localMembers], because that would change what completion offers, which is a behaviour
@@ -367,7 +367,7 @@ sealed class LuaGraphType {
                     result
                 }
 
-                is LuaClassType -> classTable(type, graph, visited)
+                is LuaClassType -> classGraphType(type, graph, visited)
 
                 is LuaUnionType -> {
                     val result = Union(emptySet())
@@ -417,8 +417,21 @@ sealed class LuaGraphType {
                 .flatMapTo(mutableSetOf()) { it.metamethods }
         }
 
+        /** Inside a canonical build a class is its shared table; anywhere else, an overlay of it. */
+        private fun classGraphType(
+            type: LuaClassType,
+            graph: LuaTypeGraph,
+            visited: MutableMap<LuaType, LuaGraphType>,
+        ): Table {
+            if (graph.sharedBuildDepth > 0) return canonicalClass(type, graph).table
+            return overlayClass(type, graph, visited)
+        }
+
         /**
-         * A `@class` as a graph table (COMP-09-05).
+         * A `@class` as a graph table (COMP-09-05), converted once per graph (BUG-96). Each declared
+         * member is converted under [LuaTypeGraph.sharedBuildDepth], so everything beneath the table is
+         * shared too, and every member node is marked shared: an edge into it meets a clone private to
+         * that edge ([LuaTypeGraph.addEdge]). Readers see it through [overlayClass].
          *
          * A member whose name is a known metamethod contributes to [Table.metamethods] **as well
          * as** staying in [Table.localMembers] — see that property's KDoc for why "as well as" and
@@ -443,28 +456,110 @@ sealed class LuaGraphType {
          *    observable, no test pins it" — was wrong, and self-contradicting: data-class equality
          *    over this set is itself an argument that it is observable state.
          */
-        private fun classTable(
+        internal fun canonicalClass(
+            type: LuaClassType,
+            graph: LuaTypeGraph,
+        ): LuaTypeGraph.SharedClass {
+            graph.sharedClass(type)?.let { return it }
+            val table =
+                Table(
+                    type.name,
+                    LinkedHashMap(),
+                    mutableListOf(),
+                    isExact = true,
+                    metamethods = type.getMembers().keys.filterTo(mutableSetOf()) { it in ALL_METAMETHODS },
+                )
+            val shared = LuaTypeGraph.SharedClass(table, LinkedHashMap())
+            graph.putSharedClass(type, shared)
+            convertCanonicalMembers(type, shared, graph)
+            return shared
+        }
+
+        private fun convertCanonicalMembers(
+            type: LuaClassType,
+            shared: LuaTypeGraph.SharedClass,
+            graph: LuaTypeGraph,
+        ) {
+            val memberNodes = shared.table.localMembers as MutableMap<kotlin.String, VariableNode>
+            val superGraphTypes = shared.table.superTypes as MutableList<LuaGraphType>
+            graph.sharedBuildDepth++
+            try {
+                val visited = mutableMapOf<LuaType, LuaGraphType>(type to shared.table)
+                type.getMembers().forEach { (name, member) ->
+                    val (memberNode, graphType) = convertedNodeFor(member.type, graph, visited)
+                    memberNode.downSet.add(graph.convertedMemberUse(memberNode, graphType))
+                    graph.markShared(memberNode) { clone ->
+                        clone.downSet.add(graph.convertedMemberUse(clone, graphType))
+                        graphType
+                    }
+                    memberNodes[name] = memberNode
+                    shared.memberTypes[name] = graphType
+                }
+                type.superTypes.forEach { superGraphTypes.add(fromLuaType(it, graph, visited)) }
+            } finally {
+                graph.sharedBuildDepth--
+            }
+        }
+
+        /**
+         * One annotation's view of [type]'s canonical table (BUG-96): its own member nodes, so the sites
+         * reaching one annotated variable meet at them, holding the canonical member types; a declared
+         * member function gets its own declared parameter nodes ([overlayMemberType]).
+         */
+        internal fun overlayClass(
             type: LuaClassType,
             graph: LuaTypeGraph,
             visited: MutableMap<LuaType, LuaGraphType>,
         ): Table {
-            val declaredMembers = type.getMembers()
+            val shared = canonicalClass(type, graph)
             val memberNodes = LinkedHashMap<kotlin.String, VariableNode>()
             val superGraphTypes = mutableListOf<LuaGraphType>()
-            val classGraphType =
-                Table(
-                    type.name,
-                    memberNodes,
-                    superGraphTypes,
-                    isExact = true,
-                    metamethods = declaredMembers.keys.filterTo(mutableSetOf()) { it in ALL_METAMETHODS },
-                )
-            visited[type] = classGraphType
-            declaredMembers.forEach { (name, member) ->
-                memberNodes[name] = memberNodeFor(member.type, graph, visited)
+            val table =
+                Table(type.name, memberNodes, superGraphTypes, isExact = true, metamethods = shared.table.metamethods)
+            visited[type] = table
+            val anchor = graph.firstNodeElement() ?: error("Graph must have at least one node")
+            shared.memberTypes.forEach { (name, canonicalType) ->
+                val graphType = overlayMemberType(canonicalType, graph)
+                val node = graph.variable(anchor)
+                node.upSet.add(graph.value(node.element, graphType))
+                node.downSet.add(graph.convertedMemberUse(node, graphType))
+                memberNodes[name] = node
             }
             type.superTypes.forEach { superGraphTypes.add(fromLuaType(it, graph, visited)) }
-            return classGraphType
+            return table
+        }
+
+        private fun overlayMemberType(
+            type: LuaGraphType,
+            graph: LuaTypeGraph,
+        ): LuaGraphType =
+            when {
+                type is Function && type.declaredSignature -> overlayFunction(type, graph)
+                type is Union -> Union.create(type.types.map { overlayMemberType(it, graph) })
+                else -> type
+            }
+
+        private fun overlayFunction(
+            fn: Function,
+            graph: LuaTypeGraph,
+        ): Function = fn.copy(params = fn.params.map { overlayParameter(it, graph) })
+
+        /**
+         * A fresh declared parameter node for one overlay, holding the type recorded when the canonical
+         * parameter was converted. The canonical node itself is wired like any other and may already
+         * be clustered, so its up-set is not a reliable reading of the declared type.
+         */
+        private fun overlayParameter(
+            param: Function.Parameter,
+            graph: LuaTypeGraph,
+        ): Function.Parameter {
+            val declared = graph.declaredParamType(param.node) ?: return param
+            val anchor = graph.firstNodeElement() ?: error("Graph must have at least one node")
+            val node = graph.variable(anchor)
+            node.upSet.add(graph.value(node.element, declared))
+            val demand = LuaTypeAlgebra.parameterDemand(declared, param.isOptional)
+            node.downSet.add(graph.convertedSlotUse(node, demand, declaredDemand = true))
+            return param.copy(node = node)
         }
 
         /**
@@ -482,6 +577,7 @@ sealed class LuaGraphType {
             val (paramNode, graphType) = convertedNodeFor(param.type, graph, visited)
             val demand = LuaTypeAlgebra.parameterDemand(graphType, param.isOptional)
             paramNode.downSet.add(graph.convertedSlotUse(paramNode, demand, declaredDemand = true))
+            if (graph.sharedBuildDepth > 0) graph.recordDeclaredParam(paramNode, graphType)
             return paramNode
         }
 
@@ -493,6 +589,12 @@ sealed class LuaGraphType {
         ): VariableNode {
             val (slotNode, graphType) = convertedNodeFor(slotType, graph, visited)
             slotNode.downSet.add(graph.convertedSlotUse(slotNode, graphType, declaredDemand = false))
+            if (graph.sharedBuildDepth > 0) {
+                graph.markShared(slotNode) { clone ->
+                    clone.downSet.add(graph.convertedSlotUse(clone, graphType, declaredDemand = false))
+                    graphType
+                }
+            }
             return slotNode
         }
 
@@ -504,6 +606,12 @@ sealed class LuaGraphType {
         ): VariableNode {
             val (memberNode, graphType) = convertedNodeFor(memberType, graph, visited)
             memberNode.downSet.add(graph.convertedMemberUse(memberNode, graphType))
+            if (graph.sharedBuildDepth > 0) {
+                graph.markShared(memberNode) { clone ->
+                    clone.downSet.add(graph.convertedMemberUse(clone, graphType))
+                    graphType
+                }
+            }
             return memberNode
         }
 

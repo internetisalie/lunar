@@ -2,6 +2,14 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **A file that annotates the same classes many times is checked in seconds, not minutes** (BUG-96).
+  Each `---@type` or `---@param` naming a class built its own copy of the whole class, with every
+  member of every class its signatures reach, and checking then joined those copies to one another.
+  Lunar now builds each class once per file and gives every annotation a light view of it with its
+  own members and declared parameters. fallo's 514-line `init.lua` is checked in about 1 s instead
+  of about 80 s, and druid's `druid_instance.lua` in about 5 s instead of about 21 s. Some findings
+  that repeated a class or function type once per copy now name it fewer times, and some that were
+  reported as errors only because of those copies are now hypotheses.
 - **The gutter run button works on every test it marks** (BUG-129). A `test_` function or a
   `describe`/`it` block in a file that did not mention lunity or busted, and was not named like a test
   file, showed a run icon whose popup read *Nothing here*. It now offers Run and Debug, and a Lunity

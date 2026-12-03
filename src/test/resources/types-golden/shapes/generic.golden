@@ -3,30 +3,30 @@
 [errors]
 HYPOTHESIS|{ ... } | G is not assignable to { ... }|(119,122)|LuaMethodExprImpl
 [elements]
-(102,103)|LuaNameRefImpl|{ ... } | G|1b9b886aec748194
-(106,107)|LuaNameRefImpl|{ ... } | G|1b9b886aec748194
-(106,107)|LuaVarImpl|{ ... } | G|1b9b886aec748194
+(102,103)|LuaNameRefImpl|{ ... } | G|f24dbd52cc7bf9ee
+(106,107)|LuaNameRefImpl|{ ... } | G|f24dbd52cc7bf9ee
+(106,107)|LuaVarImpl|{ ... } | G|f24dbd52cc7bf9ee
 (108,125)|LuaLocalVarDeclImpl|number|d23f1804b4c91c9f
 (114,115)|LuaNameRefImpl|number|d23f1804b4c91c9f
-(118,119)|LuaNameRefImpl|{ ... } | G|1b9b886aec748194
-(118,119)|LuaVarImpl|{ ... } | G|1b9b886aec748194
+(118,119)|LuaNameRefImpl|{ ... } | G|f24dbd52cc7bf9ee
+(118,119)|LuaVarImpl|{ ... } | G|f24dbd52cc7bf9ee
 (118,125)|LuaFuncCallImpl|number|d23f1804b4c91c9f
-(12,24)|LuaLocalVarDeclImpl|{ ... } | G|1b9b886aec748194
+(12,24)|LuaLocalVarDeclImpl|{ ... } | G|f24dbd52cc7bf9ee
 (123,124)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
 (126,145)|LuaLocalVarDeclImpl|string|e87ba97e700edac9
 (132,133)|LuaNameRefImpl|string|e87ba97e700edac9
-(136,137)|LuaNameRefImpl|{ ... } | G|1b9b886aec748194
-(136,137)|LuaVarImpl|{ ... } | G|1b9b886aec748194
+(136,137)|LuaNameRefImpl|{ ... } | G|f24dbd52cc7bf9ee
+(136,137)|LuaVarImpl|{ ... } | G|f24dbd52cc7bf9ee
 (136,145)|LuaFuncCallImpl|string|e87ba97e700edac9
 (141,144)|LuaTerminalExprImpl|string|e87ba97e700edac9
-(18,19)|LuaNameRefImpl|{ ... } | G|1b9b886aec748194
+(18,19)|LuaNameRefImpl|{ ... } | G|f24dbd52cc7bf9ee
 (22,24)|LuaTableConstructorImpl|{ ... }|99b21e071ce74635
 (66,95)|LuaFuncDeclImpl|fun(x)|4826af82be189982
 (80,81)|LuaNameRefImpl|T|18fb9d5ce7258731
 (83,91)|LuaFinalStatementImpl|T|18fb9d5ce7258731
 (90,91)|LuaNameRefImpl|T|18fb9d5ce7258731
 (90,91)|LuaVarImpl|T|18fb9d5ce7258731
-(96,107)|LuaLocalVarDeclImpl|{ ... } | G|1b9b886aec748194
+(96,107)|LuaLocalVarDeclImpl|{ ... } | G|f24dbd52cc7bf9ee
 [globals]
 [fileReturn]
 any|d6a7cd2a7371b1a1

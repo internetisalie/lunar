@@ -2,10 +2,8 @@
 # source-sha256 ff7c4b7f84f6b040f35ed088a7e02ea6e3b4290fbf5ef0f9ea827c85c94eaa5f
 [errors]
 ERROR|LunarFixtureShape | LunarFixtureShape | { ... } is not assignable to LunarFixtureShape|(856,906)|LuaLocalVarDeclImpl
-ERROR|LunarFixtureShape | LunarFixtureShape | { ... } is not assignable to LunarFixtureShape|(862,874)|LuaNameRefImpl
 ERROR|LunarFixtureShape | { ... } is not assignable to LunarFixtureShape|(856,906)|LuaLocalVarDeclImpl
 ERROR|LunarFixtureShape | { ... } is not assignable to LunarFixtureShape|(862,874)|LuaNameRefImpl
-ERROR|LunarFixtureShape | { ... } is not assignable to LunarFixtureShape|(877,906)|LuaFuncCallImpl
 HYPOTHESIS|LunarFixtureShape | { ... } is not assignable to LunarFixtureShape|(554,640)|LuaFuncDeclImpl
 HYPOTHESIS|fun(width, unit) | fun(width, unit) is not assignable to fun(p, p)|(877,906)|LuaFuncCallImpl
 HYPOTHESIS|fun(width, unit) | fun(width, unit) is not assignable to fun(width, unit)|(580,583)|LuaFuncNamePropertyImpl
@@ -13,8 +11,8 @@ HYPOTHESIS|fun(width, unit) | fun(width, unit) is not assignable to fun(width, u
 HYPOTHESIS|{ ... } | LunarFixtureBox is not assignable to { ... }|(803,809)|LuaIndexExprImpl
 HYPOTHESIS|{ ... } | LunarFixtureBox is not assignable to { ... }|(816,823)|LuaIndexExprImpl
 [elements]
-(440,468)|LuaLocalVarDeclImpl|{ ... } | LunarFixtureShape|0932455c3dd2e8dc
-(446,463)|LuaNameRefImpl|{ ... } | LunarFixtureShape|0932455c3dd2e8dc
+(440,468)|LuaLocalVarDeclImpl|{ ... } | LunarFixtureShape|de82be104d9d2311
+(446,463)|LuaNameRefImpl|{ ... } | LunarFixtureShape|de82be104d9d2311
 (466,468)|LuaTableConstructorImpl|{ ... }|99b21e071ce74635
 (554,640)|LuaFuncDeclImpl|fun(width, unit)|09f6fbb007c05927
 (584,589)|LuaNameRefImpl|number|d23f1804b4c91c9f
@@ -39,19 +37,19 @@ HYPOTHESIS|{ ... } | LunarFixtureBox is not assignable to { ... }|(816,823)|LuaI
 (812,823)|LuaVarImpl|number|d23f1804b4c91c9f
 (816,823)|LuaIndexExprImpl|number|d23f1804b4c91c9f
 (816,823)|LuaVarSuffixImpl|number|d23f1804b4c91c9f
-(856,906)|LuaLocalVarDeclImpl|LunarFixtureShape | LunarFixtureShape | { ... } | LunarFixtureShape|b62c9fefabb01d10
-(862,874)|LuaNameRefImpl|LunarFixtureShape | LunarFixtureShape | { ... } | LunarFixtureShape|b62c9fefabb01d10
-(877,894)|LuaNameRefImpl|{ ... } | LunarFixtureShape|0932455c3dd2e8dc
-(877,897)|LuaVarImpl|fun(width, unit) | fun(width, unit)|e698984ed45e317c
-(877,906)|LuaFuncCallImpl|LunarFixtureShape | LunarFixtureShape | { ... }|0c94d02271e741c0
-(894,897)|LuaIndexExprImpl|fun(width, unit) | fun(width, unit)|e698984ed45e317c
-(894,897)|LuaVarSuffixImpl|fun(width, unit) | fun(width, unit)|e698984ed45e317c
+(856,906)|LuaLocalVarDeclImpl|LunarFixtureShape | LunarFixtureShape | { ... } | LunarFixtureShape|a6f0ac199cb86e59
+(862,874)|LuaNameRefImpl|LunarFixtureShape | LunarFixtureShape | { ... } | LunarFixtureShape|a6f0ac199cb86e59
+(877,894)|LuaNameRefImpl|{ ... } | LunarFixtureShape|de82be104d9d2311
+(877,897)|LuaVarImpl|fun(width, unit) | fun(width, unit)|85b4953b69fc27e0
+(877,906)|LuaFuncCallImpl|LunarFixtureShape | LunarFixtureShape | { ... }|e21b860db7f6046a
+(894,897)|LuaIndexExprImpl|fun(width, unit) | fun(width, unit)|85b4953b69fc27e0
+(894,897)|LuaVarSuffixImpl|fun(width, unit) | fun(width, unit)|85b4953b69fc27e0
 (898,899)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
 (901,905)|LuaTerminalExprImpl|string|e87ba97e700edac9
 (908,967)|LuaFinalStatementImpl|{ ... }|a30d182bdb72d6ea
 (915,967)|LuaTableConstructorImpl|{ ... }|a30d182bdb72d6ea
-(927,939)|LuaNameRefImpl|LunarFixtureShape | LunarFixtureShape | { ... } | LunarFixtureShape|b62c9fefabb01d10
-(927,939)|LuaVarImpl|LunarFixtureShape | LunarFixtureShape | { ... } | LunarFixtureShape|b62c9fefabb01d10
+(927,939)|LuaNameRefImpl|LunarFixtureShape | LunarFixtureShape | { ... } | LunarFixtureShape|a6f0ac199cb86e59
+(927,939)|LuaVarImpl|LunarFixtureShape | LunarFixtureShape | { ... } | LunarFixtureShape|a6f0ac199cb86e59
 (949,964)|LuaNameRefImpl|{ ... } | LunarFixtureBox|db521920c5f270d6
 (949,964)|LuaVarImpl|{ ... } | LunarFixtureBox|db521920c5f270d6
 [globals]

@@ -129,6 +129,77 @@ class LuaTypeGraph {
         rootResolutions[accessor.ordinal]++
     }
 
+    /** BUG-96: a class's one conversion in this graph, and its members' converted types. */
+    internal class SharedClass(
+        val table: LuaGraphType.Table,
+        val memberTypes: MutableMap<String, LuaGraphType>,
+    )
+
+    private val sharedClasses = java.util.IdentityHashMap<LuaClassType, SharedClass>()
+
+    /** Above zero while a canonical class conversion runs ([LuaGraphType.canonicalClass]). */
+    internal var sharedBuildDepth: Int = 0
+
+    private val declaredParamTypes = java.util.IdentityHashMap<VariableNode, LuaGraphType>()
+
+    /** A shared node, and the setup giving its clone the shared node's demand and declared type. */
+    private val sharedNodes = java.util.IdentityHashMap<TypeNode, (VariableNode) -> LuaGraphType>()
+
+    private val sharedClones = java.util.IdentityHashMap<TypeNode, java.util.IdentityHashMap<TypeNode, VariableNode>>()
+
+    private class CloneRecord(
+        val pair: Long,
+        val nodes: List<TypeNode>,
+    )
+
+    private val cloneRecords = ArrayList<CloneRecord>()
+
+    private val digestOrders = java.util.IdentityHashMap<TypeNode, Int>()
+
+    internal fun sharedClass(type: LuaClassType): SharedClass? = sharedClasses[type]
+
+    internal fun putSharedClass(
+        type: LuaClassType,
+        shared: SharedClass,
+    ) {
+        sharedClasses[type] = shared
+    }
+
+    internal fun recordDeclaredParam(
+        node: VariableNode,
+        type: LuaGraphType,
+    ) {
+        declaredParamTypes[node] = type
+    }
+
+    internal fun declaredParamType(node: VariableNode): LuaGraphType? = declaredParamTypes[node]
+
+    /** Marks [node] shared: it never gains an edge, and each partner meets a clone of it ([addEdge]). */
+    internal fun markShared(
+        node: VariableNode,
+        cloneSetup: (VariableNode) -> LuaGraphType,
+    ) {
+        sharedNodes[node] = cloneSetup
+    }
+
+    /** [shared]'s clone private to [partner], made once per pair; any other node is itself. */
+    private fun cloneFor(
+        shared: TypeNode,
+        partner: TypeNode,
+    ): TypeNode {
+        val setup = sharedNodes[shared] ?: return shared
+        return sharedClones.getOrPut(shared) { java.util.IdentityHashMap() }.getOrPut(partner) {
+            val clone = variable(shared.element)
+            val declaredType = setup(clone)
+            val demand = clone.downSet.first()
+            val declaredValue = value(shared.element, declaredType)
+            clone.upSet.add(declaredValue)
+            val pair = (creationOrder(shared).toLong() shl 32) or creationOrder(partner).toLong()
+            cloneRecords += CloneRecord(pair, listOf(clone, declaredValue, demand))
+            clone
+        }
+    }
+
     /** All nodes in the order they were added. Immutable snapshot for callers. */
     val nodes: List<TypeNode> get() = _nodes.toList()
 
@@ -253,6 +324,11 @@ class LuaTypeGraph {
         to: TypeNode,
     ) {
         if (from === to) return
+        if (sharedNodes.isNotEmpty() && (from in sharedNodes || to in sharedNodes)) {
+            val redirectedFrom = cloneFor(from, to)
+            val redirectedTo = cloneFor(to, from)
+            if (redirectedFrom !== from || redirectedTo !== to) return addEdge(redirectedFrom, redirectedTo)
+        }
         if (demandRanks.noteEdge(from, to, _nodes.size)) bumpRevision()
         val source = canonical(from)
         val target = canonical(to)
@@ -1478,10 +1554,11 @@ class LuaTypeGraph {
      */
     @org.jetbrains.annotations.TestOnly
     internal fun closureDigest(): String {
+        rankClones()
         val packed = ArrayList<Long>()
         for (node in _nodes) {
             if (node !is VariableElement || !node.isRep) continue
-            val members = node.clusterMembers().map { creationOrder(it) }
+            val members = node.clusterMembers().map { digestOrder(it) }
             for (up in expandedOrders(node.upSet)) members.forEach { packed += (up.toLong() shl 32) or it.toLong() }
             for (down in expandedOrders(
                 node.downSet,
@@ -1496,8 +1573,21 @@ class LuaTypeGraph {
     private fun expandedOrders(set: OrderedSet<TypeNode>): List<Int> =
         set
             .flatMap { if (it is VariableElement) it.clusterMembers() else listOf(it) }
-            .map { creationOrder(it) }
+            .map { digestOrder(it) }
             .sorted()
+
+    /**
+     * BUG-96: a clone's creation order follows the schedule, so the digest numbers clone nodes by their
+     * (shared, partner) pair instead, after every other node: role 0 the clone, 1 its value, 2 its demand.
+     */
+    private fun rankClones() {
+        digestOrders.clear()
+        cloneRecords.sortedBy { it.pair }.forEachIndexed { rank, record ->
+            record.nodes.forEachIndexed { role, node -> digestOrders[node] = _nodes.size + 3 * rank + role }
+        }
+    }
+
+    private fun digestOrder(node: TypeNode): Int = digestOrders[node] ?: creationOrder(node)
 
     internal companion object {
         /** BUG-114: a test-only schedule, the fixed point visiting variables last-created first. */

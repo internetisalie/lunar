@@ -81,95 +81,95 @@ HYPOTHESIS|{ ... } | Builder is not assignable to { ... }|(407,415)|LuaMethodExp
 HYPOTHESIS|{ ... } | Builder is not assignable to { ... }|(424,432)|LuaMethodExprImpl
 [elements]
 (100,101)|LuaNameRefImpl|string | number|77b495b7ea04d933
-(103,114)|LuaFinalStatementImpl|{ ... } | Builder|9f0d0c0daf11366e
-(110,114)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(110,114)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(119,136)|LuaLocalVarDeclImpl|{ ... } | Builder|9f0d0c0daf11366e
-(125,126)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(129,136)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(129,136)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(137,138)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(137,138)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(137,152)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(103,114)|LuaFinalStatementImpl|{ ... } | Builder|f7c801324ea2b849
+(110,114)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(110,114)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(119,136)|LuaLocalVarDeclImpl|{ ... } | Builder|f7c801324ea2b849
+(125,126)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(129,136)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(129,136)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(137,138)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(137,138)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(137,152)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (147,151)|LuaTerminalExprImpl|string|e87ba97e700edac9
-(153,154)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(153,154)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(153,165)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(153,154)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(153,154)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(153,165)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (163,164)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
-(166,167)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(166,167)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(166,181)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(166,167)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(166,167)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(166,181)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (176,180)|LuaTerminalExprImpl|string|e87ba97e700edac9
-(18,36)|LuaLocalVarDeclImpl|{ ... } | Builder|9f0d0c0daf11366e
-(182,183)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(182,183)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(182,194)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(18,36)|LuaLocalVarDeclImpl|{ ... } | Builder|f7c801324ea2b849
+(182,183)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(182,183)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(182,194)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (192,193)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
-(195,196)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(195,196)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(195,210)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(195,196)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(195,196)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(195,210)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (205,209)|LuaTerminalExprImpl|string|e87ba97e700edac9
-(211,212)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(211,212)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(211,223)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(211,212)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(211,212)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(211,223)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (221,222)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
-(224,225)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(224,225)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(224,239)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(224,225)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(224,225)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(224,239)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (234,238)|LuaTerminalExprImpl|string|e87ba97e700edac9
-(24,31)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(240,241)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(240,241)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(240,252)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(24,31)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(240,241)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(240,241)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(240,252)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (250,251)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
-(253,254)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(253,254)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(253,268)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(253,254)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(253,254)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(253,268)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (263,267)|LuaTerminalExprImpl|string|e87ba97e700edac9
-(269,270)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(269,270)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(269,281)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(269,270)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(269,270)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(269,281)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (279,280)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
-(282,283)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(282,283)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(282,298)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(282,283)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(282,283)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(282,298)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (292,297)|LuaTerminalExprImpl|string|e87ba97e700edac9
-(299,300)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(299,300)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(299,312)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(299,300)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(299,300)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(299,312)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (309,311)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
-(313,314)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(313,314)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(313,329)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(313,314)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(313,314)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(313,329)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (323,328)|LuaTerminalExprImpl|string|e87ba97e700edac9
-(330,331)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(330,331)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(330,343)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(330,331)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(330,331)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(330,343)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (34,36)|LuaTableConstructorImpl|{ ... }|99b21e071ce74635
 (340,342)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
-(344,345)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(344,345)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(344,360)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(344,345)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(344,345)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(344,360)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (354,359)|LuaTerminalExprImpl|string|e87ba97e700edac9
-(361,362)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(361,362)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(361,374)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(361,362)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(361,362)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(361,374)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (371,373)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
-(375,376)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(375,376)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(375,391)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(375,376)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(375,376)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(375,391)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (385,390)|LuaTerminalExprImpl|string|e87ba97e700edac9
-(392,393)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(392,393)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(392,405)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(392,393)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(392,393)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(392,405)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (402,404)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
-(406,407)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(406,407)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(406,422)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(406,407)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(406,407)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(406,422)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (416,421)|LuaTerminalExprImpl|string|e87ba97e700edac9
-(423,424)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(423,424)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(423,436)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(423,424)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(423,424)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(423,436)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (433,435)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
 (75,118)|LuaFuncDeclImpl|fun(n)|29dd00969915bf95
 [globals]

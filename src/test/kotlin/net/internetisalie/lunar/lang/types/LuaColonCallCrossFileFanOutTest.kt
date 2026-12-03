@@ -45,13 +45,19 @@ import org.junit.runners.JUnit4
  * | 8 | 80 | 792 → 872 | 376 → 456 |
  * | 16 | 160 | 1 584 → 1 744 | 752 → 912 |
  *
- * The assertion is the **per-site ratio** — one `WRITE` and one `READ` per resolved site — and
- * deliberately not the absolute totals, so an unrelated re-baselining of the engine does not redden
- * it. What that pins is that the per-site cost does not grow with the size of the surrounding
- * project, which is the superlinear blow-up the guard's per-file scope left open (Gap 2.3). It does
- * **not** pin a receiver whose own class resolution crosses several files: this ring puts every
- * receiver's class in exactly one other file, so the hop count per site is one by construction. That
- * limit is DR-04's, stated there rather than papered over here.
+ * Since BUG-96 Part 3 the summed `WRITE` rises by one per resolved site **plus one per file**
+ * (22 / 44 / 88 / 176 at the four `K`, against 20 / 40 / 80 / 160 sites), and the post-resolution
+ * totals are unchanged: one root resolution per file moves from the snapshot build to resolution.
+ * `READ` still rises by exactly one per site.
+ *
+ * The assertion is the **per-site ratio** — one `WRITE` per resolved site and per file, and one
+ * `READ` per resolved site — and deliberately not the absolute totals, so an unrelated
+ * re-baselining of the engine does not redden it. What that pins is that the per-site cost does not
+ * grow with the size of the surrounding project, which is the superlinear blow-up the guard's
+ * per-file scope left open (Gap 2.3). It does **not** pin a receiver whose own class resolution
+ * crosses several files: this ring puts every receiver's class in exactly one other file, so the hop
+ * count per site is one by construction. That limit is DR-04's, stated there rather than papered
+ * over here.
  */
 @RunWith(JUnit4::class)
 class LuaColonCallCrossFileFanOutTest : BasePlatformTestCase() {
@@ -62,7 +68,7 @@ class LuaColonCallCrossFileFanOutTest : BasePlatformTestCase() {
 
     /**
      * Builds one ring of [size] files, resolves every call site in it, and asserts the summed cost
-     * rose by exactly one `WRITE` and one `READ` per resolved site.
+     * rose by exactly one `WRITE` per resolved site and per file, and one `READ` per resolved site.
      *
      * Each ring's classes are named for their own `K`, because `LuaTypeManagerImpl` searches
      * `allScope`: a class name shared with an earlier ring in the same project would bind a receiver
@@ -88,8 +94,8 @@ class LuaColonCallCrossFileFanOutTest : BasePlatformTestCase() {
         val read = summedRootResolutions(files, RootAccessor.READ)
         val measurement = "K=$size sites=${sites.size} WRITE $baseWrite->$write READ $baseRead->$read"
         assertEquals(
-            "summed WRITE fan-out must be one per resolved site — $measurement",
-            sites.size.toLong(),
+            "summed WRITE fan-out must be one per resolved site and one per file — $measurement",
+            sites.size.toLong() + size,
             write - baseWrite,
         )
         assertEquals(

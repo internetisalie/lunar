@@ -15,19 +15,19 @@ HYPOTHESIS|{ ... } | Builder is not assignable to Builder|(92,99)|LuaNameRefImpl
 HYPOTHESIS|{ ... } | Builder is not assignable to { ... }|(138,146)|LuaMethodExprImpl
 [elements]
 (100,101)|LuaNameRefImpl|string | number|77b495b7ea04d933
-(103,114)|LuaFinalStatementImpl|{ ... } | Builder|9f0d0c0daf11366e
-(110,114)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(110,114)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(119,136)|LuaLocalVarDeclImpl|{ ... } | Builder|9f0d0c0daf11366e
-(125,126)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(129,136)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(129,136)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(137,138)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
-(137,138)|LuaVarImpl|{ ... } | Builder|9f0d0c0daf11366e
-(137,150)|LuaFuncCallImpl|Builder | Builder | { ... }|feba76931111a845
+(103,114)|LuaFinalStatementImpl|{ ... } | Builder|f7c801324ea2b849
+(110,114)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(110,114)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(119,136)|LuaLocalVarDeclImpl|{ ... } | Builder|f7c801324ea2b849
+(125,126)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(129,136)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(129,136)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(137,138)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
+(137,138)|LuaVarImpl|{ ... } | Builder|f7c801324ea2b849
+(137,150)|LuaFuncCallImpl|Builder | Builder | { ... } | Builder|6174867fac155432
 (147,149)|LuaTerminalExprImpl|number|d23f1804b4c91c9f
-(18,36)|LuaLocalVarDeclImpl|{ ... } | Builder|9f0d0c0daf11366e
-(24,31)|LuaNameRefImpl|{ ... } | Builder|9f0d0c0daf11366e
+(18,36)|LuaLocalVarDeclImpl|{ ... } | Builder|f7c801324ea2b849
+(24,31)|LuaNameRefImpl|{ ... } | Builder|f7c801324ea2b849
 (34,36)|LuaTableConstructorImpl|{ ... }|99b21e071ce74635
 (75,118)|LuaFuncDeclImpl|fun(n)|29dd00969915bf95
 [globals]
