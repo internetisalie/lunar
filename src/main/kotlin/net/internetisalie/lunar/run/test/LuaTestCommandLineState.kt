@@ -14,6 +14,7 @@ import com.intellij.execution.runners.ProgramRunner
 import com.intellij.execution.testframework.sm.SMTestRunnerConnectionUtil
 import com.intellij.openapi.project.Project
 import com.intellij.util.execution.ParametersListUtil
+import net.internetisalie.lunar.rocks.LuaRocksBridgeFiles
 import net.internetisalie.lunar.toolchain.exec.LuaExecutionEnvironmentBuilder
 import net.internetisalie.lunar.toolchain.exec.LuaInterpreterCommandLines
 import net.internetisalie.lunar.toolchain.resolve.LuaToolResolver
@@ -80,7 +81,7 @@ class LuaTestCommandLineState(
             commandLine.withWorkDirectory(workDir)
         }
 
-        commandLine.addParameter("--output=json")
+        commandLine.addParameter("--output=${LuaRocksBridgeFiles.bustedJsonOutputHandler()}")
         if (environment.executor.id == "Coverage") {
             commandLine.addParameter("--coverage")
         }

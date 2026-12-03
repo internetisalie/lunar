@@ -1,11 +1,18 @@
 package net.internetisalie.lunar.run.test
 
+import com.intellij.execution.configurations.GeneralCommandLine
+import com.intellij.execution.configurations.PathEnvironmentVariableUtil
 import com.intellij.execution.executors.DefaultRunExecutor
 import com.intellij.execution.process.ProcessOutputTypes
 import com.intellij.execution.testframework.sm.runner.GeneralIdBasedToSMTRunnerEventsConvertor
 import com.intellij.execution.testframework.sm.runner.SMTestProxy
+import com.intellij.execution.util.ExecUtil
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import net.internetisalie.lunar.BaseDocumentTest
+import net.internetisalie.lunar.rocks.LuaRocksBridgeFiles
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -64,6 +71,27 @@ class LuaTestReportTreeTest : BaseDocumentTest() {
             listOf("spec/syntax_spec.lua ERROR_INDEX null"),
             treeFor("syntax-error.json"),
         )
+    }
+
+    @Test
+    fun testPendingTestIsIgnoredNode() {
+        assertEquals(PENDING_TREE, treeFor("pending.json"))
+    }
+
+    /** BUG-527: runs the real busted, when installed, through Lunar's output handler. */
+    @Test
+    fun testBustedRunWithPendingSpecBuildsTree() {
+        val busted = PathEnvironmentVariableUtil.findInPath("busted")
+        assumeTrue(busted != null, "busted is not installed")
+        val projectDir = FileUtil.createTempDirectory("bug-527", null)
+        File(projectDir, "spec").mkdirs()
+        File(projectDir, "spec/pend_spec.lua").writeText(PENDING_SPEC)
+        val commandLine =
+            GeneralCommandLine(checkNotNull(busted).path, "--output=${LuaRocksBridgeFiles.bustedJsonOutputHandler()}")
+                .withParameters("spec/pend_spec.lua")
+                .withWorkingDirectory(projectDir.toPath())
+        val output = ExecUtil.execAndGetOutput(commandLine, BUSTED_TIMEOUT_MS)
+        assertEquals(PENDING_TREE, treeOf(LuaTestFramework.BUSTED, output.stdout), output.stdout)
     }
 
     @Test
@@ -126,5 +154,27 @@ class LuaTestReportTreeTest : BaseDocumentTest() {
         config.options.interpreter = "/bin/sh"
         VfsRootAccess.allowRootAccess(myFixture.testRootDisposable, "/bin/sh")
         return LuaTestConsoleProperties(config, DefaultRunExecutor.getRunExecutorInstance())
+    }
+
+    private companion object {
+        const val BUSTED_TIMEOUT_MS = 60_000
+
+        val PENDING_SPEC =
+            """
+            describe("outer group", function()
+              it("passes", function()
+                assert.are.equal(1, 1)
+              end)
+              pending("is not done yet")
+            end)
+            """.trimIndent()
+
+        val PENDING_TREE =
+            listOf(
+                "spec/pend_spec.lua [suite] lua://spec/pend_spec.lua:1",
+                "  outer group [suite]",
+                "    passes PASSED_INDEX lua://spec/pend_spec.lua:2",
+                "    is not done yet IGNORED_INDEX lua://spec/pend_spec.lua:5",
+            )
     }
 }

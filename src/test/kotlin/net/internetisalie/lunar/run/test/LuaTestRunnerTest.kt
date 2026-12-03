@@ -13,6 +13,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import net.internetisalie.lunar.BaseDocumentTest
+import net.internetisalie.lunar.rocks.LuaRocksBridgeFiles
 import net.internetisalie.lunar.toolchain.model.LuaRegisteredTool
 import net.internetisalie.lunar.toolchain.model.LuaToolHealth
 import net.internetisalie.lunar.toolchain.model.Origin
@@ -110,6 +111,9 @@ class RecordingTestEventsProcessor(
 }
 
 class LuaTestRunnerTest : BaseDocumentTest() {
+    private val bustedOutputArg: String
+        get() = "--output=${LuaRocksBridgeFiles.bustedJsonOutputHandler()}"
+
     private fun createProperties(framework: LuaTestFramework): LuaTestConsoleProperties {
         val targetProject = myFixture.project
         val type = LuaTestRunConfigurationType.getInstance()
@@ -410,7 +414,7 @@ class LuaTestRunnerTest : BaseDocumentTest() {
             assertEquals("/bin/sh", commandLine.exePath)
             assertEquals("/project", commandLine.workDirectory.absolutePath)
             assertEquals(
-                listOf("--output=json", "/project/spec/calc_spec.lua", "--verbose"),
+                listOf(bustedOutputArg, "/project/spec/calc_spec.lua", "--verbose"),
                 commandLine.parametersList.list,
             )
         } finally {
@@ -591,7 +595,7 @@ class LuaTestRunnerTest : BaseDocumentTest() {
             assertEquals("/bin/sh", commandLine.exePath)
             assertEquals("/project", commandLine.workDirectory.absolutePath)
             assertEquals(
-                listOf("--output=json", "--filter=test_fail", "/project/spec/calc_spec.lua"),
+                listOf(bustedOutputArg, "--filter=test_fail", "/project/spec/calc_spec.lua"),
                 commandLine.parametersList.list,
             )
         } finally {
@@ -613,7 +617,7 @@ class LuaTestRunnerTest : BaseDocumentTest() {
             val commandLine = LuaTestCommandLineState(config, env).buildCommandLine()
 
             assertEquals(
-                listOf("--output=json", "--filter=a%.b", "--filter=c%-d"),
+                listOf(bustedOutputArg, "--filter=a%.b", "--filter=c%-d"),
                 commandLine.parametersList.list,
             )
         } finally {

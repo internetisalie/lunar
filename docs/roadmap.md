@@ -187,8 +187,7 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-521 | The Color Scheme page offers five colour keys that nothing applies; the highlighter maps node types the lexer never emits | todo | S | — | found in the third-pass review (#98); verified by grep, not run | ✓ |
 | BUG-522 | "Enable type inference" and "Add additional completions" do nothing — decision: remove both settings | todo | S | — | found in the third-pass review (#106); verified by grep, not run | ✓ |
 | BUG-523 | The debugger's initial top frame is built without its stack entry, so it has no variables | todo | S | BUG-463, DEBUG-05 Phase 1 *(same lines — fix together)* | found in the third-pass review (#109); read against platform source, not run | — |
-| RUN-09 | Lunar-shipped busted output handler: nested describe suites and live results (RUN-05-06 residual) | todo | M | — | BUG-527 | ✓ |
-| BUG-527 | A busted spec that calls `pending(...)` produces no test tree: busted 2.3.0's JSON handler fails to encode the report | todo | S | — | — | ✓ |
+| RUN-09 | Lunar-shipped busted output handler: nested describe suites and live results (RUN-05-06 residual) | todo | M | — | — | ✓ |
 | BUG-529 | LuaRenameConflictTest's cancellation-count test fails intermittently on the 2026.2 platform | todo | S | — | — | ✓ |
 | BUG-532 | LuaRocks new-project page: typing a project name does not clear "Project name must not be empty" | todo | S | — | — | ✓ |
 | BUG-535 | Provisioning sets a progress fraction on an indeterminate indicator, which the platform logs as IllegalStateException | todo | S | — | — | ✓ |

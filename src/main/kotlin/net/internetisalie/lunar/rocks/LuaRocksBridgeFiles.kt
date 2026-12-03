@@ -25,6 +25,7 @@ object LuaRocksBridgeFiles {
             "lua/rockspec.lua",
             "lua/lunar/json.lua",
             "lua/lunar/export.lua",
+            "lua/lunar/busted_json.lua",
         )
 
     @Volatile
@@ -68,6 +69,9 @@ object LuaRocksBridgeFiles {
 
     /** Path to the bridge entry point script. */
     fun rockspecScript(): Path = ensureExtracted().resolve("rockspec.lua")
+
+    /** Path to the busted output handler that keeps a report with pending tests encodable (BUG-527). */
+    fun bustedJsonOutputHandler(): Path = ensureExtracted().resolve("lunar/busted_json.lua")
 
     /** A `LUNAR_LUA_PATH_TEMPLATE` value resolving `require("lunar.*")` against the extracted dir. */
     fun luaPathTemplate(): String {
