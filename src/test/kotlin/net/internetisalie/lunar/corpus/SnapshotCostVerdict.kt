@@ -71,11 +71,16 @@ object SnapshotCostVerdict {
     const val UNMEASURED = "unmeasured"
     const val EXCEPTION_PREFIX = "exception:"
 
-    const val OWN_BUILD_ITEM = "MAINT-61"
+    const val OWN_BUILD_ITEM = "MAINT-68"
     const val REACH_ITEM = "MAINT-62"
-    const val EDIT_CASCADE_ITEM = "MAINT-63"
+    const val EDIT_CASCADE_ITEM = "MAINT-70"
     val ORACLE_SKIPPED = setOf("luals")
-    val OWN_BUILD_ITEMS = mapOf("/lua/fallo/init.lua" to "BUG-96", "/script/parser/compile.lua" to "BUG-97")
+    val OWN_BUILD_ITEMS =
+        mapOf(
+            "/lua/fallo/init.lua" to "BUG-96",
+            "/script/parser/compile.lua" to "BUG-97",
+            "/system/druid_instance.lua" to "BUG-126",
+        )
 
     const val RANKED_HEADER = "member\tfile\tbound\tvalue\tcause\titem\tdependency\tdependencyMs"
 
