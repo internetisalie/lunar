@@ -242,4 +242,93 @@ class LuaUnusedLocalInspectionTest : BasePlatformTestCase() {
             "Unused local variable 'x'",
         )
     }
+
+    @Test
+    fun testAssignedInWhileLoopAndReadAfterwardsNotFlagged() {
+        assertNoUnused(
+            """
+            local function f(line, pattern)
+              local from = 1
+              local to, url
+              while from do
+                from, to, url = line:find(pattern, from)
+                if from then from = to + 1 end
+                print(url)
+              end
+                        end
+            return f
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun testAssignedInRepeatLoopNotFlagged() {
+        assertNoUnused(
+            """
+            local function f(line, pattern)
+              local from = 1
+              local to, url
+              repeat
+                from, to, url = line:find(pattern, from)
+                print(to, url)
+              until not from
+                        end
+            return f
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun testAssignedInNumericForLoopNotFlagged() {
+        assertNoUnused(
+            """
+            local function f(line, pattern)
+              local to, url
+              for i = 1, 3 do
+                to, url = line:find(pattern, i)
+                print(to, url)
+              end
+                        end
+            return f
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun testAssignedInGenericForLoopNotFlagged() {
+        assertNoUnused(
+            """
+            local function f(line, pattern)
+              local to, url
+              for k in pairs(line) do
+                to, url = k, pattern
+                print(to, url)
+              end
+                        end
+            return f
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun testReportedReproductionNotFlagged() {
+        assertNoUnused(
+            """
+            local function f(line, col, pattern, handler)
+              local from = 1
+              local to, url
+              while from do
+                from, to, url = line:find(pattern, from)
+                if from and col >= from and col <= to then
+                  return handler(url)
+                end
+                if from then
+                  from = to + 1
+                end
+              end
+            end
+            return f
+            """.trimIndent(),
+        )
+    }
 }

@@ -109,7 +109,6 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-32 | A method that uses only its class's type parameter (`---@return T` on `Box<T>`) is `undefined` on a `Box<string>` | todo | S | — | found in TYPE-14 Phase 5 review: TYPE-14-09's remainder (Gap 2.11) | ✓ |
 | BUG-33 | A lambda passed to a generic callback slot (`fun(a: T)`) does not take `a`'s type from a sibling `T[]` argument (LuaLS #1883) | todo | C | — | TYPE-14-16, not delivered by TYPE-14 Phase 6 (Gap 2.12) | ✓ |
 | BUG-37 | A generic class's type parameter (`Box<T>`) is not recognised inside an in-file method's own `@param`/`@return` | todo | S | — | TYPE-14-01's remainder (design §4.8 Phase 5 note) | ✓ |
-| BUG-564 | A local declared without a value and assigned inside a `while` loop is reported as an unused local, though it is read | todo | S | — | found triaging BUG-554's corpus movement: 2 lazy.nvim hits (`to`, `url`) that a false *Too few arguments* ERROR had hidden | ✓ |
 | BUG-565 | No test detects TYPE-12's A6TH mutation: the false positives that exposed it are gone | todo | S | — | found fixing BUG-554: `pipeUnion`, `fileUnionStdlib` and `luacheck-cache` no longer report the receiver hypotheses A6TH added to | ✓ |
 | BUG-21 | A later reassignment reaches an earlier argument's demand | todo | S | — | found fixing BUG-19: three zerobrane hits | ✓ |
 | MAINT-45 | Performance records stored per commit — CTRF counts and timings from `lunar-ci`, counts gate PRs against the merge-base, timings trend over time | planned | M | MAINT-40, MAINT-48 | — | ✓ |
