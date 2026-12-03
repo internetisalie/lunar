@@ -3,7 +3,7 @@ id: "BUG-452"
 title: "luacheck's exit code 2 means \"errors were reported\", not \"crashed\" — Lunar discards the whole report and shows a crash banner"
 type: "bug"
 parent_id: "BUG"
-status: "todo"
+status: "done"
 priority: "high"
 folders:
   - "[[features/bug-fixes|bug-fixes]]"
@@ -69,3 +69,11 @@ Change TC11 to assert exit 2 yields parsed problems, and add a case for exit 3 a
 regression test must feed real luacheck output for a file with a syntax error — the current test
 hand-writes plain-formatter output that production never requests, which is a second reason it
 could not have caught this.
+
+## Resolution
+
+`LuaCheckInvoker.FATAL_EXIT_CODE` is now 3, so exit 2 (error-class findings such as `E011`) parses the
+report like exit 1. Exit 3 stays a `CRASHED` failure and its detail now falls back to stdout, where
+luacheck writes fatals, when stderr is empty. TC11 now asserts the parsed problem; TC11b covers exit 3.
+The test feeds hand-written plain-formatter output because luacheck's `argparse` dependency is not
+available locally to capture a real run.

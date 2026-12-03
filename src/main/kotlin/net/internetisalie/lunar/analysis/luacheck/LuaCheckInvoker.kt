@@ -46,12 +46,15 @@ object LuaCheckInvoker {
     ): LuaCheckOutcome {
         if (result.exitCode >= FATAL_EXIT_CODE) {
             val detail =
-                result.stderr.lineSequence().firstOrNull { it.isNotBlank() }
+                firstNonBlankLine(result.stderr)
+                    ?: firstNonBlankLine(result.stdout)
                     ?: "luacheck exited with code ${result.exitCode}"
             return LuaCheckOutcome.Failure(FailureKind.CRASHED, detail)
         }
         return LuaCheckOutcome.Problems(parseProblems(result.stdout, fileName))
     }
+
+    private fun firstNonBlankLine(text: String): String? = text.lineSequence().firstOrNull { it.isNotBlank() }
 
     private fun parseProblems(
         stdout: String,
@@ -82,5 +85,5 @@ object LuaCheckInvoker {
 
     private fun timeoutSeconds(): Int = LuaExecTimeout.FORMAT.millis / 1000
 
-    private const val FATAL_EXIT_CODE = 2
+    private const val FATAL_EXIT_CODE = 3 // luacheck: 1 warnings, 2 errors (still a report), 3 fatals
 }

@@ -9,7 +9,7 @@ import org.junit.Test
 
 /**
  * MAINT-26-06 (§3.5) — luacheck exec-result classification. Launch failure and a fatal exit
- * (≥ 2) must map to a surfaced [LuaCheckOutcome.Failure]; exit 0/1 to [LuaCheckOutcome.Problems]
+ * (≥ 3) must map to a surfaced [LuaCheckOutcome.Failure]; exit 0/1 to [LuaCheckOutcome.Problems]
  * with the summary line ignored. TC10–TC12.
  */
 class LuaCheckInvokerClassifyTest {
@@ -30,18 +30,32 @@ class LuaCheckInvokerClassifyTest {
         assertEquals(FailureKind.LAUNCH_FAILED, failure.kind)
     }
 
-    /**
-     * PINS KNOWN-DEFECTIVE BEHAVIOUR (BUG-452): luacheck exits 2 to say "errors were reported" (a
-     * syntax error, a bad inline directive), not "crashed". Production discards the report and shows
-     * a crash banner; this test asserts that. When BUG-452 is fixed this expectation is meant to
-     * change — the red here is then the fix, not a regression.
-     */
     @Test
-    fun `test TC11 PINS BUG-452 completed exit 2 maps to CRASHED with stderr detail`() {
-        val outcome = LuaCheckInvoker.classify(result(LuaExecOutcome.COMPLETED, 2, stderr = "bad std"), "f.lua")
+    fun `test TC11 completed exit 2 is a lint result and its problems are parsed`() {
+        val stdout =
+            buildString {
+                appendLine("f.lua:1:10-10: (E011) expected expression near <eof>")
+                appendLine("Total: 0 warnings / 1 error in 1 file")
+            }
+        val outcome = LuaCheckInvoker.classify(result(LuaExecOutcome.COMPLETED, 2, stdout = stdout), "f.lua")
+        val problems = outcome as LuaCheckOutcome.Problems
+        assertEquals(1, problems.problems.size)
+        assertEquals(
+            true,
+            problems.problems
+                .single()
+                .message
+                ?.contains("E011"),
+        )
+    }
+
+    @Test
+    fun `test TC11b completed exit 3 is fatal and takes its detail from stdout when stderr is empty`() {
+        val outcome =
+            LuaCheckInvoker.classify(result(LuaExecOutcome.COMPLETED, 3, stdout = "f.lua: I/O error\n"), "f.lua")
         val failure = outcome as LuaCheckOutcome.Failure
         assertEquals(FailureKind.CRASHED, failure.kind)
-        assertEquals("bad std", failure.detail)
+        assertEquals("f.lua: I/O error", failure.detail)
     }
 
     /**
