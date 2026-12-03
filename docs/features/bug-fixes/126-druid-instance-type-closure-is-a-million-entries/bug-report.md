@@ -59,6 +59,8 @@ the sweep) and is MAINT-68's.
 - How much of the own build BUG-97's remaining work removes: it targets the same checker frames.
 
 ## 4. Related
+- [[BUG-96]] §8: this file shares that bug's cause, per-annotation class copies (BUG-96 §8.2, DR-1,
+  measures this file with and without a shared conversion per class).
 - BUG-97: the same checker frames on compile.lua, where the cost tracks the pair count.
 - MAINT-61: lists this file among the own builds over target (`files-over-target.md`). Its
   `risks-and-gaps.md` Gap 2.1 attributes the remaining cost to walks and pair volume.

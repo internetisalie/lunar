@@ -349,3 +349,452 @@ other files read. Colon completion skips a member whose type is not a `Function`
 demand fails against the body's arm. Sharing needs a design that keeps an annotation's declared
 members separate from values joined into the class elsewhere; that is not a change to `fromLuaType`
 alone.
+
+## 8. Part 3: one class conversion per graph, read through per-annotation overlays
+
+### 8.1 Probes
+Executed 2026-11-29 on main `d36a1f7b` (BUG-97 Part 4 included), builder `libvirt` (load < 1.00, no
+other build), GoLand 2026.2.3 test platform. Each prototype is a throwaway patch over `src/main`; none
+is committed. The probe is one light-fixture test class per run, one cold read per method:
+
+- **fallo**: `lua/fallo/init.lua` added with `myFixture.addFileToProject`, Standard Lua 5.4 pinned with
+  `CorpusTarget.pin`, as in §4.
+- **druid**: the BUG-126 setup: the `druid` root copied in, `CorpusTarget.memberTarget` pinned, the
+  manifest's definition libraries provisioned, `druid/system/druid_instance.lua` read.
+- **lazynvim `lua/lazy/manage/runner.lua`, kristal `src/engine/game/battle/solid.lua`**: the same member
+  setup. Each prints its findings and the `getValueType` of the expression under the finding, along
+  with that type's table members (`read` and `write`).
+- **Error dump**: `LuaSnapshotCostSweepTest.readTimed` temporarily patched to append every cold read's
+  sorted `offset:severity:message` list to `build/snapshot-cost/errors.jsonl`.
+
+Each read prints `ms` (the whole `getErrors()`), the file's own build self time from
+`LuaSnapshotBuildMeter`, the finding count, and the graph's meters: `nodes` (`graph.nodes.size`, a
+test-only accessor the probe adds), `closureSize()` and `pairAttemptCount()`. Every meter and finding
+count was identical on every read of one variant; the times are per read.
+
+### 8.2 DR-1: the unsound share on current main
+DR-1 re-applies the per-graph cache of §7 (every annotation receives the one table converted for its
+`LuaClassType`).
+
+| | fallo own build | fallo nodes | fallo closure | fallo pairs | fallo findings | druid own build | druid nodes | druid closure | druid pairs | druid findings |
+|---|---|---|---|---|---|---|---|---|---|---|
+| base `d36a1f7b` | 80 997 ms | 74 290 | 176 959 | 9 451 672 | 312 | 6 799–7 940 ms | 1 770 234 | 1 185 540 | 614 240 | 140 |
+| DR-1 shared table | 637–725 ms | 5 284 | 21 913 | 299 684 | 1 113 | 687–783 ms | 228 723 | 155 992 | 85 409 | 134 |
+
+**BUG-126 has this bug's cause.** One conversion per class takes druid's graph from 1.77 million nodes
+to 229 000 and its closure from 1 185 540 to 155 992; its own build falls by a factor of ten. The
+guard set of §7 fails exactly as it did on `51dc06bb`: the same 11 tests
+(`ChainedCallResultTypeTest` ×5, `TargetTenDrSpikeTest.testDr02ConstructorInfersItsClass`,
+`LuaAnnotatedClassDiagnosticsTest.declaredParamViolationKeepsItsFiveErrorTierDiagnostics`,
+`LuaMemberDemandHubTest` case04 and case06, `LuaTypeGoldenShapesTest`, `LuaTypeGoldenMemberFilesTest`).
+
+The base fallo read finds 312 findings where §6 found 1 537: on this commit the build is cut short by
+`checkTypes`'s pass budget, so the base findings are not a fixed point and are not an oracle for this
+file. The finding comparisons below are therefore made by location (§8.6), and on druid, whose base
+does converge.
+
+### 8.3 Root cause
+Per-annotation copies are the cost: each `fromLuaType` of a class annotation builds every member of
+every instantiation the class's signatures reach (§5), so fallo's 32 `Result<…>` annotations and
+druid's 150 annotation lines build most of their graphs' nodes, and checking then joins the copies into
+clusters whose closure the walks pay for.
+
+The copies are also load-bearing. The prototypes below separate three roles a copy played, each
+proven by a variant that removed it and the tests or findings that then changed:
+
+1. **A top-level conversion is a per-annotation meeting point.** Every site that reaches one annotated
+   variable is joined to the same copy's member nodes, so a write at one site meets a declared demand
+   another site attached there. Without it (DR-5) `m.x = true` after `---@type integer m.x = 1` on a
+   `---@class` local drops from ERROR to HYPOTHESIS, and conformance cases
+   `assign-type-mismatch-006/-007/-016` go from `agree` to `missed`.
+2. **A nested conversion is private to its annotation.** A class table reached through a member's type
+   or a signature slot (`Holder.gen : Gen`, the return of `Gen:resolve()`) belonged to one copy, so a
+   join into it reached only that annotation's readers. Shared (DR-1, DR-3, DR-5), the joins from the
+   declaring file's `@class` local and method bodies reach every reader: `getGeneric(h):resolve()`
+   gains *`Gen | Gen is not assignable to { ... }`* and loses its type `Node`.
+3. **A declared parameter node aggregates what reaches it within one annotation.** Its demand reports
+   at ERROR tier only when the value is certain. Cloned per edge (DR-6), each clone sees one reaching
+   value, so lazynvim `lua/lazy/manage/process.lua` lines 92, 165 and 172 rise from HYPOTHESIS to ERROR
+   on a pre-existing misreading, and `declaredParamViolationKeepsItsFiveErrorTierDiagnostics` loses its
+   *`string | number is not assignable to string`*. Shared by every annotation of its class (DR-8),
+   the arguments of different classes meet in it, and factoryplanner `Factory.lua` rises from 17 to 69
+   ERRORs (§8.9).
+
+The design therefore shares the conversion's structure, keeps role 1 and role 3 per top-level
+annotation, and keeps role 2 per join. Each overlay's member functions get their own declared
+parameter nodes, and no declared parameter node is cloned per edge.
+
+### 8.4 Designs measured
+Every variant was run on fallo (three reads), druid (two reads) and the guard set. DR-6, DR-8 and DR-9
+were also run on the full suite with `-PwithCorpus`, and DR-8 and DR-9 on the type-corpus sweep with
+§8.1's error dump.
+
+| DR | Mechanism | fallo own | druid own | druid closure | Fails (guard set or full suite) | Verdict |
+|---|---|---|---|---|---|---|
+| DR-1 | one table per class, given to every annotation | 637–725 ms | 687–783 ms | 155 992 | the 11 of §8.2 | unsound: roles 1, 2 |
+| DR-2 | DR-1's structure, and each top-level conversion an overlay table with its own member nodes | 1 117–1 651 ms | 967–1 228 ms | 218 590 | `ChainedCallResultTypeTest` ×5, hub, golden | role 2 missing |
+| DR-3 | DR-1, and `checkTableCompatibility` joins one way when either side is the shared table | 123–186 ms | 1 278–1 470 ms | 289 982 | `testChainedMismatchStillReported`, `LuaAnnotatedClassDiagnosticsTest` ×3, hub ×6; fallo 312 → 24 findings | loses real checks |
+| DR-4 | DR-2 and DR-3 together | 1 274–1 824 ms | 1 134–1 249 ms | 218 954 | as DR-2 | role 2 missing |
+| DR-5 | DR-1, and every edge with an endpoint in the shared structure redirected to a clone per (shared node, partner) | 147–248 ms | 678–824 ms | 154 895 | 23 in the full suite, including `LuaFieldAssignmentReportTest` ×3, `LuaCatsConformanceTest`, `LuaDotCallExplicitSelfTest` ×2, `LuaMemberResolutionTest.aSuffixedColonCallResolvesThroughTheReceiversType`, `MemberEnumerationGoldenTest` | role 1 missing |
+| DR-6 | DR-2's overlays and DR-5's clones, declared parameter nodes cloned too | 383–447 ms | 1 195–1 286 ms | 215 478 | 11 in the full suite: meters, golden, `declaredParamViolation…`; lazynvim severity rise (§8.3 role 3); `LuaScheduleIndependenceTest` closure digest | role 3 broken per edge |
+| DR-7 | DR-6 with clones numbered by their pair in `closureDigest` | — | — | — | `LuaScheduleIndependenceTest` green | digest fix holds |
+| DR-8 | DR-7 without cloning declared parameter nodes | 431–603 ms | 991–1 061 ms | 215 604 | 10 in the full suite, every one a meter, a golden or a pinned finding list; the sweep adds ERRORs in factoryplanner `Factory.lua` (17 → 69) and `District.lua` (5 → 6) and kristal `solid.lua` (3 → 11) | role 3 shared across annotations |
+| **DR-9** | **DR-8, and each top-level overlay's declared member functions given their own declared parameter nodes (§8.5)** | **978–1 066 ms** | **1 161–1 687 ms** | **223 993** | **10 in the full suite, every one a meter, a golden or a pinned finding list; the sweep adds ERRORs only under waiver W2, and the `-PwithCorpus` findings only under W1 (§8.6)** | **chosen** |
+
+DR-7 measured the closure under both schedules with each clone, its value and its demand numbered by
+its `(creationOrder(shared), creationOrder(partner))` pair instead of creation order: the digests are
+equal (`LuaScheduleIndependenceTest` passes). With creation order they differ
+(`144/3830353543134216301` against `144/6934187086021792737`) while the finding rows are equal, because
+clones are made in the order the schedule meets their pairs. §8.5 keeps the pair as the sort key and
+numbers clones by rank.
+
+DR-9's own-build times are from one session on `9e81db28` with §8.5 applied, three fallo reads and two
+druid reads. Each read's meters were identical: fallo 18 283 nodes, closure 25 492, 270 836 pair
+attempts, 212 findings; druid 328 467 nodes, 137 findings. The whole `getErrors()` took 1 040–1 131 ms
+on fallo and 4 200–5 927 ms on druid, against base's 81 060 ms and 21 350–21 900 ms (§8.2).
+
+### 8.5 Fix
+Files: `LuaGraphType.kt` and `LuaTypeGraph.kt` in `src/main/kotlin/net/internetisalie/lunar/lang/psi/types/`
+(package `net.internetisalie.lunar.lang.psi.types`). Line numbers are at `9e81db28`; neither file differs
+from `d36a1f7b`. The prototype that §8.6 measures is this section plus test-only instrumentation
+that is not part of the fix: a `cloneCount` counter in `cloneFor` (the `addEdge` mutant of §8.7 step 1
+disables the redirect through it), an unused `sharedTables` set with `isSharedTable`, and
+`LuaTypesSnapshot.nodeCount()` over the production `LuaTypeGraph.nodes` (`LuaTypeGraph.kt:133`) for
+§8.1's probe.
+
+**State on the graph (`LuaTypeGraph`).** Added beside `rootResolutions` (`LuaTypeGraph.kt:129`), all
+`private` unless marked:
+- `internal class SharedClass(val table: LuaGraphType.Table, val memberTypes: MutableMap<String, LuaGraphType>)`.
+  `memberTypes` is mutable because `convertCanonicalMembers` fills it after registration; the class is
+  `internal` to the types package and nothing else writes it.
+- `sharedClasses = java.util.IdentityHashMap<LuaClassType, SharedClass>()`, read by
+  `internal fun sharedClass(type: LuaClassType): SharedClass?` and written by
+  `internal fun putSharedClass(type: LuaClassType, shared: SharedClass)`. Identity is the key: the type
+  manager interns a declaration and `LuaGenericSubstitution.instantiate` an instantiation (§7).
+- `internal var sharedBuildDepth: Int = 0`, raised for the duration of a canonical build.
+- `declaredParamTypes = java.util.IdentityHashMap<VariableNode, LuaGraphType>()`, written by
+  `internal fun recordDeclaredParam(node: VariableNode, type: LuaGraphType)` and read by
+  `internal fun declaredParamType(node: VariableNode): LuaGraphType?`.
+- `sharedNodes = java.util.IdentityHashMap<TypeNode, (VariableNode) -> LuaGraphType>()`, written by
+  `internal fun markShared(node: VariableNode, cloneSetup: (VariableNode) -> LuaGraphType)`. The setup
+  gives a clone the shared node's demand and returns the declared type its value carries.
+- `sharedClones = java.util.IdentityHashMap<TypeNode, java.util.IdentityHashMap<TypeNode, VariableNode>>()`,
+  one clone per (shared node, partner).
+- `class CloneRecord(val pair: Long, val nodes: List<TypeNode>)` and `cloneRecords = ArrayList<CloneRecord>()`;
+  `digestOrders = java.util.IdentityHashMap<TypeNode, Int>()`.
+
+**Conversion (`LuaGraphType.Companion`).** `fromLuaType`'s class arm (`LuaGraphType.kt:370`) becomes
+`is LuaClassType -> if (graph.sharedBuildDepth > 0) canonicalClass(type, graph).table else overlayClass(type, graph, visited)`.
+`classTable` (`:446`) is deleted and replaced by these functions:
+
+- `internal fun canonicalClass(type: LuaClassType, graph: LuaTypeGraph): LuaTypeGraph.SharedClass` returns
+  `graph.sharedClass(type)` when present. Otherwise it builds `classTable`'s table (same `className`,
+  `isExact = true`, `metamethods` filter over `type.getMembers().keys`), wraps it in a `SharedClass` with
+  an empty `LinkedHashMap`, registers it with `putSharedClass` **before** converting any member, and
+  calls `convertCanonicalMembers`. It returns the `SharedClass`.
+- `private fun convertCanonicalMembers(type: LuaClassType, shared: LuaTypeGraph.SharedClass, graph: LuaTypeGraph)`
+  raises `graph.sharedBuildDepth`, then, under a fresh `visited` map seeded with `type → shared.table`:
+  for each `type.getMembers()` entry it calls `convertedNodeFor(member.type, graph, visited)` (`:511`),
+  adds `graph.convertedMemberUse(node, graphType)` to the node's down-set, calls
+  `graph.markShared(node) { clone -> clone.downSet.add(graph.convertedMemberUse(clone, graphType)); graphType }`,
+  and stores the node in the table's member map and `graphType` in `shared.memberTypes`. It then
+  converts each of `type.superTypes` with `fromLuaType` into the table's supertype list, and lowers
+  `sharedBuildDepth` in a `finally`.
+- `internal fun overlayClass(type: LuaClassType, graph: LuaTypeGraph, visited: MutableMap<LuaType, LuaGraphType>): Table`
+  takes `canonicalClass(type, graph)` and returns a new `Table` with the same `className`,
+  `isExact = true` and the canonical `metamethods`, put in `visited` before it is filled. For each
+  `shared.memberTypes` entry `(name, canonicalType)` it computes
+  `graphType = overlayMemberType(canonicalType, graph)` and adds one member node:
+  `graph.variable(anchor)` with `graph.value(node.element, graphType)` in its up-set and
+  `graph.convertedMemberUse(node, graphType)` in its down-set, `anchor` being
+  `graph.firstNodeElement()` as in `convertedNodeFor`. Its supertypes are `type.superTypes` through
+  `fromLuaType` at the caller's depth, so they are overlays too.
+- `private fun overlayMemberType(type: LuaGraphType, graph: LuaTypeGraph): LuaGraphType`:
+  a `Function` with `declaredSignature` → `overlayFunction(type, graph)`; a `Union` →
+  `Union.create(type.types.map { overlayMemberType(it, graph) })`; anything else → `type` unchanged.
+- `private fun overlayFunction(fn: Function, graph: LuaTypeGraph): Function` returns
+  `fn.copy(params = fn.params.map { overlayParameter(it, graph) })`. The return nodes stay canonical.
+- `private fun overlayParameter(param: Function.Parameter, graph: LuaTypeGraph): Function.Parameter`
+  reads `graph.declaredParamType(param.node)`; when it is null it returns `param` unchanged. Otherwise it
+  creates `graph.variable(anchor)` with `graph.value(node.element, declared)` in its up-set and
+  `graph.convertedSlotUse(node, LuaTypeAlgebra.parameterDemand(declared, param.isOptional), declaredDemand = true)`
+  in its down-set, and returns `param.copy(node = node)`.
+- `declaredParamNodeFor` (`:477`) adds one line before its `return`:
+  `if (graph.sharedBuildDepth > 0) graph.recordDeclaredParam(paramNode, graphType)`. `graphType` is the
+  declared type it already converted, before `parameterDemand`. It marks nothing shared, so a canonical
+  declared parameter is never cloned per edge (role 3, DR-6).
+- `slotNodeFor` (`:489`) and `memberNodeFor` (`:500`) add, when `graph.sharedBuildDepth > 0`,
+  `graph.markShared(node) { clone -> clone.downSet.add(<the same demand they added>); graphType }`.
+
+The reading rule is a recorded type, not a read of the canonical parameter node. That node is wired
+like any other and can be clustered before an overlay is built: in the §8.9 trace its cluster has 5
+members and an up-set of 6 values. The rule is observable: DR-9 run with
+`p.node.upSet.firstOrNull()`'s `write` instead changes factoryplanner `ui/components/item_views.lua`
+from base's 44 findings (14 ERRORs) to 1, while this rule leaves it at base's 44 (one sweep each,
+§8.6). Every declared `Function` in `memberTypes` was converted inside `convertCanonicalMembers`, so its
+parameters are recorded; the null branch keeps a parameter the rule cannot read rather than inventing
+a type.
+
+So every top-level conversion (depth 0) has its own member nodes (role 1) and its own declared
+parameter nodes for its member functions (role 3). Everything beneath them is converted once per graph
+and stays shared: member types, function returns, and the parameters of a function reached through
+a nested path. A `---@field m ObjectMethods` of an annotated class reads the canonical `ObjectMethods`
+table, so `m._insert`'s parameters are the canonical ones. Only a member function of the annotated
+class itself gets per-overlay parameters.
+
+**Clones at the edge (`LuaTypeGraph.addEdge`, `:251`).**
+- `private fun cloneFor(shared: TypeNode, partner: TypeNode): TypeNode` returns `shared` when it is not
+  in `sharedNodes`. Otherwise it returns the memoised clone for the pair, or makes one:
+  `variable(shared.element)`, the setup's demand, then `value(shared.element, declaredType)` in its
+  up-set. A new clone is appended to `cloneRecords` as `CloneRecord(pair, listOf(clone, value, demand))`,
+  `pair = (creationOrder(shared).toLong() shl 32) or creationOrder(partner).toLong()`.
+- `addEdge(from, to)`, after its `from === to` check and before `demandRanks.noteEdge`: when
+  `sharedNodes` is not empty and either endpoint is in it, compute `cloneFor(from, to)` and
+  `cloneFor(to, from)`, and if either differs from its endpoint, return `addEdge` on the redirected
+  pair. A marked node therefore never gains an edge, never joins a cluster, and keeps only its declared
+  value and demand.
+
+Every edge into the shared structure meets a node private to that pair: a table join in
+`checkTableCompatibility` (`:1301`), a `wireFunction` return or parameter edge (`:1179`), and the
+visitor's own wiring. That is the isolation of role 2. The memo makes the clone set a function of the
+edges, so a later pass adds no clone for a pair it has met.
+
+**The closure digest (`closureDigest`, `:1480`).** A clone's creation order depends on the schedule,
+so the digest numbers clone nodes by their pair instead.
+- `private fun rankClones()` clears `digestOrders`, sorts `cloneRecords` by `pair`, and gives the
+  `role`-th node (0 clone, 1 value, 2 demand) of the record at `rank` the order
+  `_nodes.size + 3 * rank + role`.
+- `closureDigest` calls `rankClones()` first. It and `expandedOrders` (`:1496`) map each node through
+  `private fun digestOrder(node: TypeNode): Int = digestOrders[node] ?: creationOrder(node)` instead of
+  `creationOrder` (`LuaTypeNodes.kt:101`).
+
+The encoding is collision-free and stays an `Int`:
+- `creationOrder` is `_nodes.size` at creation (`value`, `variable`, `use`), so every other node's order
+  lies in `[0, _nodes.size)` and every clone node's order in `[_nodes.size, 2 * _nodes.size)`.
+- A pair is unique per clone, because the memo makes one clone per (shared, partner), so ranks are
+  distinct.
+- Every order is a non-negative `Int` below `2^31` while the graph has fewer than `2^30` nodes. druid's
+  graph has 328 467. `closureDigest` packs two orders as `(up.toLong() shl 32) or it.toLong()`
+  (`LuaTypeGraph.kt:1485`, `:1489`), which is injective for non-negative `Int`s, and `expandedOrders`
+  keeps its `List<Int>` type.
+
+`closureDigest` is `@TestOnly`. `cloneRecords` costs one record per clone in production too, and it
+holds only nodes the graph owns.
+
+**Contract.** Everything is owned by one `LuaTypeGraph`, built on the snapshot build's thread inside its
+read action, and lives exactly as long as the snapshot. Nothing holds PSI beyond what the graph already
+holds. Each new function stays within 30 logic lines and three parameters, and `canonicalClass` is split
+from `convertCanonicalMembers` to meet that.
+
+**Prior art.** `LuaSignatureCopier` (`LuaSignatureCopier.kt:13`) builds a fresh demand per call for a
+declared callee's parameters at a direct call. It stays as it is. It does not cover an inherited
+method reached through a class table, which is the §8.9 case. Per-overlay parameters cover that case,
+and clones cover every other edge into the shared structure. `LuaMemberDemandHubs`
+(`LuaMemberDemandHubs.kt:18`) is unchanged: a hub is a visitor node, so a hub's edge to a shared member
+meets a clone like any other edge.
+
+### 8.6 Finding changes
+Executed 2026-12-03 on `9e81db28` with §8.5 and the step-1 tests applied, builder `libvirt`. Base is
+`d36a1f7b`, whose `lang/psi/types` sources are identical to `9e81db28`'s: full suite with
+`-PwithCorpus` 3 971 tests, 0 failed. Under §8.5 the full suite with `-PwithCorpus` ran 3 981 tests
+with 10 failed, every one a meter, a golden or a pinned finding list. Each failure and each changed
+finding, classified:
+
+| Test or output | Change under DR-9 | Class |
+|---|---|---|
+| `LuaCatsConformanceTest` `results.json` | byte-identical | none |
+| `-PwithCorpus` findings, `luacheck`, `luarocks`, `penlight`, `zerobrane` | identical apart from the run's `jvmToken` | none |
+| `-PwithCorpus` findings, `lazynvim` | one added: `lua/lazy/manage/runner.lua:173`, *`{ ... } is not assignable to LazyTask \| nil; closest match 'LazyTask': incompatible fields`*; base reports it at HYPOTHESIS | waiver W1 |
+| fallo, by location and severity (the §8.1 probe; base's cold read times out in the sweep, so it has no sweep list) | no new location at any severity, no location rises to ERROR; 13 ERROR locations drop to HYPOTHESIS and 2 HYPOTHESIS locations are gone; the rest re-worded with fewer union arms | correction: every ERROR dropped is a `Result.err(...)` or `Result.and_then` returning a `Result` into a declared `Result` return (*`Result<T, E> \| { ... } is not assignable to Result<T, E>`*), which is correct code |
+| druid, by location and severity | no new location, no location rises to ERROR; one HYPOTHESIS location gone (`druid.component \| … is not assignable to { ... }` at offset 6508); of the locations kept, 3 messages have fewer union arms and 4 have one more `fun(…)` arm | correction: copy arms; display (§8.8) |
+| `LuaMemberDemandHubTest.case04ReplicatedHypothesesKeepTheChainList` | same locations and severities; `fun(n) \| fun(n) \| fun(n)` arms become 4, and duplicate HYPOTHESIS messages at one location fold into one (38 → 32 rows) | display: one function arm per overlay (§8.8) |
+| `LuaMemberDemandHubTest.case06ChainTypesAreUnchanged` | `Bd \| Bd \| { ... }` and `Bd \| { ... } \| Bd` become `Bd \| Bd \| { ... } \| Bd` | display: an overlay and the canonical table of one class are distinct arms (§8.8) |
+| `LuaMemberDemandHubTest.case01` / `case07` | closure 900 / 1 780 / 3 540 → 984 / 1 944 / 3 864, and 42 → 48 | meter: still linear (ratios 1.98, 1.99) and under case01's 5 000 cap |
+| `LuaPairScanTest` | `everyPairOfEveryVisitIsExamined`: the `method` fixture's full-scan pairs 394 → 577; `callback` 46, `callback2` 232, `fwd` 520, `chain` 506 and `hof` 670 unchanged; unexamined pairs 0 for every fixture. `aRevisitTriesOnlyUnseenPairs`: 206 → 210. Edge adds equal the closure for every fixture | meter |
+| `LuaColonCallCrossFileFanOutTest` | at K = 2, 4, 8 and 16 the summed `WRITE` fan-out is 22, 44, 88 and 176 against 20, 40, 80 and 160 sites, i.e. sites + K; the post-resolution totals 144, 288, 576 and 1 152 are base's; `READ` is one per site at every K; every site resolves | meter: one root resolution per file moves from the build to resolution |
+| `LuaTypeGraphRootResolutionBudgetTest` | `annotatedClassFixture…`: `WRITE` 650 (budget 600), `READ` 645 (budget 1 000), `DECLARED_DEMAND` 163 (budget 500). `conversionPath…`: `WRITE` 652 (budget 620), `READ` 645 (budget 700). `colonCallSite…` passes: `WRITE` 167, `READ` 83 | meter; only the two `WRITE` budgets fail (§8.7 step 4) |
+| `LuaTypeGoldenShapesTest`, type lines | fingerprints change in `annotated-builder`, `annotated-shapes`, `builderFixture`, `chain`, `generic`, `param` and `paramN20`. Display names change only by one more class arm, e.g. `LB \| LB \| { ... }` → `LB \| LB \| { ... } \| LB`; in `chain`, `Bd \| { ... } \| Bd` also becomes `Bd \| Bd \| { ... } \| Bd`. The member-file goldens are unchanged | display: an overlay and the canonical table of one class are distinct arms (§8.8) |
+| `LuaTypeGoldenShapesTest`, `chain.golden` errors | as `case04`: same locations and severities, `fun(n)` ×3 arms become ×4, and duplicate HYPOTHESIS `Bd` messages at (114,115), (118,128), (138,155) and (148,152) fold into one; at (130,134) the existing `Bd \| Bd \| { ... }` message gains one more arm | display (§8.8) |
+| `LuaTypeGoldenShapesTest`, `annotated-shapes.golden` errors | `LunarFixtureShape.of(1, "px")` in `local defaultShape = …` (`corpus/annotated/shapes.lua`): the call (877,906) loses its ERROR *`LunarFixtureShape \| { ... }` is not assignable to `LunarFixtureShape`* and keeps its HYPOTHESIS; of the two ERROR messages at the name (862,874), the one with a duplicated class arm goes. The declaration (856,906) keeps both its ERRORs and the name keeps one, so the statement is still reported at ERROR | correction: duplicate copy-arm reports of one value |
+
+**Waivers.** The gate (§8.7 step 0) admits these ERROR rises and no others:
+- **W1, lazynvim `runner.lua:173`, HYPOTHESIS → ERROR.** It is BUG-130: correct code, misread by an
+  existing defect that base hides by accident (§8.10). BUG-130's own fix removes it.
+- **W2, factoryplanner `backend/data/District.lua`, 5 → 6 ERRORs.** The one added message is *Missing
+  required field 'archived'* at offset 2469, beside the four ERRORs base already reports at that offset
+  (`Object.init(...)` returns `Object` where `Factory | nil` is declared). The location was an ERROR in
+  base and stays one; no location is added.
+
+**MAINT-60-03.** The type-corpus sweep (`-PwithSnapshotSweep --tests '*SnapshotCostSweep*'`) was run
+with the error dump of §8.1. Two base runs give 0 digest differences against each other, so the comparison
+is stable and every difference below is the change. It is not sensitive to every change, though. A
+run of §8.5 against a run of DR-9 with the first-up-set reading rule also gives 0, although the two
+rules differ: the only list that differs between those runs is `item_views.lua`'s (§8.5), and that file
+is `prebuilt` in every sweep, so the digest comparison skips it. Step 5 therefore checks that file
+directly, and step 1 has a test for the rule. Base against §8.5, the Phase 1 comparison prints 74 files. Comparing their sorted
+`offset:severity:message` lists classifies them:
+
+| Class | Files | Example |
+|---|---|---|
+| message only: same offsets and severities, a different number of copy arms | 60 | 47 opensmce files; almost all have fewer arms. druid `druid.lua` has one more: *`fun(context, style?)` ×4 is not assignable to …* becomes ×5 (§8.8) |
+| HYPOTHESIS locations gone | 11 | luals `script/vm/compiler.lua`, 295 → 277 findings; prism `levelbuilder.lua`, 52 → 38 |
+| ERROR to HYPOTHESIS, same offsets | 2 | gitsigns `git/diff.lua` (6 locations) and `git/repo.lua` (3): *`string[] \| { ... }` is not assignable to `string[]`* (or `table<any, any>`), BUG-127's shape |
+| HYPOTHESIS locations added | 1 | gitsigns `sign_renderer.lua`: copy-arm hypotheses such as *`fun(bufnr, signs, filter?)` ×4 is not assignable to `fun(p, p, …)`* |
+
+The comparison skips files built inside another file's build (`prebuilt`), and those reads change too.
+Over all 2 026 cold reads, 98 lists change. By ERROR count:
+- **ERRORs fall in 7 files, by 24 in total:** gitsigns `diff.lua` 23 → 16, `repo.lua` 3 → 0,
+  `sign_renderer.lua` 19 → 15 and `async.lua` 8 → 7; luals `vm/node.lua` 26 → 23; factoryplanner
+  `Machine.lua` 39 → 38 and `ModuleSet.lua` 20 → 15.
+- **ERRORs rise in one file:** `District.lua`, waiver W2. `Factory.lua` stays at 17 and kristal
+  `battle/solid.lua` at 3. fallo has no base list.
+
+### 8.7 Plan
+0. **The DR-9 gate, as run** (evidence in §8.6):
+
+   | Condition | DR-9 | Verdict |
+   |---|---|---|
+   | No file gains ERRORs over all type-corpus cold reads | `Factory.lua` 17 (base 17), `solid.lua` 3 (base 3); `District.lua` 5 → 6; fallo 55 ERRORs, excluded because base's cold read times out and leaves no list (fallo is compared by location in §8.6) | pass under waiver W2 |
+   | lazynvim `runner.lua:173` stays HYPOTHESIS | ERROR | waived, W1 |
+   | `declaredParamViolationKeepsItsFiveErrorTierDiagnostics` keeps its five ERRORs | green | pass |
+   | fallo inside its 60 s deadline | own build within it (§8.4); sweep cold read `ok` | pass |
+
+   Steps 1–5 implement DR-9.
+1. **Tests first:** `net.internetisalie.lunar.lang.types.LuaSharedClassConversionTest`, a
+   `BaseDocumentTest` (JUnit 5, as `LuaMemberDemandHubTest`). Each test builds its own graph:
+   - `withClass(text: String, className: String, body: (LuaTypeGraph, LuaClassType, PsiFile) -> Unit)`
+     runs inside `runInEdtAndWait { … }`. It first calls
+     `val file = myFixture.configureByText("classes.lua", text)` outside any read action, since that is a
+     write. Then, inside `runReadAction { … }`, it calls
+     `val type = LuaTypeManager.getInstance(myFixture.project).resolveType(className, file) as LuaClassType`,
+     `val graph = LuaTypeGraph()`, `graph.variable(file)`, and `body(graph, type, file)`. The seed node
+     is the anchor `fromLuaType` needs, as in `LuaGraphType.materialize` (`LuaGraphType.kt:293`).
+   - `table(t: LuaGraphType) = t as LuaGraphType.Table`;
+     `member(table, name) = checkNotNull(table.localMembers[name])`;
+     `declaredWrite(node: VariableNode) = (node.upSet.first() as ValueNode).write`, the value a member or
+     parameter node is created with; `insertParameter(table)` is `declaredWrite(member(table, "_insert"))`
+     cast to `LuaGraphType.Function`, then `params[0].node`.
+   - Fixture `CLASSES`: `---@class Inner`, sixty lines `---@field fN integer` (N = 1…60), `local Inner = {}`,
+     then `---@class Box`, `---@field inner Inner`, `local Box = {}`.
+   - Fixture `OBJECT_METHODS`: `---@class Object`, `---@field id integer`; `---@class ObjectMethods`,
+     `local methods = {}`; `---@param new_object Object`, `---@param relative_object Object?`,
+     `function methods:_insert(new_object, relative_object) end`; `---@class Holder`,
+     `---@field methods ObjectMethods`, `local Holder = {}`. This is factoryplanner's `Object.lua` reduced
+     to the inherited method of §8.9, plus a class that reaches it through a nested path.
+
+   | Test | Fixture, class | Assertion | Base | Executed mutant (red) |
+   |---|---|---|---|---|
+   | `aClassIsConvertedOncePerGraph` | `CLASSES`, `Box` | after one `fromLuaType(box, graph)`, a second adds fewer than 60 nodes (`graph.nodes.size` before and after) | red, 183 | `canonicalClass` ignores `sharedClass`: 186. Fix: 3 |
+   | `eachAnnotationOwnsItsMemberNodes` | `CLASSES`, `Box` | two depth-0 conversions: `assertNotSame` on the tables and on their `inner` member nodes; `assertSame` on the two `declaredWrite(inner)`, the canonical `Inner` table | red (`assertSame`) | class arm returns `canonicalClass(type, graph).table` at depth 0 (`assertNotSame`); `canonicalClass` ignores `sharedClass` (`assertSame`) |
+   | `anEdgeIntoTheSharedStructureMeetsAClone` | `CLASSES`, `Box` | `shared = member(table(declaredWrite(member(overlay, "inner"))), "f1")`; after `graph.addEdge(graph.value(file, LuaGraphType.String), shared)`, `shared.upSet.toList()` equals its list before the edge | red | `addEdge` does not redirect |
+   | `eachOverlayOwnsItsDeclaredParameters` | `OBJECT_METHODS`, `ObjectMethods` | three depth-0 conversions give three `insertParameter` nodes, pairwise not identical (an identity set of size 3), and each node's `declaredWrite` is a `Table` named `Object` | green (copies) | DR-8, i.e. `overlayClass` without `overlayMemberType`: size 1. The class-arm mutant above: size 1 |
+   | `anOverlayParameterKeepsItsDeclaredTypeWhenTheCanonicalOneIsClustered` | `OBJECT_METHODS`, `Holder` | `early = graph.variable(file)` with `graph.value(file, LuaGraphType.String)` in its up-set, created before any conversion. Convert `Holder`; `canonical = insertParameter(table(declaredWrite(member(holder, "methods"))))`, the canonical `_insert` parameter reached through the nested path. `graph.addEdge(early, canonical)` and `graph.addEdge(canonical, early)` merge them into one cluster whose representative is `early`, the older node (`collapseCycle`, `LuaTypeGraph.kt:302`), and the test asserts the precondition that `canonical.upSet.first().write` is now `LuaGraphType.String`. Then convert `ObjectMethods` (resolved from `file`): its overlay's `insertParameter` has a `declaredWrite` that is a `Table` named `Object` | green | the first-up-set rule of §8.5 (`param.node.upSet.firstOrNull()`'s `write` in `overlayParameter`): the overlay parameter reads `string`, so the class name is null |
+
+   `aClassIsConvertedOncePerGraph`, `eachAnnotationOwnsItsMemberNodes` and
+   `anEdgeIntoTheSharedStructureMeetsAClone` are red on `9e81db28` by assertion, not by compile failure:
+   they use only API that exists there. The other two are green on base and guard DR-9's per-overlay
+   parameters and their reading rule. `eachAnnotationOwnsItsMemberNodes` and `anEdgeIntoTheSharedStructureMeetsAClone`
+   use the field members `inner` and `f1`. A field's overlay value is the canonical type itself, whereas
+   a function member's overlay value is a new `Function` under §8.5, so neither asserts identity on a
+   function member. A one-file behavioural reduction, three classes calling `self:_insert` as
+   `Factory.lua` does, types `Factory:insert`'s `relative_object` as `FactoryItem | FactoryItem` on base,
+   DR-8 and DR-9 alike, so it cannot tell them apart and is not a test. Executed on `9e81db28`
+   (`libvirt`): every test green under §8.5; base and DR-8 as tabled; each mutant over §8.5 red as tabled.
+2. **The fix**, §8.5, in one change.
+3. **Guards that must stay green**, each red under the variant named:
+   - every method of `ChainedCallResultTypeTest` (DR-2/DR-4);
+   - `TargetTenDrSpikeTest.testDr02ConstructorInfersItsClass` (DR-1);
+   - `LuaFieldAssignmentReportTest`, `LuaDotCallExplicitSelfTest`,
+     `LuaMemberResolutionTest.aSuffixedColonCallResolvesThroughTheReceiversType`,
+     `MemberEnumerationGoldenTest` and `LuaCatsConformanceTest` (DR-5);
+   - `LuaAnnotatedClassDiagnosticsTest` (DR-6 for `declaredParamViolation…`, DR-3 for the call-site cases);
+   - `LuaScheduleIndependenceTest` (DR-6 without the digest numbering).
+4. **Re-record, with §8.6's class in the commit message:**
+   - `LuaMemberDemandHubTest` case01, case04, case06 and case07, and both `LuaPairScanTest` methods, to
+     the values §8.6 lists;
+   - `LuaTypeGoldenShapesTest`'s goldens (`-PrecordTypeGolden`), whose type and error lines change only
+     as §8.6's rows for that test list;
+   - `LuaColonCallCrossFileFanOutTest`, whose summed `WRITE` assertion becomes "rose by sites + K" at
+     every K, with `READ` still one per site;
+   - `LuaTypeGraphRootResolutionBudgetTest`: each `WRITE` budget becomes the value measured under the
+     fix plus that method's current margin over base. `WRITE_BUDGET` becomes 650 + 28 = 678 (base 572
+     against 600), and `CONVERSION_WRITE_BUDGET` 652 + 46 = 698 (base 574 against 620). Then re-run that
+     class with the BUG-473 root memo removed: both methods must fail. If either passes, stop, because
+     the budget no longer falsifies the guard. The `READ` and `DECLARED_DEMAND` budgets stay: §8.6's
+     values are inside them.
+5. **Exit:**
+   - full suite with `-PwithCorpus`, 0 failures;
+   - conformance `results.json` byte-identical to base;
+   - the `-PwithCorpus` findings files differ from base only as §8.6 lists;
+   - the §8.1 probe: fallo's own build within its 60 s deadline, and druid measured;
+   - MAINT-60-03's sweep comparison and the error-dump comparison over all cold reads: no file gains an
+     ERROR finding except under waivers W1 and W2 (§8.6), fallo excepted because base has no list for it;
+     and every digest difference falls in a class §8.6 lists;
+   - factoryplanner `ui/components/item_views.lua`'s cold-read error list in that dump equals base's
+     (44 findings, not 1). This file is `prebuilt`, so the digest comparison does not cover it, and it
+     is the one place the corpus distinguishes the parameter-reading rules of §8.5.
+
+   BUG-96 stays `in_progress` after Part 3: fallo's own build stays above the 250 ms goal (§8.4).
+
+### 8.8 Risks
+- **Fewer copy arms can raise certainty.** With the copies removed, some values become certain, and a
+  pre-existing misreading can rise from HYPOTHESIS to ERROR. lazynvim `runner.lua:173` does (W1, §8.10).
+  Fixing such misreadings is not this bug's work. The gate admits no other rise beyond W2.
+- **Duplicate class and function arms.** An overlay and the canonical table of one class are distinct
+  values, so a union holding both shows the class twice (`Bd | Bd | { ... } | Bd`). Each overlay's
+  member function is also its own value, so a union of them shows one arm per overlay: four druid
+  messages have one more `fun(…)` arm than base (§8.6). Findings keep their locations; folding
+  same-shape arms is a display change outside this fix.
+- **Residual cost.** fallo's and druid's own builds stay above the 250 ms goal (§8.4). Per-overlay parameters cost against DR-8: fallo's pair attempts are
+  270 836 against 139 151, and its own build is about twice DR-8's. What remains is BUG-97's checker
+  cost and MAINT-70's rebuilds, not conversions.
+
+### 8.9 Why declared parameters are per overlay (traced)
+Executed 2026-12-03 on `b9951acb` (`libvirt`), with DR-9 reading parameters by the first-up-set rule
+(§8.5); §8.6's sweep under §8.5's rule gives `Factory.lua` the same 17. The probe reads factoryplanner `Factory.lua` alone and
+gets the sweep's counts: base 17 ERRORs, DR-8 69, DR-9 17. It then prints the `_insert` member reached
+through `self` in `Factory:insert`, and the up-set of its `relative_object` parameter with each node's
+cluster representative.
+
+| | `_insert`'s `relative_object` node | values in its up-set | `Factory:insert`'s `relative_object` (offset 1691) types as |
+|---|---|---|---|
+| base | its own node, cluster size 1 | `Object`, `FactoryItem`, and the arguments at 1691 and 1771 | `FactoryItem \| FactoryItem` |
+| DR-8 | the canonical node, cluster size 4 | `Object`, `Factory`, `FactoryItem`, `District`, both arguments, and a 3-node cluster holding `Factory \| FactoryItem \| District` | `FactoryItem \| Factory \| FactoryItem \| District` |
+| DR-9 | the canonical node, cluster size 5 | `Object` only | `FactoryItem \| FactoryItem` |
+
+How DR-8 produces the extra ERRORs:
+
+1. Every data class inherits `ObjectMethods`, so under DR-8 every class's `self:_insert(...)` reaches
+   one canonical `_insert`.
+2. Its declared parameter is neither copied nor cloned, so District's, Factory's and FactoryItem's
+   arguments meet in that node.
+3. The cluster that joins them then feeds back into each caller's own `relative_object`.
+
+Under DR-9, the call reaches the Factory overlay's own `_insert` parameter, and the canonical node holds
+only `Object`.
+
+### 8.10 `runner.lua:173` (W1)
+The cause is BUG-130 (§3 there): a method's arguments in its own file come back to importing files as
+its parameter demand, and are checked against its declared `---@param`. This section records only why
+base shows that finding as HYPOTHESIS and DR-9 as ERROR. Executed 2026-12-03 on `59fa7518` (`libvirt`),
+the §8.1 lazynvim probe with temporary tracing at the closest-match report in
+`LuaTypeGraph.checkCompatibility` and in `LuaSeverityClaims.resolve`. DR-9 there reads parameters by the
+first-up-set rule; §8.6's `-PwithCorpus` run under §8.5 reports the same ERROR. On both commits the
+incompatible field is `LazyTask.log`, parameter 0.
+
+| | `log` in the value | in the use | demand failing |
+|---|---|---|---|
+| base | `fun(msg, level?)` ×4 (copy arms), every arm fails | `fun(msg, level?)` ×2 | the same |
+| DR-9 | `fun(msg, level?)` ×2 | `fun(msg, level?)` | parameter 0: `string \| string[] \| LazyMsg` against `string \| string[]` |
+
+The mismatch is a declared-demand claim, so `LuaSeverityClaims` demotes it only if a variable holding
+the pair also holds an unknown write (BUG-441).
+
+- **Base:** the diagnostic at 173 is claimed by 13 pairs, one per copy, and all 13 are demoted. The
+  variables that demote them hold two `undefined` values anchored at the file's first node. These are
+  converted, undeclared class members such as `_fn` and `_on`.
+- **DR-9:** the same diagnostic is claimed by 1 pair, which no such variable holds, so it settles to
+  ERROR.
+
+Keeping it at HYPOTHESIS inside BUG-96 would mean adding unknown provenance back on purpose, which would
+also hide real errors.

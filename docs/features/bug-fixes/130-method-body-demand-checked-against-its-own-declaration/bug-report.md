@@ -107,8 +107,8 @@ conversion of what `task.lua` inferred, not as its declared signature:
    reads `undefined`.
 
 So the demand held against the declaration is not the body's: it is the arguments `task.lua` happens to
-pass, re-imported as a requirement. BUG-96 §8.10's reading, a flow-insensitive body demand, does not hold:
-emptying the body changes nothing.
+pass, re-imported as a requirement. The method body's own demand is not the
+cause: emptying the body changes nothing.
 
 **Why `main` shows HYPOTHESIS.** In lazynvim, duplicate class copies give `log` four arms, and the
 variables holding the pair have unknown writes, so BUG-441's demotion applies (BUG-96 §8.10). Why the
@@ -166,5 +166,6 @@ Independent of the fix chosen. In a new `src/test/kotlin/net/internetisalie/luna
 Gate: lazynvim `runner.lua:173` no longer reported, and no file gains ERRORs over all type-corpus cold
 reads (the MAINT-60-03 digest with BUG-96 §8.1's error dump).
 
-## 6. Blocks
-BUG-96 Part 3: its DR-9 gate requires `runner.lua:173` not to become an ERROR.
+## 6. Relation to BUG-96
+BUG-96 Part 3 ships without this fix. Its gate waives `runner.lua:173`'s rise from HYPOTHESIS to ERROR
+as this bug (BUG-96 §8.6, waiver W1); fixing this bug removes that finding.
