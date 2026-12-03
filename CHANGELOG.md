@@ -2,6 +2,24 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **Debugging works in an environment Lunar provisioned** (BUG-538). The debugger needs luasocket,
+  and a provisioned environment did not have it, so Debug stopped with *module 'socket' not found*.
+  Provisioning an environment with LuaRocks now installs luasocket into it, and warns if that
+  fails. When luasocket is missing at debug time, Lunar says so and, in an environment it
+  provisioned, offers to install it; elsewhere it shows the `luarocks install luasocket` command ([97979924](https://github.com/internetisalie/lunar/commit/97979924)).
+- **luacheck reads the project's `.luacheckrc`** (BUG-451). Lunar passed luacheck the target's
+  `--std` on every run, which overrides `.luacheckrc` and luacheck's own defaults for rockspecs and
+  busted specs, so those files reported their globals as undefined. Lunar now adds the target's
+  standard only when luacheck finds no `.luacheckrc` or is run with `--no-config`, and never when the
+  luacheck arguments in settings set `--std` themselves ([06dbc279](https://github.com/internetisalie/lunar/commit/06dbc279)).
+- **Busted specs that call `pending(...)` show a test tree** (BUG-527). busted 2.3.0 failed to write
+  its JSON report for a spec with a pending test, so the test tree stayed empty. Lunar now runs busted
+  with its own output handler, which writes the same report without the values JSON cannot hold, and
+  shows pending tests as ignored ([1e228a30](https://github.com/internetisalie/lunar/commit/1e228a30)).
+- **luacheck findings appear for files with errors** (BUG-452). luacheck exits with code 2 when it
+  reports an error, such as a syntax error, and Lunar treated that as a crash: it discarded every
+  finding and showed only *luacheck exited with code 2*. Only a fatal exit (code 3) is now a
+  failure ([55cce94a](https://github.com/internetisalie/lunar/commit/55cce94a)).
 - **A file that annotates the same classes many times is checked in seconds, not minutes** (BUG-96).
   Each `---@type` or `---@param` naming a class built its own copy of the whole class, with every
   member of every class its signatures reach, and checking then joined those copies to one another.
@@ -9,39 +27,39 @@
   own members and declared parameters. fallo's 514-line `init.lua` is checked in about 1 s instead
   of about 80 s, and druid's `druid_instance.lua` in about 5 s instead of about 21 s. Some findings
   that repeated a class or function type once per copy now name it fewer times, and some that were
-  reported as errors only because of those copies are now hypotheses.
+  reported as errors only because of those copies are now hypotheses ([caf54ba2](https://github.com/internetisalie/lunar/commit/caf54ba2)).
 - **The gutter run button works on every test it marks** (BUG-129). A `test_` function or a
   `describe`/`it` block in a file that did not mention lunity or busted, and was not named like a test
   file, showed a run icon whose popup read *Nothing here*. It now offers Run and Debug, and a Lunity
   file is no longer run as busted because a name such as `on_exit(` contains `it(`. A configuration
   created from the gutter or the context menu also keeps the interpreter set on the Lua Test template,
-  such as a project's own test runner, instead of replacing it with the project runtime.
+  such as a project's own test runner, instead of replacing it with the project runtime ([3746a30d](https://github.com/internetisalie/lunar/commit/3746a30d)).
 - **Lua run and test configurations pass the IDE's environment to the process** (BUG-128). A configuration
   created from the gutter or context menu started its program with no inherited environment, so `HOME`,
   `LANG` and the rest were unset. It now inherits the environment, as LuaRocks configurations already did,
-  unless *Include system environment variables* is switched off.
+  unless *Include system environment variables* is switched off ([9d7014a9](https://github.com/internetisalie/lunar/commit/9d7014a9)).
 - **Re-checking a large file after an edit is faster** (BUG-97). The checker no
   longer re-reads everything a variable holds each time it returns to it, skips the uses a variable has
   already paired, and stops copying and hashing types and error lists to answer questions it
   could answer directly. Re-checking luals' 5 164-line `script/parser/compile.lua` after an edit takes
-  about 0.7 s instead of about 1.1 s. Its findings are unchanged.
+  about 0.7 s instead of about 1.1 s. Its findings are unchanged ([d36a1f7b](https://github.com/internetisalie/lunar/commit/d36a1f7b)).
 - **An edit inside a function body no longer re-analyses every file that uses a type declared there** (MAINT-67).
   A file that used a LuaCATS class, alias or method declared in another file was re-analysed after
   any edit to that file, even one inside a function body that left the declaration as it was. Lunar
   now remembers what each declared type it read looked like, and an edit that leaves those types as
   they were no longer re-analyses the file on their account. A file that reads a value another file infers, or that
   is analysed while one of its dependencies is itself still being analysed, is still re-analysed
-  after an edit to that dependency.
+  after an edit to that dependency ([cd78d93c](https://github.com/internetisalie/lunar/commit/cd78d93c)).
 - **Typing in one file no longer re-analyses every other file** (MAINT-69). An edit that changed what
   the project's indexes hold, such as adding a `local` inside a function, made Lunar treat every
   analysed file as out of date. Lunar now notes which global, class, alias and member names each
   file's analysis looked up, and which files declared them. An edit elsewhere now re-analyses a file
-  only when one of those names gains or loses a declaring file, or when a file it depends on changes.
+  only when one of those names gains or loses a declaring file, or when a file it depends on changes ([63755f02](https://github.com/internetisalie/lunar/commit/63755f02)).
 - **Type information for files you are not editing survives memory clean-up** (BUG-105). Lunar
   kept each file's type analysis only for as long as the IDE kept the file itself loaded, and the IDE
   unloads files no editor shows at every garbage collection. An edit elsewhere then re-analysed them
   from scratch, although nothing they depend on had changed. Lunar now keeps the 256 most recently
-  analysed files loaded, releasing them first if memory runs short.
+  analysed files loaded, releasing them first if memory runs short ([9d168f45](https://github.com/internetisalie/lunar/commit/9d168f45)).
 - **A file's type findings no longer depend on the order the checker reaches its code** (BUG-114). The
   checker judged each value against each use once, against whatever it had worked out by then, and
   kept the verdict, so the same file could get different findings, messages and severities depending
