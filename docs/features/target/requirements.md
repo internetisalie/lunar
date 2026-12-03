@@ -26,6 +26,7 @@ The Target Configuration feature manages the runtime environment for Lua code, a
 | [`TARGET-09`](09-addon-auto-detection/requirements.md) | **Definition-library Auto-detection** | **S** | **Not Implemented** | Suggest an applicable definition library from the upstream LuaLS addon's own `words` patterns, via a Lua-file editor banner. Never fetches without a click. Depends on TARGET-08. |
 | [`TARGET-12`](12-luajit-runtime-stubs/requirements.md) | **LuaJIT Runtime Stubs** | **S** | **Full** | Bundle `runtime/luajit/luajit-2.{0,1}/`: the Lua 5.1 stdlib plus `jit`, `bit`, `ffi` and LuaJIT's extension modules, as part of the LuaJIT platform. |
 | [`TARGET-11`](11-neovim-definition-library/requirements.md) | **Neovim (`vim.*`) Definition Library** | **S** | **Full** | A pinned catalog entry registering Neovim's own `runtime/lua` LuaCATS tree, so enabling it declares `vim`. Depends on TARGET-08, BUG-503, BUG-504, BUG-509 and BUG-510 (all done), and BUG-517. |
+| [`TARGET-14`](14-luals-project-configuration/requirements.md) | **LuaLS/EmmyLua Project Configuration** | **M** | **Not Implemented** | Read `.luarc.json`, `.luarc.jsonc` and `.emmyrc.json`: `runtime.path` resolves `require`, `workspace.library` folders are definitions, `runtime.version` sets the target. |
 
 ---
 

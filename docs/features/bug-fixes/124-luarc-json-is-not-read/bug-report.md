@@ -3,7 +3,7 @@ id: "BUG-124"
 title: "A LuaLS project's `.luarc.json` is ignored: its search paths, libraries and Lua version have no effect"
 type: "bug"
 parent_id: "BUG"
-status: "todo"
+status: "cancelled"
 priority: "medium"
 folders:
   - "[[features/bug-fixes|bug-fixes]]"
@@ -42,3 +42,7 @@ folder is inside the project, and **162 of the 208 Luacheck warnings are on thos
 Found 2026-11-28. Projects written for LuaLS keep their configuration in `.luarc.json`. The SCHEMA
 epic already validates the file's JSON (`docs/features/schema/requirements.md`). Supporting the file
 is feature-sized; this report records the gap.
+
+## Resolution
+Reclassified as a feature: supporting the file is new functionality, not a defect. Tracked as
+[TARGET-14](../../target/14-luals-project-configuration/requirements.md).
