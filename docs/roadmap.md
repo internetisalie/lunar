@@ -85,7 +85,7 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 > 250 ms, cold and after an edit, with the per-file p99 under 100 ms (MAINT-60). Met when MAINT-60's sweep,
 > run on the libvirt builder at the release candidate's commit, prints `release READY` (MAINT-60-07).
 > Carried from v0.21.22, which shipped with the goal unmet. Work in order of the misses each item holds
-> in the sweep's `ranked.tsv`: edit cascade (MAINT-71, then MAINT-70), own build (MAINT-68, BUG-126, BUG-96),
+> in the sweep's `ranked.tsv`: edit cascade (MAINT-66, then MAINT-70), own build (MAINT-68, BUG-126, BUG-96),
 > reach (MAINT-62), then BUG-104 so findings stop depending on machine speed.
 
 | ID | Title | Status | Prio | Depends on | Unblocks | Parallel |
@@ -131,11 +131,10 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-73 | An `a and b or c` value keeps a nil arm despite the `or` default | todo | S | — | found by MAINT-55 DR-07; blocks re-measuring the `uncertain-nil` deviation | ✓ |
 | BUG-74 | A `@class` method reads as `fun(a) \| fun()`, so a correct call is checked against the empty arm | todo | S | — | found by MAINT-55 DR-07: 113 of 129 `undeclared-arity` reports | ✓ |
 | MAINT-70 | Edit fan-out through cycle reads: a reader built inside another file's in-progress build follows everything that build consumes; factoryplanner's fan-out (MAINT-67 DR-02); 62 passes of MAINT-61's file table | todo | M | MAINT-66, MAINT-67 *(done)* | v0.21.23 goal | ✓ |
-| MAINT-71 | Edit fan-out through inferred reads: a settled read of another file's inferred snapshot stays a raw source (MAINT-67 DR-02) | todo | S | MAINT-67 *(done)* | v0.21.23 goal | ✓ |
 | MAINT-68 | Visitor cost: slow files whose own build is in the visitor, often on the first build only (MAINT-61 DR-01, DR-05); 21 passes of MAINT-61's file table | todo | M | MAINT-60 *(sweep, done)* | v0.21.23 goal | ✓ |
 | MAINT-62 | Reach cost: 20 cold reads slow only because they build many small dependency snapshots, named in the item's file table | todo | M | MAINT-60 *(sweep, done)* | v0.21.23 goal | ✓ |
 | MAINT-64 | Walk flattenings that change findings: classify each digest difference and ship the flattenings whose differences are corrections (DR-06); holds no file itself | todo | M | MAINT-60 *(sweep, done)* | MAINT-61, MAINT-62, MAINT-63 | ✓ |
-| MAINT-66 | Root-independent inference inside genuine `require` cycles: a module built inside another module's build caches an answer read from a half-built result (BUG-102 §6) | todo | L | — | — | ✓ |
+| MAINT-66 | Root-independent inference inside genuine `require` cycles: a module built inside another module's build caches an answer read from a half-built result (BUG-102 §6) | todo | L | — | MAINT-70; v0.21.23 goal | ✓ |
 | BUG-96 | Own build of fallo's 514-line `init.lua` (a generic `Result<T, E>` class) never finishes: 60 s cold deadline hit, edit pass not run | in_progress | M | MAINT-60 *(sweep, done)* | v0.21.23 goal; MAINT-56 weights re-measured after it | ✓ |
 | BUG-97 | Luals `script/parser/compile.lua` builds in up to 43.6 s and is the dominant dependency of the `script/vm` files, so an edit under `script/vm` costs a minute of type inference | in_progress | M | MAINT-60 *(sweep, done)* | v0.21.23 goal; MAINT-56 weights re-measured after it | ✓ |
 | BUG-126 | druid's 818-line `druid_instance.lua` builds a type graph with a closure of 1.19 M entries (compile.lua: 158 840 for 5 164 lines); own build 5–10 s, cold and after every edit | todo | M | — | v0.21.23 goal | ✓ |

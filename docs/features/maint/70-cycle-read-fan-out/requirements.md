@@ -17,7 +17,11 @@ through the edited file) holds that build's frame as pending, and its tracker fo
 pending build consumes. An edit to any of those files rebuilds the reader, whether or not what it
 read changed. This is factoryplanner's edit fan-out, which [[MAINT-67]]'s door reads do not reach.
 
-Goal (v0.21.22): every type-corpus file's snapshot builds in under 250 ms, cold and after an edit.
+Goal (v0.21.23): every type-corpus file's snapshot builds in under 250 ms, cold and after an edit.
+
+It also carries [[MAINT-71]]'s settled inferred reads, cancelled into this item: recording them as
+verifiable reads helps outside factoryplanner but loses there until cycle answers are stable
+(MAINT-71 risks-and-gaps, including the three measured prerequisites).
 
 ## Evidence
 [[MAINT-67]] risks-and-gaps DR-02: with every source but the file's own frozen (*ubAll*),
