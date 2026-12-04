@@ -552,8 +552,7 @@ class LuaTypeManagerImpl(
             .getInstance()
             .getContainingFiles(LuaCatsTypeNameIndex.KEY, name, scope)
             .mapNotNull { psiManager.findFile(it) as? LuaFile }
-            .flatMap { PsiTreeUtil.findChildrenOfType(it, LuaCatsClassTag::class.java) }
-            .filter { LuaCatsDeclarations.classHeadName(it) == name }
+            .flatMap { LuaFileDeclarationScan.classTags(it)[name].orEmpty() }
     }
 
     /**

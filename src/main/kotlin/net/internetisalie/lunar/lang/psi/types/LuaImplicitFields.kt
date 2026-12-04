@@ -4,7 +4,6 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.impl.source.PsiFileImpl
 import com.intellij.psi.util.PsiTreeUtil
 import net.internetisalie.lunar.lang.indexing.LuaReceiverMemberIndex
-import net.internetisalie.lunar.lang.psi.LuaAssignmentStatement
 import net.internetisalie.lunar.lang.psi.LuaElementTypes
 import net.internetisalie.lunar.lang.psi.LuaExpr
 import net.internetisalie.lunar.lang.psi.LuaFuncDecl
@@ -90,9 +89,12 @@ object LuaImplicitFields {
     ) {
         for (file in files) {
             if (!mayAssignMembers(receivers, file)) continue
-            val assignments = PsiTreeUtil.findChildrenOfType(file, LuaAssignmentStatement::class.java)
-            for (assignment in assignments) {
-                collectFromAssignment(receivers, assignment, into)
+            val byBase = LuaFileDeclarationScan.fieldWrites(file)
+            val candidates = (receivers + SELF).flatMap { byBase[it].orEmpty() }.sortedBy { it.order }
+            for (write in candidates) {
+                val accepted = write.base in receivers || isInClassMethod(receivers, write.luaVar)
+                if (!accepted || into.containsKey(write.field)) continue
+                into[write.field] = LuaTypeMember(write.field, lightInferType(write.rhs), sourceElement = write.luaVar)
             }
         }
     }
@@ -115,7 +117,7 @@ object LuaImplicitFields {
      * 2. **The index has no assignment mark for these receivers in this file.** That is the same
      *    question this walk answers, asked of content the index built from the same bytes.
      *
-     * `SELF` joins the receiver set because rule two of [fieldNameFor] collects `self.field = …`
+     * `SELF` joins the receiver set because `collect` accepts a `self.field = …` write
      * inside a method of the class, and the index keys that under `self` like any other receiver.
      * The index's `self` mark is *wider* than the walk's rule — it does not check the enclosing
      * function — which is the direction that costs a walk rather than a member.
@@ -127,42 +129,6 @@ object LuaImplicitFields {
         if (file !is PsiFileImpl || file.isContentsLoaded) return true
         val virtualFile = file.virtualFile ?: return true
         return LuaReceiverMemberIndex.assignsMembersTo(receivers + SELF, virtualFile, file.project)
-    }
-
-    private fun collectFromAssignment(
-        receivers: Set<String>,
-        assignment: LuaAssignmentStatement,
-        into: MutableMap<String, LuaTypeMember>,
-    ) {
-        val vars = assignment.varList.varList
-        val exprs = assignment.exprList.exprList
-        vars.forEachIndexed { index, luaVar ->
-            val field = fieldNameFor(receivers, luaVar) ?: return@forEachIndexed
-            if (into.containsKey(field)) return@forEachIndexed
-            val rhs = exprs.getOrNull(index)
-            into[field] = LuaTypeMember(field, lightInferType(rhs), sourceElement = luaVar)
-        }
-    }
-
-    /** Field name iff [luaVar] is a single `base.field` access matching the class context. */
-    private fun fieldNameFor(
-        receivers: Set<String>,
-        luaVar: LuaVar,
-    ): String? {
-        val field = singleFieldSuffixName(luaVar) ?: return null
-        val base = luaVar.nameRef?.text ?: return null
-        return when {
-            base in receivers -> field
-            base == SELF && isInClassMethod(receivers, luaVar) -> field
-            else -> null
-        }
-    }
-
-    /** The field name for `base.field`, or null for `base[i]`, `base.x.y`, or a bare name. */
-    private fun singleFieldSuffixName(luaVar: LuaVar): String? {
-        val suffix = luaVar.varSuffixList.singleOrNull() ?: return null
-        if (suffix.nameAndArgsList.isNotEmpty()) return null
-        return suffix.indexExpr.nameRef?.text
     }
 
     /** True if [luaVar] sits inside a method `function <receiver>:m()` / `.m()`. */

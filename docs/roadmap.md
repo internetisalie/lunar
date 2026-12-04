@@ -131,7 +131,8 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-73 | An `a and b or c` value keeps a nil arm despite the `or` default | todo | S | — | found by MAINT-55 DR-07; blocks re-measuring the `uncertain-nil` deviation | ✓ |
 | BUG-74 | A `@class` method reads as `fun(a) \| fun()`, so a correct call is checked against the empty arm | todo | S | — | found by MAINT-55 DR-07: 113 of 129 `undeclared-arity` reports | ✓ |
 | MAINT-70 | Edit fan-out through cycle reads: a reader built inside another file's in-progress build follows everything that build consumes; factoryplanner's fan-out (MAINT-67 DR-02); 62 passes of MAINT-61's file table | todo | M | MAINT-66, MAINT-67 *(done)* | v0.21.23 goal | ✓ |
-| MAINT-68 | Visitor cost: slow files whose own build is in the visitor, often on the first build only (MAINT-61 DR-01, DR-05); 21 passes of MAINT-61's file table | todo | M | MAINT-60 *(sweep, done)* | v0.21.23 goal | ✓ |
+| MAINT-73 | Cold parse of definition-library files: first-touch AST and LuaCATS parsing holds the cold reach misses (MAINT-68 risks Gap 2.1) | todo | M | — | v0.21.23 goal | ✓ |
+| MAINT-74 | Rockspec discovery reruns on every edit: its cache depends on PsiModificationTracker (MAINT-68 risks Gap 2.2) | todo | S | — | v0.21.23 goal | ✓ |
 | MAINT-62 | Reach cost: 20 cold reads slow only because they build many small dependency snapshots, named in the item's file table | todo | M | MAINT-60 *(sweep, done)* | v0.21.23 goal | ✓ |
 | MAINT-64 | Walk flattenings that change findings: classify each digest difference and ship the flattenings whose differences are corrections (DR-06); holds no file itself | todo | M | MAINT-60 *(sweep, done)* | MAINT-61, MAINT-62, MAINT-63 | ✓ |
 | MAINT-66 | Root-independent inference inside genuine `require` cycles: a module built inside another module's build caches an answer read from a half-built result (BUG-102 §6) | todo | L | — | MAINT-70; v0.21.23 goal | ✓ |
