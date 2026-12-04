@@ -33,6 +33,12 @@ module started the cycle, which is [[MAINT-66]].
 It holds the 62 factoryplanner passes of [[MAINT-61]]'s
 [files over target](../61-own-build-cost/files-over-target.md), filed there before this split.
 
+## Constraint from MAINT-66's prototype
+With a canonical cycle view, an edited non-canonical member must re-close its cycle to report the
+canonical member's partial view; reading the canonical member's final snapshot instead gives a
+different answer. Skipping the second build therefore needs a cycle view that does not depend on
+the partial state (MAINT-66 risks-and-gaps).
+
 ## Dependencies
 [[MAINT-66]] (root-independent answers inside `require` cycles); [[MAINT-67]] (the door-read
 tracker this would extend).

@@ -25,5 +25,12 @@ MAINT-63's after-edit oracle is the gate that would catch it there, with two bli
 luals, and it compares no row whose edit read did not finish within 1 s, or whose rebuild read timed
 out (MAINT-63 design §2.6). An oracle failure stops MAINT-63 and blocks it on this item.
 
+## Prototype outcome
+Two views were prototyped and measured ([risks-and-gaps](risks-and-gaps.md)). Self-rooted answers make
+every factoryplanner file a cold miss. A canonical member per cycle (smallest URL) is root-independent
+on every fixture and probed corpus member, but adds an extra cycle build after edits (edit misses
+117–129 → 134–140, edit timeouts 75 → 95–97) and raises luals' cold total about 50%, with no item
+shown to recover it. Parked until a cycle view is found whose cost [[MAINT-70]] can actually remove.
+
 ## Requirements
 To be written with the `plan-feature` skill. BUG-102 §1.3 is the first acceptance fixture.

@@ -84,9 +84,9 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 > **v0.21.23 goal — LuaLS-scale code at editor speed.** Every type-corpus file's snapshot builds in under
 > 250 ms, cold and after an edit, with the per-file p99 under 100 ms (MAINT-60). Met when MAINT-60's sweep,
 > run on the libvirt builder at the release candidate's commit, prints `release READY` (MAINT-60-07).
-> Carried from v0.21.22, which shipped with the goal unmet. Work in order of the misses each item holds
-> in the sweep's `ranked.tsv`: edit cascade (MAINT-66, then MAINT-70), own build (MAINT-68, BUG-126, BUG-96),
-> reach (MAINT-62), then BUG-104 so findings stop depending on machine speed.
+> Carried from v0.21.22, which shipped with the goal unmet. Work order: own build (MAINT-68, BUG-126, BUG-96),
+> reach (MAINT-62), then BUG-104 so findings stop depending on machine speed. The edit cascade (MAINT-70) has no
+> measured path yet: both MAINT-66 cycle views cost more than they unblock (MAINT-66 risks-and-gaps).
 
 | ID | Title | Status | Prio | Depends on | Unblocks | Parallel |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
