@@ -17,7 +17,7 @@ Each premise the design treats as fixed, and whether it is fixed.
 | Lua modules form `require` cycles, and globals and class names cross files | yes | The language and the corpus. factoryplanner's largest SCC is 65 files (DR-01) |
 | A file's checker (`LuaTypesVisitor`) stays per file | chosen | The checker's within-file inference is not what fails. Only its cross-file reads do (MAINT-65 DR-02, MAINT-71) |
 | Summaries live in a `FileBasedIndex` | chosen | Design §9 compares this with stubs and `CachedValue` |
-| Each SCC is linked from scratch in one canonical order | chosen | This makes every answer deterministic without claiming the rules monotone, which value-carrying atoms prevent (design §3.3). The engine's first-wins choices become unions, and DR-09 measures what that changes |
+| Each SCC is linked from scratch in one canonical order | chosen | This makes every answer deterministic without claiming the rules monotone, which value-carrying atoms prevent (design §3.3). The engine's first-wins choices become unions in which a known value absorbs `Unknown` (design §3.3, revised after DR-09 round 1), and DR-09 measures what that changes |
 | A name's owners and a patch's readers are found by key, project-wide | chosen | This makes the file graph independent of which file is queried first (design §3.4). It costs index lookups per wanted key, which DR-04 and DR-08 report |
 | A summary's digest covers no source offset | chosen | Offsets move on every edit above them; the digest must move only when a summary's structure does (design §3.1). DR-07 checks the consequence |
 | The engine is the parity oracle | chosen, with a known error rate | DR-02 estimates the engine's error rate among mismatches. Parity is therefore measured where the engine is right, by sample (design §4.2) |
@@ -63,6 +63,23 @@ Each premise the design treats as fixed, and whether it is fixed.
 - **Mitigation**: design §3.5 step 1 reads summaries only through `getFileData`, and every link query
   runs inside a read action, after the caller's commit.
 
+### Risk 1.6: SCCs of about 200 files in Neovim projects
+- **Impact**: the v0.21.23 goal is the MAINT-60 sweep's after-edit time. DR-04 found largest SCCs of
+  190 to 233 files in telescope, gitsigns, blinkcmp and differ, whose fresh link takes 1.2 to 2.2 s
+  (25% to 42% of their cold build). If an edit inside one relinks the whole SCC, a single keystroke
+  costs about that much, far over MAINT-60-06's 100 ms after-edit p99.
+- **Likelihood**: likely for those projects. The SCCs are built by the `pg:` wants of design §3.4,
+  mostly `pg:vim`, where definition-library files and project files all write into `vim` (telescope:
+  2242 library-to-library, 790 member-to-library and 532 library-to-member `pg:` edges). The universal
+  `c:string` want adds 21 to 31 files to each (DR-04).
+- **Mitigation**: gated by DR-08. Its edit set includes edits to files inside these four members'
+  largest SCCs, and it reports relink time by SCC size. **If DR-08 fails on those edits**, design §3.4's
+  wants are revisited before TYPE-25-05 starts: narrowing the `pg:` wants of definition-library files,
+  and replacing the universal `c:string` want. The plan's fail action for DR-08 (TYPE-25-04 plans
+  incremental graph update) does not address this case, since the cost is the SCC's own link, not
+  the graph rebuild.
+- **Owner**: TYPE-25-04 (DR-08), with design §3.4 reopened by the supervisor on a fail.
+
 ## Design Gaps
 
 ### Gap 2.1: lde's `const` declarations are read as globals
@@ -91,6 +108,70 @@ converted type resolves its class lazily, possibly after the build, so that read
   conversion time, whether or not the reference is ever resolved.
 - **Resolved by**: TYPE-25-05's plan, with a test whose class changes after a reader's build.
 
+### Gap 2.5: A method call's receiver and a method's parameters
+Design §3.3 evaluates `MethodCall(r, m, args, i)` as `Call(Field(r, m), [r] + args, i)`. A summary of
+`function C:m(a)` lists `a` only, because the summarizer binds `self` as a variable, not a parameter.
+Prepending `r` would therefore bind every argument one place late. DR-04's probe did not prepend `r`.
+- **Resolved by**: TYPE-25-02's detailed plan. It either drops `[r]` from §3.3 or has the summarizer
+  record that a function takes `self`, and adds a requirement case with a typed parameter after `self`.
+
+### Gap 2.6: A hole read under a non-empty environment
+Cells are per term entry (design §3.3, Cells), but `eval(t, env)` takes an environment. §3.3 does not say
+whether a hole evaluated under a non-empty `env` (a function body reached through a call that bound a
+generic) reads the entry's cell, which was computed under the empty environment, or is evaluated
+again. DR-04's probe evaluated it again, with a recursion guard of depth 48.
+- **Resolved by**: TYPE-25-02's detailed plan, with TYPE-25-03, which owns the bindings.
+
+### Gap 2.7: A value-carrying atom captures an early empty value
+`Class(n, args)` and `Node(ref, env)` carry values. A pass that evaluates them before their argument's
+cell is filled stores an atom holding the empty value, and cells only grow, so that atom stays. In DR-05
+it made fallo's `lua/fallo/init.lua` depend on cell order (`Class(Result, args)` with an empty argument,
+in a single-file SCC), and requirements case 10b's `ga`/`gb` fixture (R5 binding `T` to an empty value)
+differ under all 4 cell orders. It is deterministic, as design §3.3 requires.
+- **Resolved by**: TYPE-25-02's detailed plan for `Class(n, args)`; TYPE-25-03 for R5's environments.
+  If the plans find no rule-level fix, it is the lattice redesign that design §9 defers.
+
+### Gap 2.8: Summary gaps in TYPE-25-01
+DR-09's samples traced two misses to how LuaCATS comments are read, not to the linker. Both are
+reproduced by `testS01SummaryGapRepro` in DR-09 round 2's probe (output:
+`~/.cache/claude-scratch/type-25-02/out/round2/controls/summary-gaps.txt`). Both readers share the
+defects, and each needs a bug filed against the LuaCATS reading the summarizer and the engine share.
+- **`@field package` names a field `package`.** `LuaCatsDeclarations.fieldMember` treats `private`,
+  `protected` and `public` as scope keywords, but not `package`. So `package` is read as the field name,
+  and the real name as its type. Reproduction, one file `pkg.lua`:
+  ```lua
+  ---@class Inst
+  ---@field package _f number
+  ---@field g number
+  local M = {}
+  return M
+  ```
+  `fieldMembers` gives `[package:_f, g:number]`; `LuaSummaries.of(pkg.lua)` gives class part `Inst` with
+  fields `{g, package}`; the linked export has `R.g = number` and `R.package = class:_f`, and the engine
+  `R.package = ?`. Expected: fields `{_f, g}` and `R._f = number`. Every druid `@field package` member
+  (`druid_instance.lua:17-27`) is missing this way, including the 11 sampled `R.druid._input_filter`
+  paths.
+- **A `---` block right after a `--` line is not a LuaCATS comment.** Reproduction, one file `al3.lua`:
+  ```lua
+  -- a plain comment
+  --- @class CTrig
+  --- @field id integer
+
+  --- @type CTrig
+  local trigger = { id = -1 }
+  function trigger.go() end
+  return trigger
+  ```
+  No `LuaCatsComment` is found at offset 0, so `CTrig`'s only class part is the method part holding
+  `go`. The linked export is `class:CTrig` with no `R.id`, and the engine gives `table` with
+  `R.id = number`. Expected: class part `CTrig` with field `id`, and `R.id = number`. Without the
+  `--` line (`trig3.lua`, `al2.lua`) the class part is read. In the corpus this drops every `@field`
+  of blink's `blink.cmp.CompletionTrigger` (`completion/trigger/init.lua:3-21`), whose `@class` follows
+  plain `--` lines. Its 7 class parts are all method parts.
+- **Resolved by**: BUG-137 (`@field package`) and BUG-138 (block after a `--` line), filed from these reproductions. TYPE-25-01 has shipped, and the defects
+  are not in its code alone. They must be fixed before TYPE-25-06's parity gate (DR-11), because they
+  change both engines' answers.
+
 ## Pre-Implementation De-risking Tasks
 DR-01 and DR-02 are the prototype spikes that motivated this item. DR-03 was run for a design
 decision. The others are measurements owned by the story named in each row. Each must be run
@@ -101,12 +182,12 @@ before that story is planned in detail, except DR-11, which is TYPE-25-06's own 
 | DR-01 | Summary-link spike: coverage, cost and stability of an indexer with no classes | whether to explore the shape | — | done: do not plan yet |
 | DR-02 | Class-coverage spike: the same with class members attached | whether to plan | — | done: plan, gated |
 | DR-03 | Probe: does `FileBasedIndex.getFileData` reflect an edited document | Risk 1.5 | TYPE-25 | done: yes, once committed |
-| DR-04 | druid link cost with named class nodes | Risk 1.2 | TYPE-25-02 | todo |
-| DR-05 | Determinism across query orders | TYPE-25-R-02 | TYPE-25-02 | todo |
+| DR-04 | druid link cost with named class nodes | Risk 1.2 | TYPE-25-02 | done: pass |
+| DR-05 | Determinism across query orders | TYPE-25-R-02 | TYPE-25-02 | done: pass |
 | DR-06 | Coverage and spurious paths with rule I7 | Risk 1.3 | TYPE-25-01 | done: pass |
 | DR-07 | Edit stability with classes | Risk 1.4 | TYPE-25-04 | todo |
 | DR-08 | Incremental relink cost with the cutoffs | Risk 1.4 | TYPE-25-04 | todo |
-| DR-09 | What the unions and root-only patches change against the engine | design §3.3 | TYPE-25-02 | todo |
+| DR-09 | What the unions and root-only patches change against the engine | design §3.3 | TYPE-25-02 | done: pass (round 2) |
 | DR-10 | Summary index time and size, corpus plus definition libraries | design §3.1 | TYPE-25-01 | done: pass (round 3) |
 | DR-11 | Parity gate: both engines over the type corpus | TYPE-25-R-05, TYPE-25-R-09 | TYPE-25-06 | todo |
 
@@ -217,6 +298,70 @@ report, per corpus member, the largest SCC and closure (files) and the owner loo
 `c:string` and `Str` wants can widen both. **Pass:** druid's link is under 20% of its cold build, and
 coverage is 0.89 or more. **Fail:** go back to design §3.3 before TYPE-25-02 is planned.
 
+- **Method as run.** A throwaway linker, `Type25LinkProto.kt`, implementing design §3.3 and §3.4 over
+  the real TYPE-25-01 summaries: every file's summary is read through `LuaSummaryIndex`, and owners and
+  keys through `LuaSummaries`, at `1082603c`. The probe has no summarizer of its own.
+  - It has atoms `Prim`, `Node(ref, env)`, `Class(name, args)` and `Unknown`, and per-entry cells that
+    only grow. SCCs come from iterative Tarjan over the §3.4 wants, neighbours in URL order. Each SCC is
+    linked from scratch in (URL, cell id) order to a fixpoint capped at 64 passes. Rules R1 to R4, R6
+    and R7 are as written. R5 binds a generic to the whole argument value; R5 proper is TYPE-25-03's.
+  - Three points §3.3 leaves open were decided as follows. A `MethodCall` passes its arguments without
+    prepending the receiver, because a `function C:m` summary's parameters exclude `self`. A hole under
+    a non-empty environment is evaluated again rather than read from its cell, with a depth guard of 48.
+    A read of a cell outside the reader's closure is counted.
+  - Exports are compared with the engine as in DR-02: kinds at depth 2 over `R`, `R.f`, `R.f()` and
+    `G:name`, with the AST loaded.
+  - Link time covers the whole member, graph and fixpoint, with a fresh service on each of three runs.
+    In the full test the indexes are already warm, so druid and prism were also timed in test
+    invocations of their own, twice each (`isolated-timing.txt`).
+  - 35 members, 2026 files, libvirt builder, `1082603c` plus the probe. The full test was run twice
+    (`run1`, `run2`) with `builder-run libvirt "test --rerun --no-build-cache --tests
+    net.internetisalie.lunar.corpus.Type25LinkProbeTest"`. Raw output, aggregation (`bin/agg.py`) and
+    probe source are in `~/.cache/claude-scratch/type-25-02/`, under `out/`, `bin/` and `prototype/`.
+    The figures below are from `run2`. `run1` gives the same linked exports.
+- **Controls.**
+  - DR-02's fixture.
+    - `c.lua` and `d.lua` match the engine on every path. `shape.lua` matches on all 4.
+    - `square.lua` differs on exactly `R.id` and `R.name`, which are `?` because R3's union over its
+      bases takes the stub's `setmetatable` `table` return as a second base (DR-09). With R3 switched to
+      first-wins, `square.lua` matches the engine on all 9 paths.
+    - No cell is read outside its edges.
+  - Requirement cases 3, 4 and 4b give the same exports in every query order, again with no
+    off-edge reads.
+- **Results.**
+
+  | Measure | Result |
+  |---|---|
+  | druid link, own invocation | 456 / 357 / 298 ms and 395 / 304 / 234 ms: 5.1% to 9.9% of its 4595 ms cold build |
+  | druid link, in the full test | 72 / 62 / 162 ms (run 1: 79 / 73 / 76): 1.4% to 3.5% |
+  | druid coverage | 3522 / 3774 = **0.933** |
+  | prism link, own invocation | 347 / 299 / 244 ms and 376 / 271 / 223 ms: 8.9% to 15.0% of 2513 ms |
+  | prism coverage | 2686 / 6107 = 0.440. The loss is R3's union (DR-09) |
+  | Whole corpus link | 9308 / 8339 / 8591 ms: 12.1% to 13.5% of `base1`'s 68705 ms |
+  | Whole corpus coverage | 17422 / 23042 = 0.756 (DR-06: 0.864). 3216 engine-known paths change with R3's union; under first-wins, 3210 of them match the engine |
+  | Largest SCC and closure (files) | telescope 190 / 200, gitsigns 194 / 195, blinkcmp 233 / 238, differ 193 / 205, opensmce 114 / 168, factoryplanner 100 / 104, kong 68 / 107. Ten members share one 26-file library SCC. Per member in `agg.txt` |
+  | Members over 20% of cold | telescope 30% to 42%, gitsigns 36%, blinkcmp 36% to 41%, differ 25% to 27%, kong 25% to 26%, tntmetrics 22% to 28%, tntcrud 19% to 21% |
+  | What builds the large SCCs | `pg:` wants. In telescope's: library to library 2242 `pg:` edges, member to library 790, library to member 532. `c:string` adds 241 library to stdlib and 96 member to stdlib |
+  | Without the `c:string` want | largest SCC telescope 166, gitsigns 173, blinkcmp 202, differ 169, factoryplanner 73 |
+  | Without the `Str` wants | prism 38 to 30, opensmce 114 to 85; at most 3 files elsewhere |
+  | Owner lookups per link | 19 (beequeue) to 2815 (blinkcmp) |
+  | Passes, capped SCCs, overflows, off-edge reads | at most 9; 0; 0; 0 |
+
+- **Coverage under the revised R3 (round 2).** Rerun with DR-09 round 2's revised join, same run
+  command (`testM*`), output `out/round2/dr04/`. Time is not re-gated.
+
+  | Measure | Round 1 | Round 2 |
+  |---|---|---|
+  | druid coverage | 3522 / 3774 = 0.933 | 3522 / 3774 = **0.933** |
+  | prism coverage | 2686 / 6107 = 0.440 | 5311 / 6107 = 0.870 |
+  | kristal coverage | 2752 / 3683 = 0.747 | 3297 / 3683 = 0.895 |
+  | Whole corpus coverage | 17422 / 23042 = 0.756 | 20633 / 23040 = **0.896** (DR-06: 0.864) |
+  | Passes, capped SCCs, overflows, off-edge reads | at most 9; 0; 0; 0 | at most 9; 0; 0; 0 |
+
+- **Verdict.** Pass. druid's link is at most 9.9% of its cold build, and its coverage is 0.933. Two
+  results fall outside the gate. Neovim members link SCCs of about 200 files, mostly through `pg:vim`
+  wants, at 25% to 42% of their cold build. R3's union lowers corpus coverage, as DR-09 records.
+
 ### DR-05: determinism
 Owner TYPE-25-02. For every corpus member, query every file's export with a fresh `LuaLinkService` per
 order, in URL order, reverse URL order and three seeded shuffles of the query order; repeat each order
@@ -228,6 +373,43 @@ renderings under reverse URL order and three seeded shuffles of the cell order, 
 that differ from URL order. A difference there means the answer depends on evaluation order inside the
 SCC, which value-carrying atoms allow; it is deterministic, and its size decides whether the lattice
 redesign of design §9 is filed.
+
+- **Method as run.** DR-04's linker, run, builder and commit. For each member, every file's export is
+  queried from a fresh service in five query orders: URL, reverse URL, and three shuffles
+  seeded with `java.util.Random(1)`, `(2)` and `(3)`. Each order is run twice: once fresh, and once after the next member's files,
+  copied under `zz_other/`, have been linked. That makes 10 runs per member.
+  - Each export's §3.5 digest rendering is hashed and compared with the URL-order fresh run. Reads of
+    cells outside the reader's edges are counted on every run.
+  - For the reported part, the cell order inside each SCC is set to reverse and to three seeded
+    shuffles, with the query order left at URL. Renderings are compared file by file.
+  - Output: `out/run2/dr05/`, with `members.jsonl`, `cellorder-files.tsv` and `cellorder-diffs.txt`.
+- **Controls.**
+  - A fixture with two `---@global` owners, where an injected fault makes R2 take whichever owner it
+    reads first. URL order gives `number` and reverse order gives `string`. Without the fault both
+    orders give `number|string`. So the comparison can detect an order dependence.
+  - The same fault over the corpus changed no file, because Tarjan starts every closure in URL order
+    whatever the query order. That control is void on real data, so a second fault was injected: the
+    class wants (`c:`, `pc:`) were dropped from §3.4. Digests then differ between query orders in
+    kristal (2 files), prism (4) and opensmce (4), and off-edge reads are flagged in 15 members (for
+    example, opensmce 10565 and blinkcmp 7954). So the harness detects a rule that reads outside its
+    edges.
+  - Case 10b's `ga`/`gb` fixture renders differently from URL order under all 4 cell orders, as
+    TYPE-25-04's scope expects. The in-SCC comparison can therefore see an order dependence.
+- **Results.**
+
+  | Measure | Result |
+  |---|---|
+  | Members, files, runs per member | 35, 2026, 10 |
+  | Files whose rendering differs from URL order, any query order, fresh or prelinked | **0** |
+  | Off-edge reads | 0 |
+  | Reported: files in SCCs of two or more files | 753 |
+  | Reported: of those, files that differ under any cell order | 0 of 753, for each of the 4 cell orders |
+  | Reported: any file, including single-file SCCs | 1, under all 4: fallo `lua/fallo/init.lua`. A `Class(Result, args)` atom captures an empty argument value from an early pass (`C:Result<{?generic}{}>`), and the empty value is never revisited |
+
+- **Verdict.** Pass. Every rendering is the same across all query orders. Inside SCCs, no corpus file
+  of a multi-file SCC depends on cell order. Order dependence remains possible, as the `ga`/`gb`
+  fixture and fallo show. In both, an empty value is captured in a value-carrying atom (`Node(ref,
+  env)` or `Class(n, args)`) during an early pass.
 
 ### DR-06: the write-through-declared-type rule
 Owner TYPE-25-01. Run the DR-02 comparison twice, with rule I7 and with DR-02's unrestricted rule.
@@ -273,10 +455,12 @@ samples feed DR-08's edit set and are not gated here.
 Owner TYPE-25-04. On DR-07's edits, measure per edit the relink time of design §3.5, whether it rebuilt
 the graph, and the rebuild's time; per snapshot build, the `refresh` calls and their time on a cached
 read; and the snapshots stored after a version bump made during their own build. Report p50, p99 and the
-maximum per member. **Pass:** relink p99 under 25 ms (inside MAINT-60-06's 100 ms after-edit p99 with
+maximum per member. The edit set includes edits to files inside the largest SCCs of telescope,
+gitsigns, blinkcmp and differ (Risk 1.6), with relink time reported by SCC size. **Pass:** relink p99 under 25 ms (inside MAINT-60-06's 100 ms after-edit p99 with
 room for the reader's check); graph rebuild p99 under 50 ms and on under 5% of sweep edits; cached-read
 `refresh` p99 under 2 ms; no snapshot stored after a mid-build bump. **Fail:** TYPE-25-04 plans the
-incremental graph update (design §3.5) and reruns this DR before TYPE-25-05 starts.
+incremental graph update (design §3.5) and reruns this DR before TYPE-25-05 starts. A fail on the edits
+inside Risk 1.6's SCCs instead reopens design §3.4's wants before TYPE-25-05 starts.
 
 ### DR-09: unions and patches against the engine
 Owner TYPE-25-02. Count export paths where a rule of design §3.3 (global owners, inherited members,
@@ -286,6 +470,138 @@ from the engine's first-wins, by rule. Classify a seeded sample of 20 per rule (
 design §4.2. **Pass:** under 0.5% of engine-known paths differ, or the sampled differences are no more
 often `linked-wrong` than `engine-wrong`. **Fail:** the failing rule's union is revisited in design §3.3
 before TYPE-25-02 is planned in detail.
+
+- **Method as run.** DR-04's linker, run, builder and commit. Each rule is linked twice:
+  - As designed, with the union, or for R7 root-only patches.
+  - With one counterfactual switch: first-wins for global owners (R2), for members over parts and bases
+    (R3), for the instance against `__call` (R4) and for `names(t)`. For R7, patches are applied at
+    every target, and `function Foo:bar()` patches of untagged `Foo` are counted separately.
+  - The union is used when another rule is switched.
+  - A path counts for a rule when the two links give different kinds and the engine's kind at that path
+    is known. The share is taken against the engine-known paths of DR-04, 23042.
+  - The sample is `random.Random(25).sample` of 20 from each rule's sorted engine-known differing
+    paths. Each sample was traced to source with `testT01` to `testT06`, which print the summary entries
+    and the linked values of a path, and classified as in design §4.2.
+  - Output: `out/run1/dr09/`, with `differences.tsv`, `sample-<rule>.tsv` and `trace.txt`.
+    `differences.tsv` is byte-identical between `run1` and `run2`.
+- **Control.** DR-02's `square.lua` (DR-04's controls). The union changes `R.id` and `R.name` to `?`,
+  and first-wins restores the engine's answer on all 9 paths. So the counterfactual switch is live and
+  is measured at the right paths.
+- **Results.**
+
+  | Rule | Paths that differ | Engine-known | Share of 23042 | Union = engine | First-wins = engine |
+  |---|---|---|---|---|---|
+  | Global owners (R2) | 0 | 0 | 0% | — | — |
+  | Members over parts and bases (R3) | 4347 | 3216 | **13.96%** | 2 | 3210 |
+  | Instance and `__call` (R4) | 472 | 21 | 0.09% | 0 | 3 |
+  | Class names from a base | 0 | 0 | 0% | — | — |
+  | Patches only through their root (R7) | 1953 | 42 | 0.18% | 15 | 1 |
+  | `function Foo:bar()` with no `---@class Foo` (reported apart) | 0 | 0 | 0% | — | — |
+
+  | Rule | Sample | linked-wrong | engine-wrong | both-wrong | equivalent |
+  |---|---|---|---|---|---|
+  | R3 | 20 of 3216 | **20** | 0 | 0 | 0 |
+  | R4 | 20 of 21 | 3 | 0 | 17 | 0 |
+  | R7 | 20 of 42 | 1 | 1 | 12 | 6 |
+
+  - **R3.** All 3216 paths are in prism (2624), kristal (548), gitsigns (35) and blinkcmp (9). In
+    every sampled case the linked value is `?`, and the engine and first-wins give the inherited
+    member's kind. The class has its tag's declared base, plus a second base that resolves to Unknown,
+    and R3's union adds that Unknown to every inherited member.
+    - In kristal, the second base is `Class(Item)` with a global `Item` that is assigned only in
+      `main.lua:148` and `:160`, outside the member's roots (`healitem.lua:4`, `battlecutscene.lua:4`).
+    - In prism, it is `prism.X:extend(...)` where `prism.Object = prism.require "core.object"`
+      (`engine/init.lua:29`), and `prism.require` returns a dynamic `require(table.concat(...))`
+      (`engine/init.lua:5-7`; `btnode.lua:2`, `collider.lua:4`, `color.lua:4`).
+    - DR-04's control is the same mechanism with an opaque base: `setmetatable`'s `table` return.
+  - **R4.** All 21 are in opensmce. `Class` comes from `com/class.lua`, outside the root `src`, so
+    `__call` is Unknown and the union gives `?` in place of the instance's field.
+    - 17 are both-wrong. The engine gives `nil` where the source assigns an instance, for example
+      `GameBase.lua:22` and `:54`.
+    - 3 are linked-wrong: `Profile.lua` `R.session`, and `maxOffset` in `SphereChain.lua:202` and
+      `:266` and through `SphereGroup.lua`.
+  - **R7.**
+    - druid: 11 are `R.druid._input_filter`, absent from the linked export and `nil` in the engine,
+      where `get_input_filter` writes a table (`druid_instance.lua:517`); both-wrong. The 12th,
+      `settings.lua` `R.default_style`, is `nil` in both, while `druid.lua:22` and `:53` write a table;
+      both-wrong.
+    - gitsigns: 4 `config` booleans, where the all-targets switch adds a guarded `nil`
+      (`actions.lua:207-211`); equivalent.
+    - blinkcmp: 2 `R.items` equal the engine; equivalent. `list.lua` `R.context` is linked as the
+      declared `blink.cmp.Context|nil` (`list.lua:8`) while the engine gives `nil`; engine-wrong.
+      `trigger/init.lua` `R.current_context_id` is absent from the linked export, while the engine
+      gives `number` (`:40`, `:247`); linked-wrong.
+- **Verdict.** **Fail on R3.** 13.96% of engine-known paths differ, against 0.5%, and the sample is 20
+  linked-wrong to 0 engine-wrong. R4 (0.09%) and R7 (0.18%) pass on share, and R2, class names from a
+  base, and untagged method patches change nothing. **Fail action:** R3's union over parts and bases
+  is revisited in design §3.3 before TYPE-25-02 is planned in detail. R4's instance `∪ __call` has the
+  same form: an Unknown arm poisons a determined answer. It passes here only because one member uses it.
+- **Round 2: method as run.** The fail action was taken: design §3.3 now joins R2's owners, R3's parts
+  and bases and R4's instance and `__call` so that a known value absorbs an all-`Unknown` contribution
+  ("Joining contributors"). The prototype implements that join (`joinContributors` in
+  `prototype/Type25LinkProto.kt`; round 1's source is kept as `*.round1.kt`). Everything else is as in
+  round 1: the same counterfactuals, criteria, seed 25 and sample size 20, the same 35 members on the
+  libvirt builder at `ff414599` plus the probe. Command: `builder-run libvirt "test --rerun
+  --no-build-cache --tests net.internetisalie.lunar.corpus.Type25LinkProbeTest.testM* --tests
+  ...testT07*"`. The samples where the linked value differs from the engine's were traced with `testT03`.
+  Output: `out/round2/` (`dr09/differences.tsv`, `sample-<rule>.tsv`, `trace.txt`, `agg.txt`).
+- **Round 2: controls.**
+  - DR-02's class fixture now matches the engine on every path of all four files, `square.lua`'s
+    `R.id` and `R.name` included, with no off-edge reads.
+  - The same fixture under round 1's plain union still differs on exactly `R.id` and `R.name`, so the
+    change is what moved them.
+  - In the summary-gap repro, a plain `@field` reaches the linked export (`pkg.lua` `R.g = number`), so
+    a missing one there is a summary gap, not a harness blind spot.
+- **Round 2: results.**
+
+  | Rule | Paths that differ | Engine-known | Share of 23040 | Design = engine | First-wins = engine |
+  |---|---|---|---|---|---|
+  | Global owners (R2) | 0 | 0 | 0% | — | — |
+  | Members over parts and bases (R3) | 216 | 16 | **0.07%** | 7 | 5 |
+  | Instance and `__call` (R4) | 0 | 0 | 0% | — | — |
+  | Class names from a base | 0 | 0 | 0% | — | — |
+  | Patches only through their root (R7) | 1951 | 38 | 0.17% | 12 | 1 |
+  | `function Foo:bar()` with no `---@class Foo` (reported apart) | 0 | 0 | 0% | — | — |
+
+  | Rule | Sample | linked-wrong | engine-wrong | both-wrong | equivalent |
+  |---|---|---|---|---|---|
+  | R3 | 16 of 16 | 1 | 7 | 0 | 8 |
+  | R7 | 20 of 38 | 1 | 2 | 12 | 5 |
+
+  - **R3.** All 16 are in blinkcmp (15) and prism (1).
+    - 7 equivalent: the linked value is the engine's, and first-wins gives `?`.
+    - 1 more equivalent: mini_snippets `R.items_cache` is `table<string, …>` and a table node in the
+      link (rendered `class:table|table`), and `table` in the engine.
+    - 7 engine-wrong. Where a class part declares `@field x? T` and another part writes `nil`, the join
+      gives `T|nil` and the engine `nil`: `lib/window/init.lua` `R.buf`, `R.id`, `R.get_buf()`,
+      `R.get_win()` (`@field id? integer`, `:24-25`), `sources/lib/provider/init.lua` `R.list` (`:7`),
+      `sources/lib/queue.lua` `R.queued_request_context` (`:7`). `trigger/context.lua`
+      `R.get_bounds()` is the declared `blink.cmp.ContextBounds` (`:35`) where the engine gives `table`.
+    - 1 linked-wrong: `sources/lib/provider/list.lua` `R.items` is `?`, where the engine and first-wins
+      give `table`. One class part writes `items = opts.async_initial_items` (`:30`), an
+      `Unknown("parameter")`, and the same part also writes `{}` (`:42`, `:75`). The contribution holds
+      known atoms, so under the revised rule its own `Unknown` is kept. This is the revised rule's
+      fourth clause, not an Unknown base, and it is the only such case in the sample.
+  - **R4.** The 21 opensmce paths of round 1 now match first-wins: `__call`'s Unknown is absorbed by
+    the instance.
+  - **R7.** As in round 1, except for the draw:
+    - 12 both-wrong: 11 druid `R.druid._input_filter` paths (`@field package`, Gap 2.8) and druid
+      `R.default_style`.
+    - 5 equivalent: gitsigns `numhl` and `show_deleted`; blinkcmp `list.lua` `R.items` and
+      `R.is_explicitly_selected`, and `menu/init.lua` `R.renderer`, where the linked value is the
+      engine's.
+    - 2 engine-wrong: `list.lua` `R.context` (`@field context?`, `:8`), and `sources/lib/init.lua`
+      `R.current_signature_help` (`@field current_signature_help?`, `:7`), both linked as the declared
+      class or `nil` where the engine gives `nil`.
+    - 1 linked-wrong: `trigger/init.lua` `R.current_context_id`, absent because that class's `@field`s
+      are never read (Gap 2.8, the plain `--` line).
+  - **Early-pass `Unknown`.** The revised join is applied per evaluation, and a cell still joins by plain
+    union (design §3.3). No sampled difference traces to an `Unknown` kept from an earlier pass.
+- **Round 2: verdict.** **Pass.** 0.07% of engine-known paths differ under R3 and 0.17% under R7,
+  against 0.5%. Every other rule changes none. In the samples, R3 has 1 linked-wrong against 7
+  engine-wrong, and R7 has 1 against 2. One sampled case, provider/list `R.items`, shows the revised
+  rule giving `?` where the source determines a table. It comes from keeping a known contribution's
+  own `Unknown`, which the revised §3.3 states. It is recorded here and not changed.
 
 ### DR-10: summary index time and size
 Owner TYPE-25-01. Index the corpus and every provisioned definition library with the summarizer.

@@ -329,15 +329,16 @@ each evaluation is joined (set union) into it.
   that has a summary. If there is none, `Unknown("require-external")`. Otherwise the module's export
   cell.
 - **R2, global.** `Global(g)` occurs only in a file that does not declare `g`. Owners are
-  `LuaSummaries.owners("g:" + g)` (§3.4). The value is the union of the owners' `globals[g]` cells over
-  the owners inside project content (`ProjectFileIndex.isInContent`); if there are none, over library
-  owners; if there are none, `Unknown("global-external")`.
+  `LuaSummaries.owners("g:" + g)` (§3.4). The value is the join of the owners' `globals[g]` cells, one
+  contribution per owner, over the owners inside project content (`ProjectFileIndex.isInContent`); if
+  there are none, over library owners; if there are none, `Unknown("global-external")`.
 - **R3, member.** `member(a, k)` per atom:
   - a table node of table `T`: `eval(T.fields[k])` if `T` has field `k`; else, if `T.className = n`,
-    `member(Class(n, []), k)`; else the union of `member(b, k)` over every atom `b` of every base of `T`;
+    `member(Class(n, []), k)`; else the join over the bases of `T`, where a base's contribution is the
+    union of `member(b, k)` over its atoms `b`;
   - `Class(n, args)`, with `n`'s class generics bound to `args`, over every `classParts[n]` table of every
-    owner of `c:n`: the union of the parts' `fields[k]` if any part has `k`; else the union of
-    `member(b, k)` over the atoms of every part's bases;
+    owner of `c:n`: if any part has `k`, the join of those parts' `fields[k]`, one contribution per part;
+    else the join over every part's bases, one contribution per base as above;
   - `Prim(string)`: `member(Class("string", []), k)`, as the string metatable does;
   - any other atom: `Unknown("field-of-<kind>")`.
 
@@ -347,8 +348,9 @@ each evaluation is joined (set union) into it.
     evaluated under `env` extended by `LuaGenericBinder.bind(function, args.map { LuaBindArg(eval(it),
     (it as? Str)?.value) })` (R5);
   - `Class(n, as)`: `Class(n, as)`, the instance;
-  - a table node `t`: `{ Class(n, []) | n ∈ names(t) }` ∪ the calls of every atom of `member(t, "__call")`,
-    with `t` prepended as a `LuaBindArg(value = {t}, literal = null)`;
+  - a table node `t`: the join of the instance `{ Class(n, []) | n ∈ names(t) }` and, one contribution
+    each, the calls of every atom of `member(t, "__call")`, with `t` prepended as a
+    `LuaBindArg(value = {t}, literal = null)`;
   - any other atom: `Unknown("call-of-<kind>")`.
 
   `names(t)` is `{T.className}` when set; else, when `T.nameFromBase = j ≥ 0`, the class names of the
@@ -368,9 +370,26 @@ each evaluation is joined (set union) into it.
   `Foo.x = 1`, is visible as `Foo.x` and not as `require("a").x`, and a write whose target evaluates to a
   `Class(n)` atom is visible only through its `pc:` root.
 
+**Joining contributors: a known value absorbs `Unknown`.** R2, R3 and R4 each take one answer from
+several alternative sources: a global's owners, a class's parts and bases, a callable table's instance
+and its `__call`. Each source gives one contribution, and the contributions are joined so:
+- a contribution whose atoms are all `Unknown` is dropped when another contribution has a known
+  (non-`Unknown`) atom; an empty contribution contributes nothing;
+- if no contribution has a known atom, the union of the contributions is kept, so a member with only
+  `Unknown` sources is `Unknown`;
+- the known contributions join by set union, so a genuine conflict between two known values (`number`
+  from one base, `string` from another) gives both;
+- a contribution that holds known atoms keeps its own `Unknown` atoms.
+
+So a base that cannot be resolved (`Class(X)` on an external global) or is opaque (`setmetatable`'s
+declared `table` return, taken as a base by rule I4) adds nothing to a member another base declares.
+The join is applied where the rule is evaluated. A cell still joins its evaluations by set union, so an
+`Unknown` evaluated in an earlier pass, before a known contribution was available, stays in the cell.
+
 The engine resolves several choices first-wins: the first owner of a global, the first base with the
-member, the instance over `__call`, a later write over an inherited field. Here each is a union, or a
-patch seen only through its root; DR-09 measures what that changes against the engine.
+member, the instance over `__call`, a later write over an inherited field. Here each is the join above,
+or a patch seen only through its root. DR-09 measures what that changes against the engine; its round 1
+measured a plain union, which failed on R3.
 
 **Linking an SCC.** An SCC is linked from scratch, always as one unit: every cell starts empty, the
 upstream SCCs' final cells are inputs, and the cells are evaluated in one canonical order, sorted by
