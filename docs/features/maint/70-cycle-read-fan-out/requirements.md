@@ -2,7 +2,7 @@
 id: "MAINT-70"
 title: "70: Edit Fan-Out Through Cycle Reads"
 type: "feature"
-status: "todo"
+status: "cancelled"
 priority: "high"
 parent_id: "MAINT"
 folders:
@@ -42,3 +42,8 @@ the partial state (MAINT-66 risks-and-gaps).
 ## Dependencies
 [[MAINT-66]] (root-independent answers inside `require` cycles); [[MAINT-67]] (the door-read
 tracker this would extend).
+
+## Outcome
+Cancelled into [[TYPE-25]]: under the linked engine a snapshot depends on the versions of the linked
+exports it read, not on the sources another file's build touched, and no build is pending inside
+another, so an edit that leaves those exports unchanged rebuilds no reader (TYPE-25-R-04).

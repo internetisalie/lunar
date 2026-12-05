@@ -31,7 +31,7 @@ local r = d.f()
 `d.f()` is `number`.
 
 ## Actual
-Observed by the TYPE-23 spike (its risks-and-gaps Gap 2.1, DR-05): with `d.lua`'s AST loaded,
+Observed by [[TYPE-25]]'s summary-link spike (its risks-and-gaps DR-01): with `d.lua`'s AST loaded,
 `LuaTypeManagerImpl.getModuleType` returns an empty table for `d`, and the spike reports `d.name` and
 `d.f()` undefined in the requiring file. Across the type corpus, 9667 export paths fall in this
 pattern.

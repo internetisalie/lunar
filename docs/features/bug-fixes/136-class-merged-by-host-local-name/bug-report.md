@@ -21,7 +21,7 @@ stay on `love.Object`.
 
 ## Actual
 The engine credits `love.Object`'s methods to prism's `Object`, and every prism class inherits them:
-653 export paths that no prism value has (TYPE-24 risks-and-gaps Gap 2.1; all 22 sampled paths in that
+653 export paths that no prism value has ([[TYPE-25]] risks-and-gaps DR-02; all 22 sampled paths in that
 cluster were engine errors). The class appears to be keyed on the host local's bare name rather than
 the declared class name.
 

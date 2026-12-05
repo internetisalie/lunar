@@ -1,0 +1,294 @@
+---
+id: "TYPE-25-RISKS"
+title: "Risks & Gaps"
+type: "risk"
+parent_id: "TYPE-25"
+folders:
+  - "[[features/type/25-index-link-engine/requirements|requirements]]"
+---
+
+# TYPE-25: Risks & Gaps
+
+## Premises
+Each premise the design treats as fixed, and whether it is fixed.
+
+| Premise | Fixed? | Why |
+|---|---|---|
+| Lua modules form `require` cycles, and globals and class names cross files | yes | The language and the corpus. factoryplanner's largest SCC is 65 files (DR-01) |
+| A file's checker (`LuaTypesVisitor`) stays per file | chosen | The checker's within-file inference is not what fails. Only its cross-file reads do (MAINT-65 DR-02, MAINT-71) |
+| Summaries live in a `FileBasedIndex` | chosen | Design §9 compares this with stubs and `CachedValue` |
+| Each SCC is linked from scratch in one canonical order | chosen | This makes every answer deterministic without claiming the rules monotone, which value-carrying atoms prevent (design §3.3). The engine's first-wins choices become unions, and DR-09 measures what that changes |
+| A name's owners and a patch's readers are found by key, project-wide | chosen | This makes the file graph independent of which file is queried first (design §3.4). It costs index lookups per wanted key, which DR-04 and DR-08 report |
+| A summary's digest covers no source offset | chosen | Offsets move on every edit above them; the digest must move only when a summary's structure does (design §3.1). DR-07 checks the consequence |
+| The engine is the parity oracle | chosen, with a known error rate | DR-02 estimates the engine's error rate among mismatches. Parity is therefore measured where the engine is right, by sample (design §4.2) |
+| The MAINT-60 sweep is the speed gate | fixed | It is the v0.21.23 release gate |
+
+## Critical Risks
+
+### Risk 1.1: Parity needs engine-level fidelity in the summarizer
+- **Impact**: the linker is only as good as its summaries. The buckets the engine gets right and the
+  prototype did not are generics, library classes and outside globals (DR-02).
+- **Likelihood**: certain. Closing them is the work of TYPE-25-01, TYPE-25-02 and TYPE-25-03.
+- **Mitigation**: the cutover gate (requirements TYPE-25-R-05) holds the switch off until parity is
+  measured. The design gives each bucket a rule (design §3.6).
+
+### Risk 1.2: Recursive class graphs make linking expensive
+- **Impact**: in the prototype, druid's link took about half to three-quarters of its cold build (DR-02).
+- **Likelihood**: the prototype's cost came from expanding types to a fixed depth with memoised
+  recursion cuts. The design does not expand: class tables are named nodes, and a link value is a set
+  of atoms (design §3.3). Whether that removes the cost is a runtime question.
+- **Mitigation**: DR-04 measures it before TYPE-25-02 is planned.
+
+### Risk 1.3: Writes through declared types attach spurious members
+- **Impact**: one write, `object.wave = self` into a parameter typed `Object` (kristal `wave.lua:228`),
+  spread to every `Object` subclass. That accounts for 4 of the 5 spurious paths in DR-02's sample.
+- **Likelihood**: likely wherever a method writes a field onto a typed parameter.
+- **Mitigation**: the summarizer attaches a write through a declared type only when the written value
+  is a function definition, or when the receiver is `self` inside a method of that class (design §3.2
+  rule I7). DR-06 measures the coverage this costs.
+
+### Risk 1.4: The relink after an edit costs more than it saves
+- **Impact**: if a common edit changes a summary that many files read, relinking and rebuilding them
+  costs more than today's cascade.
+- **Likelihood**: low for edits inside function bodies if DR-01's edit stability carries over to the real
+  summary, which holds declarations and locations that DR-01's did not (DR-07). Export edits did
+  change other files' summaries in DR-01, without class edges in the graph.
+- **Mitigation**: canonical, offset-free summaries and the summary-digest and export-digest cutoffs
+  (design §3.1, §3.5). DR-07 and DR-08 measure stability and relink cost with classes.
+
+### Risk 1.5: An index answer lags the editor
+- **Impact**: a reader would check against a summary older than the PSI it checks.
+- **Likelihood**: low. `getFileData` answers for the committed document, saved or not, and PSI is built
+  from the same committed document (DR-03). Measured for one index on a light fixture.
+- **Mitigation**: design §3.5 step 1 reads summaries only through `getFileData`, and every link query
+  runs inside a read action, after the caller's commit.
+
+## Design Gaps
+
+### Gap 2.1: lde's `const` declarations are read as globals
+lde writes `const ffi = require("ffi")`, which in its LuaJIT dialect declares a local. The engine and
+the prototype both read it as an assignment to a global `ffi`, which gives 256 engine-known `G:ffi.*`
+paths that should not exist (DR-02). It is an engine defect shared by both engines, so parity is
+unaffected. It is not filed. TARGET-13 adds LuaJIT `const` to the grammar.
+
+### Gap 2.2: A linked member's source element
+`LuaTypeMember.sourceElement` is a `PsiElement`. `LuaOverrideLineMarkerProvider` navigates to it. A
+summary holds offsets in its `locations` side table, outside the digest (design §3.1), not PSI.
+- **Leaning**: the converter sets `sourceElement` to the element at the node's `locations` offset in the declaring
+  file, found through `PsiManager.findFile` and `findElementAt`. That loads the declaring file's AST
+  or stub when a member is converted, not when the class is linked.
+- **Resolved by**: TYPE-25-05's plan. It must measure the cost of the leaning on the MAINT-60 sweep.
+
+### Gap 2.3: Engine defects inflate the parity denominator
+[[BUG-131]] (fields assigned after construction) and [[BUG-136]] (classes merged by host-local name)
+are engine errors that the linked engine does not make (DR-01, DR-02). Parity measurement excludes
+them by sample (requirements TYPE-25-R-05). Fixing them in the engine before cutover is not required.
+
+### Gap 2.4: Keys read after a snapshot is built
+A snapshot records the `LuaExportKey`s its build read (design §3.7). A `LuaTypeReference` in a
+converted type resolves its class lazily, possibly after the build, so that read would not be recorded.
+- **Leaning**: `LuaLinkedTypeConverter` records the `Class` key of every `Class` atom it converts, at
+  conversion time, whether or not the reference is ever resolved.
+- **Resolved by**: TYPE-25-05's plan, with a test whose class changes after a reader's build.
+
+## Pre-Implementation De-risking Tasks
+DR-01 and DR-02 are the prototype spikes that motivated this item. DR-03 was run for a design
+decision. The others are measurements owned by the story named in each row. Each must be run
+before that story is planned in detail, except DR-11, which is TYPE-25-06's own acceptance gate.
+
+| ID | Action | Resolves | Owner | Status |
+|----|--------|----------|-------|--------|
+| DR-01 | Summary-link spike: coverage, cost and stability of an indexer with no classes | whether to explore the shape | — | done: do not plan yet |
+| DR-02 | Class-coverage spike: the same with class members attached | whether to plan | — | done: plan, gated |
+| DR-03 | Probe: does `FileBasedIndex.getFileData` reflect an edited document | Risk 1.5 | TYPE-25 | done: yes, once committed |
+| DR-04 | druid link cost with named class nodes | Risk 1.2 | TYPE-25-02 | todo |
+| DR-05 | Determinism across query orders | TYPE-25-R-02 | TYPE-25-02 | todo |
+| DR-06 | Coverage and spurious paths with rule I7 | Risk 1.3 | TYPE-25-01 | todo |
+| DR-07 | Edit stability with classes | Risk 1.4 | TYPE-25-04 | todo |
+| DR-08 | Incremental relink cost with the cutoffs | Risk 1.4 | TYPE-25-04 | todo |
+| DR-09 | What the unions and root-only patches change against the engine | design §3.3 | TYPE-25-02 | todo |
+| DR-10 | Summary index time and size, corpus plus definition libraries | design §3.1 | TYPE-25-01 | todo |
+| DR-11 | Parity gate: both engines over the type corpus | TYPE-25-R-05, TYPE-25-R-09 | TYPE-25-06 | todo |
+
+### DR-01: summary-link spike (formerly TYPE-23)
+- **Question.** Would per-file export summaries, linked with a fixpoint per `require` SCC, match the
+  engine's inferred exports, cost far less than nested builds, and stay unchanged under edits?
+- **Stop rule.** Plan only if coverage is high, linking is far cheaper, and most edits leave summaries
+  unchanged.
+- **Method.** A throwaway indexer walked one file's PSI with no cross-file resolution and produced
+  symbolic types with named holes (`require(m)`, a global, a field or call of a hole) and patches
+  (writes into another file's table). A linker built SCCs over `require`, global-use and patch edges,
+  iterated each to a fixpoint (cap 10), and expanded each export to depth 4 under a 100k-step budget.
+  Exports were compared with `getModuleType` and global types as kinds at depth 2, paths `R`, `R.f`,
+  `R.f()` and `G:name`, with the AST loaded. Run 4 covered 35 members and 2026 files, on the libvirt
+  builder at `1b3d2dc1`. The prototype and outputs are at `~/.cache/claude-scratch/type-23/`.
+- **Results.**
+
+  | Measure | Result |
+  |---|---|
+  | Engine-known export paths matched | 12056 / 23040 = 52.3% |
+  | Index, whole corpus | 1055 ms |
+  | Link, whole corpus | 1717 ms, of which 709 ms resolving module names |
+  | Base cold builds, whole corpus (MAINT-71 `base1`, `base2`) | 68705 ms, 67473 ms |
+  | factoryplanner's largest SCC | 65 files, 6 iterations, 155 ms. It exists only with global edges; over `require` edges alone its largest SCC is 1 file |
+  | Sweep edit (`local _ = 0;` in the last function body) | 2025 of 2026 leave the edited summary unchanged; none changes another file's |
+  | Export edit (`<name>.__t23 = 0;` before `return <name>`, 1249 files) | 1151 change the edited summary; 111 change another file's, most in prism 28, opensmce 25, factoryplanner 18 |
+  | Relink, whole member per edit | mean 46 ms |
+  | Controls | non-cycle require equal on every path; the BUG-102 §1.3 cycle gives `string` in both files whichever is read first, where the engine's answer depends on the order; forward and reverse link order give identical exports |
+
+  Parsing, 15.3 s over the corpus, is in the base cold figures and not in the link figures.
+- **Misses.** The largest bucket was class members the indexer never attached (7524 paths). Next came
+  parents absent because of that, the expansion budget (1384), complex annotations, dynamic and
+  external requires. 9667 paths were present in the linked export and absent from the engine's: fields
+  assigned after construction, filed as [[BUG-131]].
+- **Verdict.** Do not plan yet: cost and stability held, coverage did not, and the misses were the
+  indexer's limits.
+
+### DR-02: class-coverage spike (formerly TYPE-24)
+- **Question.** With class members attached, is coverage over 90% where the engine is right, with the
+  remaining misses in nameable buckets and cost still far below cold builds?
+- **Method.** DR-01's prototype, extended, run at `b67ff713`. Its files and the classified sample are at
+  `~/.cache/claude-scratch/type-24/`.
+  - The indexer attaches `---@class C: A, B` and its `@field`s to the annotated table, whether hosted or
+    bare. It also attaches `function C:m`, `C.f`, `C.x = …` and `self.x = …`, resolves `---@return self`,
+    and treats `X:extend()`-style calls, `Class(Base)`-style calls and `setmetatable(t, {__index = B})`
+    as inheritance. A write through a `---@param`/`---@type C` value attaches to class C (613 writes).
+  - The linker inherits members in base declaration order with own fields winning, merges `@class`
+    parts by name, and gives the instance when a class table is called. It memoises results per symbol
+    and depth, and raises the budget to 2M steps.
+  - The sample: 66 engine-known mismatches and 33 linker-only paths, seed 24, stratified by bucket, each
+    traced to source.
+- **Results.**
+
+  | Measure | Result |
+  |---|---|
+  | Engine-known export paths matched | 19898 / 23042 = 86.4% |
+  | The same, excluding paths where the engine is wrong | **91.6%** (90.8% to 92.9%) |
+  | Engine-wrong among engine-known mismatches | about 1315. 909 are two clusters: a library `love.Object` merged into prism's `Object` (653, [[BUG-136]]) and lde's `const` read as a global (256, Gap 2.1). Outside them, 8 of 44 sampled |
+  | Linker-only known paths that are correct | 27 of 33 sampled, 82% (66% to 91%); 5 spurious, 4 from one write (Risk 1.3) |
+  | Index, whole corpus | 2.0 to 2.1 s |
+  | Link, whole corpus | 4.5 to 5.9 s, about 10% of base cold |
+  | druid | link 2.1 to 3.5 s against a 4.6 s cold build. Keeping results with recursion cuts across SCCs gives 349 ms but drops druid's coverage from 0.89 to 0.67 |
+  | SCCs at the iteration cap, stack overflows, budget hits | 0, 0, 0 |
+  | Controls | DR-01's two still pass. A class fixture (`shape.lua` with `---@class Shape`; `square.lua` with `---@class Square : Shape` on `setmetatable({}, { __index = Shape })`, `---@return self` on `Square:me`) matches the engine on all 4 and all 9 paths |
+
+- **Remaining engine-right misses, after the two clusters.** Complex annotations, meaning generics,
+  `fun(...)` and table literals (375 + 263); library class members (224, LÖVE, luv, Neovim); globals
+  defined outside the member (216 + 85); recursion cuts (191 + 84); union against a single kind (128);
+  class against table (113); others under 90 each.
+- **Not established by the spike.** Field, parameter and generic types deeper than kinds at depth 2.
+  Context-dependent results inside multi-file cycles. Edit stability and relink cost with class edges.
+  The stub path of `getModuleType` (every comparison loaded the AST). Definition libraries: the engine
+  saw them and the prototype did not.
+- **Verdict.** The stop rule is met by 0.8 points at the low end. Plan the redesign, gated on
+  generics, definition-library summaries, and a representation of recursive class types that removes
+  druid's cost without the coverage loss.
+
+### DR-03: index freshness of an edited document
+- **Question.** Does `FileBasedIndex.getFileData` return the index entry for a document's current
+  content, before and after commit and before save? This decides whether the edited file's summary may
+  come from the index like every other file's (design §3.5).
+- **Method.** A throwaway light-fixture test, `Type25IndexFreshnessProbeTest`, deleted after the run.
+  It adds `m.lua` = `---@class Alpha\nlocal A = {}\nreturn A\n`, then replaces `Alpha` with `Beta` in the
+  document inside a write command. It records `getFileData(LuaCatsTypeNameIndex.KEY, …).keys` after each
+  step, and `getContainingFiles` for both names, and fails with the record as its message (the XML
+  report's message is quoted below, one step per line). Run as `test --rerun --no-build-cache --tests
+  *Type25IndexFreshnessProbe*` on the libvirt builder at `5786caef`. The output exists only in the
+  builder's XML report; it is copied verbatim to `~/.cache/claude-scratch/type-25/dr03-output.txt`.
+  `probe1.log` there is an earlier run of the probe that asserted nothing and is not evidence.
+- **Output.**
+  ```
+  PROBE25 initial fileData=[Alpha]
+  PROBE25 uncommitted fileData=[Alpha] committed=false
+  PROBE25 committed-unsaved fileData=[Beta] unsaved=true
+  PROBE25 committed-unsaved containing Beta=1 Alpha=0
+  PROBE25 after-containing fileData=[Beta]
+  PROBE25 saved fileData=[Beta]
+  ```
+- **Verdict.** The index answers for the **committed** document, saved or not, and not for an
+  uncommitted one. PSI is also built from the committed document, so the linker and the checker see
+  the same version of every file. The edited file's summary may come from the index like every other
+  file's. A control: the initial read gives `Alpha`, so the probe can tell the two versions apart.
+
+### DR-04: druid link cost with named class nodes
+Owner TYPE-25-02. Build the atom-set linker of design §3.3 over DR-02's summaries, on druid and prism.
+Measure link time three times each against `base1` cold, and druid's coverage against DR-02's 0.89. Also
+report, per corpus member, the largest SCC and closure (files) and the owner lookups per link, since the
+`c:string` and `Str` wants can widen both. **Pass:** druid's link is under 20% of its cold build, and
+coverage is 0.89 or more. **Fail:** go back to design §3.3 before TYPE-25-02 is planned.
+
+### DR-05: determinism
+Owner TYPE-25-02. For every corpus member, query every file's export with a fresh `LuaLinkService` per
+order, in URL order, reverse URL order and three seeded shuffles of the query order; repeat each order
+after linking another member's files first. Compare every export's digest rendering (design §3.5).
+**Pass:** every rendering is identical across all orders. **Fail:** a difference means some rule reads
+a cell outside its edges (§3.4) or the link order is not canonical (§3.3); revisit them before
+TYPE-25-02 is planned in detail. **Reported, not gated:** for every SCC of two or more files, the
+renderings under reverse URL order and three seeded shuffles of the cell order, and the share of exports
+that differ from URL order. A difference there means the answer depends on evaluation order inside the
+SCC, which value-carrying atoms allow; it is deterministic, and its size decides whether the lattice
+redesign of design §9 is filed.
+
+### DR-06: the write-through-declared-type rule
+Owner TYPE-25-01. Run the DR-02 comparison twice, with rule I7 and with DR-02's unrestricted rule.
+Report the change in engine-known coverage, and re-classify a seeded sample of 30 linker-only paths
+under I7, with the writes I7 does not attach as `pc:` patches. **Pass:** coverage falls by under 0.5 points, and the four kristal `wave` paths are gone.
+**Fail:** rule I7 is revisited before TYPE-25-01 is planned in detail.
+
+### DR-07: edit stability with classes
+Owner TYPE-25-04. DR-01's edit-stability figure came from a prototype whose summary held no source
+offsets, no declarations and no canonical numbering, so it does not transfer. This DR measures the real
+summary of design §3.1. Repeat DR-01's sweep edit and export edit with the real summarizer and class
+edges in the graph. Add a third sample: for each corpus member, the last 20 commits touching `.lua` files
+in its upstream history, applied as before/after summary pairs. Report, per sample, the share of edits
+that change the edited summary's digest and the number of other files whose linked exports change.
+**Pass:** at least 99% of sweep edits leave the edited summary's digest unchanged, as DR-01's did.
+**Fail:** design §3.1's canonical form is revisited before TYPE-25-04 is planned in detail. The other
+samples feed DR-08's edit set and are not gated here.
+
+### DR-08: incremental relink cost
+Owner TYPE-25-04. On DR-07's edits, measure per edit the relink time of design §3.5, whether it rebuilt
+the graph, and the rebuild's time; per snapshot build, the `refresh` calls and their time on a cached
+read; and the snapshots stored after a version bump made during their own build. Report p50, p99 and the
+maximum per member. **Pass:** relink p99 under 25 ms (inside MAINT-60-06's 100 ms after-edit p99 with
+room for the reader's check); graph rebuild p99 under 50 ms and on under 5% of sweep edits; cached-read
+`refresh` p99 under 2 ms; no snapshot stored after a mid-build bump. **Fail:** TYPE-25-04 plans the
+incremental graph update (design §3.5) and reruns this DR before TYPE-25-05 starts.
+
+### DR-09: unions and patches against the engine
+Owner TYPE-25-02. Count export paths where a rule of design §3.3 (global owners, inherited members,
+instance with `__call`, class names from a base, patches seen only through their root, and, reported
+apart, `function Foo:bar()` in a file with no `---@class Foo` tag) gives a different value
+from the engine's first-wins, by rule. Classify a seeded sample of 20 per rule (all if fewer) as in
+design §4.2. **Pass:** under 0.5% of engine-known paths differ, or the sampled differences are no more
+often `linked-wrong` than `engine-wrong`. **Fail:** the failing rule's union is revisited in design §3.3
+before TYPE-25-02 is planned in detail.
+
+### DR-10: summary index time and size
+Owner TYPE-25-01. Index the corpus and every provisioned definition library with the summarizer.
+Report total index time, time per file (p50, p99, max), serialized bytes per file (p50, p99, max), the
+largest file, and the size of the `#` key's value container and its lookup time. **Pass:** total index time under 25% of the corpus's parse time; p99 under 10 ms per file;
+no entry over 1 MB. The total is set against DR-02's prototype, whose index took about 13% of DR-01's parse
+time with fewer rules; 25% allows for I7 to I13 and canonical form while keeping the index a minor
+share of indexing. The per-file bound keeps re-indexing an edited file well inside MAINT-60-06's 100 ms
+after-edit target. **Fail:** design §3.1 and §3.2 are revisited (the rule or root that costs most)
+before TYPE-25-01 is planned in detail.
+
+### DR-11: parity gate
+Owner TYPE-25-06, run as that feature's first step, with the switch on and off at the same commit: the
+`-PwithLinkParity` sweep of design §4.2 (exports, findings digests), `-PwithCorpus`, and the MAINT-60
+sweep, twice each. **Pass:** every threshold of requirement TYPE-25-R-05, and TYPE-25-R-09. **Fail:** the
+switch stays off by default, nothing is deleted, and each failing bucket goes back to the story that
+owns it.
+
+## Technical Debt & Future Work
+- **TBD: dynamic `require(expr)`.** A hole with no module name stays unknown (design §3.6). Resolving
+  constant-folded names (`require(prefix .. "x")` with a local string `prefix`) is a later item if the
+  dynamic-require paths that remain in DR-02 justify it.
+- **TBD: multiple returns past the first.** The summary keeps every return slot, but the prototypes
+  compared only the first.
+
+## See Also
+- [requirements.md](requirements.md), [design.md](design.md), [implementation-plan.md](implementation-plan.md)
+- MAINT-71 risks, the source of the base cold runs:
+  [../../maint/71-inferred-read-fan-out/risks-and-gaps.md](../../maint/71-inferred-read-fan-out/risks-and-gaps.md)

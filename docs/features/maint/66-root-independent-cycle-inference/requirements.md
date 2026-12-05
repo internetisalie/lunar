@@ -2,7 +2,7 @@
 id: "MAINT-66"
 title: "66: Root-Independent Inference Inside require Cycles"
 type: "feature"
-status: "todo"
+status: "cancelled"
 priority: "medium"
 parent_id: "MAINT"
 folders:
@@ -34,3 +34,6 @@ shown to recover it. Parked until a cycle view is found whose cost [[MAINT-70]] 
 
 ## Requirements
 To be written with the `plan-feature` skill. BUG-102 §1.3 is the first acceptance fixture.
+
+## Outcome
+Cancelled into [[TYPE-25]]: the index-then-link engine removes cycle-ordered inference, so neither cycle view is needed.
