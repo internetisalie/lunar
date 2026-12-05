@@ -44,12 +44,13 @@ read changed (MAINT-67 DR-02). Patches to this shape failed: MAINT-65 DR-03, [[M
 |---|---|
 | `LuaTypesVisitor`, `LuaTypeGraph`, `checkTypes` | **kept**: the per-file checker. Its cross-file reads go through the doors, which change |
 | `LuaTypeManager` interface and its doors | **kept as the seam**. Under the switch the doors answer from linked exports (§3.7) |
+| `LuaTypesVisitor`'s `getAllCatsComments`, `statementCats` and `enclosingStatementCats` (`LuaTypesVisitor.kt:311-387`), and its per-site lookups at `:1319` and `:1611-1613` | **extracted** unchanged into `LuaCatsHosting` (package `lang.psi.types`), which the engine and `LuaSummarizer` both call, so a comment attaches to the same element in both (§3.2) |
 | `LuaExpectedCallbackResolver.functionTypeOf` | **extended**: a declaration in another file is answered by `LuaLinkedTypes.declarationType` |
 | `LuaCatsTypeNameIndex`, `LuaClassNameIndex`, `LuaAliasIndex`, `LuaGlobalAssignmentIndex` | **kept** for navigation, completion and docs. The linker does not read them: an owner must be exactly a file whose summary declares the name (§3.4), and these indexes define owners differently. `LuaGlobalAssignmentIndex` keeps top-level bare writes only (`LuaGlobalAssignmentIndex.kt`, `Indexer.map`), where rule I2 records a global write anywhere; neither index sees a rule-I5 method part of a class with no `@class` tag |
 | `LuaSourceChangePreprocessor` → `LuaSourceChangeTracker.fileChanged` / `structureChanged` / `countOf` / `structureCount`, plus a new `counts(): Map<String, Long>` | **reused** as the linker's dirty signal (§3.5). The rest of `LuaSourceChangeTracker` is deleted (§4.4) |
 | `LuaSnapshotBuildMeter.sink` | **mirrored** by `LuaLinkMeter.sink`, the test observable for relinks |
 | `LuaCatsDeclarations` (`classHeadName`, `parentTypeNames`, `fieldMembers`, `classTypeParameterNames`) | **reused** by the summarizer, so tag meaning is defined once |
-| `TypeParser.parseType` | **mirrored, not reused**: it builds `LuaType`s bound to a context `PsiElement`, which an index entry cannot hold. `LuaSummaryTypeReader` reads the same `LuaCatsType` PSI into symbolic types |
+| `TypeParser.parse` | **mirrored, not reused**: it builds `LuaType`s bound to a context `PsiElement`, which an index entry cannot hold. `LuaSummaryTypeReader` reads the same `LuaCatsType` PSI into symbolic types |
 | `resolveModuleCandidates` (`lang/path/LuaModuleFileResolver.kt`) | **reused** for module names at link time |
 | `LuaTypes.tableToLuaType`'s placeholder-and-visited pattern | **mirrored** by `LuaLinkedTypeConverter` for cyclic values |
 | DR-01 and DR-02's throwaway `SummaryLink.kt` | **replaced**. Its index rules carry over as §3.2. Its depth-bounded materialisation does not |
@@ -100,6 +101,9 @@ All new code is in `net.internetisalie.lunar.lang.psi.types.link`, except the in
 | `LuaLinkedTypes` | object | `fun moduleType(name: String, context: PsiElement): LuaType?`; `fun globalType(name: String, context: PsiElement): LuaType?`; `fun classType(name: String, context: PsiElement): LuaType?`; `fun declarationType(decl: PsiElement): LuaType?` | TYPE-25-05 |
 | `LuaTypeEngineSwitch` | object | `fun isLinked(): Boolean` = `Registry.is("lunar.types.linkedEngine")` | TYPE-25-05 |
 
+TYPE-25-01's internal helpers (`LuaCanonicalForm`, `LuaRawSummary` with its raw nodes, and the
+summarizer's statement and expression halves) are defined in its detailed plan.
+
 Fields-only holders seen only in these signatures (`LuaSummaryTypeScope`, `NodeKind`, `LuaLinkScc`,
 `LuaLinkInputs`, `LuaLinkedScc`, `LuaLinkedClass`) are defined by the owning story's detailed plan.
 
@@ -113,13 +117,15 @@ identified by `FileBasedIndex.getFileId(file)` (an `Int`) and resolved back with
 ### 3.1 The summary model
 A summary is a flat file-local graph. Tables, functions and variables are numbered in the file
 (`local` ids from 0), and every reference between them is by id, so a recursive value is a cycle of
-ids, not an infinite tree. A summary holds no source offset in any part its digest covers.
+ids, not an infinite tree. Terms are a DAG: one `LuaSymType` object may be the child of several
+parents, and the summarizer never copies a subterm to reuse it. A summary holds no source offset in any
+part its digest covers.
 
 `LuaSymType` variants:
 
 | Variant | Meaning |
 |---|---|
-| `Prim(kind)` | `nil`, `boolean`, `number`, `integer`, `string`, `any`, or an opaque `table` / `function` |
+| `Prim(kind)` | `nil`, `boolean`, `number`, `integer`, `string`, `any`, or an opaque `table` / `function`. A numeric literal is `Prim(number)`; `integer` comes only from a declared type |
 | `Str(value)` | a string literal passed as a call argument; evaluates as `Prim(string)` except in R5's capture. Every other string literal is `Prim(string)` |
 | `Unknown(reason)` | one of `dynamic-require`, `dynamic-index`, `loop-var`, `parameter`, `vararg`, `multi-return`, `opaque` |
 | `TableRef(local)`, `FunctionRef(local)`, `VarRef(local)` | a file-local node |
@@ -130,7 +136,8 @@ ids, not an infinite tree. A summary holds no source offset in any part its dige
 | `Global(name)` | hole: the global `name`; it occurs only where this file does not declare `name` |
 | `Field(base, name)` | hole: field `name` of `base` |
 | `Index(base)` | hole: a non-constant index of `base` |
-| `Call(callee, args, slot)` | hole: return slot `slot` of calling `callee` with `args`; a method call `a:m(x)` is `Call(Field(a, "m"), [a, x], 0)` |
+| `Call(callee, args, slot)` | hole: return slot `slot` of calling `callee` with `args` |
+| `MethodCall(recv, name, args, slot)` | hole: return slot `slot` of the method call `recv:name(args)`; `recv` occurs once, and `args` excludes it |
 
 `LuaSymTable(local, className: String?, fields: Map<String, LuaSymType>, bases: List<LuaSymType>,
 indexValue: LuaSymType?, nameFromBase: Int, methodPart: Boolean)`. `nameFromBase` is the index of the
@@ -144,8 +151,11 @@ slot. `inferredReturns[i]` is the `Union` of slot `i` over every `return` in the
 `LuaFileSummary(export: LuaSymType, globals: Map<String, LuaSymType>, classParts: Map<String,
 List<Int>>, classGenerics: Map<String, List<String>>, aliases: Map<String, LuaSymType>, patches:
 List<LuaSummaryPatch>, declarations: Map<String, LuaSymType>, vars: List<List<LuaSymType>>, tables,
-functions, locations: LuaSummaryLocations)`. `vars[i]` lists every value assigned to variable `i`.
-`declarations` maps each declaration path (below) to the declared value, for `declarationType`.
+functions, terms: List<LuaSymType>, locations: LuaSummaryLocations)`. `terms` is the term table: every
+`LuaSymType` the summary holds, each once, in canonical order (below); every other field's terms are
+elements of it. `vars[i]` lists every value assigned to variable `i`.
+`declarations` maps each declaration path (below) to the declared value, for `declarationType`, and is
+sorted by path; the walk's registration order shows only in each path's `#n`.
 `LuaSummaryPatch(root: LuaSymType, path: List<String>, value: LuaSymType)` is a write into a table this
 file does not own (rule I12).
 `LuaSummaryLocations(tables: IntArray, functions: IntArray)` holds the start offset of each table and
@@ -166,7 +176,7 @@ every path unchanged.
 
 **Canonical form.** After the walk the summarizer keeps only the nodes and variables reachable from
 the summary's roots, and renumbers them. The roots, in this order: `export`; `globals` by name;
-`classParts` tables by class name, then list order; `aliases` by name; `patches` in source order;
+`classParts` tables by class name, then list order; `aliases` by name; `patches` in list order (walk order, then the deferred I5 writes in walk order);
 `declarations` by path. Reachability follows every `TableRef`, `FunctionRef` and `VarRef` inside a
 reached node's `LuaSymType`s (fields in name order, bases, `indexValue`, parameter types, declared then
 inferred returns) and inside a reached variable's `vars` entry. Tables, functions and variables are each
@@ -175,11 +185,35 @@ what the roots reach, not on where things are in the source: an unused local add
 dropped, and a node's id is unchanged by edits before it. `locations` is renumbered with the tables and
 functions.
 
-**Serialization.** Each variant writes a tag byte (its declaration order), then its fields: `Int`s with
+The same walk numbers the term table, hash-consed and post-order. Two entries are equal when they are
+the same variant with equal fields, comparing child terms by entry number and `TableRef`, `FunctionRef`
+and `VarRef` by node id. `visit(term)` returns at once if the term already has an entry number; else it
+visits the term's children in field order (for a node reference: if the node has no id yet, gives it
+the next id and then visits its contents in the reach order above; a node that already has an id is not
+visited again, so a cycle through a node ends), then looks the entry up by equality and
+returns the existing number, or appends the entry with the next number from 0. An entry's children
+therefore always precede it, and equal subterms share one entry, so a chain of n method calls is
+O(n) entries.
+
+**Unions.** Every union the summary holds is normalized as its entry is numbered: members that are
+themselves `Union`s are flattened into it, a member whose entry number equals an earlier member's is
+dropped, and the rest keep first-occurrence order (source order), which is the canonical order. A
+union left with one member is that member; one left with none is `Prim(nil)`. A union is made wherever
+several values meet in one term: the export (slot 0 of every top-level `return`, in source order; no
+`return` gives `Prim(nil)`), a table field written more than once, `indexValue`, and each
+`inferredReturns` slot. A `vars` entry stays a list.
+
+**Serialization.** Each variant writes a tag byte, then its fields: `Int`s with
 `DataInputOutputUtil.writeINT`, strings with `IOUtil.writeUTF`, lists as a count then items, maps as a
-count then sorted keys with values. Nullable fields write a 0/1 byte first. `LuaSummaryEntry.Owner`
-writes tag 0 only; `Summary` writes tag 1, then the **digested part** (every `LuaFileSummary` field except
-`locations`, in declaration order), then `locations`. `digestOf(summary)` is the SHA-256 of the digested
+count then sorted keys with values. Nullable fields write a 0/1 byte first. Tags: `Prim` 0, `Str` 1,
+`Unknown` 2, `TableRef` 3, `FunctionRef` 4, `VarRef` 5, `ClassRef` 6, `Generic` 7, `Union` 8,
+`Require` 9, `Global` 10, `Field` 11, `Index` 12, `Call` 13, `MethodCall` 14; a new variant takes the
+next unused tag. `LuaSummaryEntry.Owner`
+writes tag 0 only; `Summary` writes tag 1, then the **digested part**, then `locations`. The digested
+part is `terms` first, as a count then each entry (tag byte, then fields, with each child term written
+as its entry number), followed by every other `LuaFileSummary` field except `locations` in declaration
+order, with each `LuaSymType` written as its entry number. The reader decodes entries in order, so
+each child is already decoded, and the decoded summary shares terms exactly as the table does. `digestOf(summary)` is the SHA-256 of the digested
 part's bytes alone. Maps are written in sorted key order, so equal summaries give equal digests.
 `LuaSummaryIndex.getVersion()` starts at 1 and is bumped on any change to the summarizer's output, the
 keys or the format.
@@ -188,7 +222,36 @@ keys or the format.
 `LuaSummarizer` walks the file's top-level blocks in source order with a lexical scope chain, as
 DR-02's prototype did. It never calls `LuaTypeManager`, a reference's `resolve()`, or any index; the
 platform forbids index access inside an indexer, and resolution would make the summary depend on other
-files. Rules, each one an engine behaviour the summary must keep:
+files.
+
+**One walk.** The summarizer reads the file's PSI in a single pass in source order: no second visitor,
+and no `PsiTreeUtil` search except inside a parse-error node and the bounded lookups of comment
+hosting below. In that pass it:
+- collects each LuaCATS comment that is a direct child of the file, a block, a statement, a
+  `LuaFuncDef`, a `LuaTableConstructor` or its field list, and every one inside a parse-error
+  `DummyBlock` (whose statements it does not evaluate), with the set of their `@class` head names (I5).
+  A comment above a file's first statement is a direct child of the file (measured by a probe: the
+  default left binder leaves it outside the root block); the note at `LuaFile.kt:42` that a file's
+  children are blocks and whitespace only holds for a file that opens with code;
+- registers each I13 path on entering the declaring element, before evaluating its value, and binds
+  the value when it is evaluated.
+
+**Comment hosting.** Each site hosts comments exactly as the engine's site does, through the same
+`LuaCatsHosting` function:
+
+| Site | Engine | Lookup | Applied |
+|---|---|---|---|
+| `local` (`LuaLocalVarDecl`) | `visitLocalVarDecl`, `LuaTypesVisitor.kt:853` | `catsComment` (`LuaPsiImplUtil.getCatsComment`, `LuaPsiImplUtil.kt:15-50`): the nearest LuaCATS comment before the statement past whitespace and plain comments, none across a blank line; when nothing but those precedes it in its parent, the search continues before the parent, so a comment above a body's first statement (a child of the `LuaFuncDecl`) is found | that one comment (I4, I8) |
+| assignment | `visitAssignmentStatement`, `:1319` | `LuaCatsHosting.assignmentCats`: `getAllCatsComments(statement)`, the LuaCATS comments among the statement's previous siblings back to the first other sibling, across blank lines, never climbing; so the first statement of a block or file hosts nothing | only the last comment with a `@type` or `@class` tag (BUG-557); the earlier ones are not hosted |
+| function (`LuaLocalFuncDecl`, `LuaFuncDecl`, `LuaFuncDef`) | `visitFunctionBody`, `:1611-1613` | `LuaCatsHosting.functionCats`: the owner's `catsComment`; if none, `getAllCatsComments(element)` (no blank-line stop); if empty, `enclosingStatementCats(element)`, which for the sole right-hand side of an assignment or `local` is `statementCats` of that statement (`catsComment`, else climbing while the element is a first child) | every returned comment's `@param`, `@return` and `@generic` |
+| Lua 5.5 `global` declarations | no override in `LuaTypesVisitor` | none | none |
+
+A collected comment that no site hosts is a bare tag.
+
+After the pass it processes only what it collected: bare `@class` and `@alias` tags, then each
+deferred I5 write. Canonical numbering and serialization are one further walk, over the summary, not the PSI.
+
+Rules, each one an engine behaviour the summary must keep:
 
 | Rule | Source construct | Summary |
 |---|---|---|
@@ -196,7 +259,7 @@ files. Rules, each one an engine behaviour the summary must keep:
 | I2 | `local x = e`, `x = e`, `function x()`, Lua 5.5 `global x = e` and `global function x()` (`LuaGlobalVarDecl`, `LuaGlobalFuncDecl`) | the variable's cell gets `e`; the 5.5 forms always make a `globals` entry; a variable stays a `VarRef` in every expression that reads it (it is never folded into its value). A free name not declared in the file becomes `Global(name)` on read and a `globals` entry on write |
 | I3 | `{ k = v, ... }` | a `LuaSymTable` with those fields; positional values join `indexValue` |
 | I4 | `---@class C: A, B<T>` with `@field`s, hosted or bare | the annotated table (or a new table inheriting the host's non-table value) gets `className = C`, bases `ClassRef(A)`, `ClassRef(B, [T])`, fields from `LuaCatsDeclarations.fieldMembers`; listed in `classParts[C]` |
-| I5 | `function C:m`, `function C.f`, `C.x = v`, `self.x = v` in a method of C | the field joins C's table when C names an in-file table. When `C` is not declared in the file, the write is a class part **only if** the file has a `---@class` tag whose `LuaCatsDeclarations.classHeadName` is `C`: then a `methodPart` table for class C, listed in `classParts[C]`. Otherwise it is a `pg:C` patch (I12). The test reads only the file's own text |
+| I5 | `function C:m`, `function C.f`, `C.x = v`, `self.x = v` in a method of C | the field joins C's table when C names an in-file table. When `C` is not declared in the file, the write is a class part **only if** the file has a `---@class` tag whose `LuaCatsDeclarations.classHeadName` is `C`: then a `methodPart` table for class C, listed in `classParts[C]`. Otherwise it is a `pg:C` patch (I12). Whether `C` is declared is decided at the write, during the walk: `C` is declared when a local `C` is in scope or `C`'s variable has a table value written before the write. The `@class` test reads only the file's own text, and is decided after the walk from the heads it collected |
 | I6 | `X:extend()`, `:derive()`, `:inherit()`, `:new_class()`, `:subclass()`; `Class(Base)`, `class("Name", Base)`, `subClass(Base)`; `setmetatable(t, mt)` | a table inheriting `X`, the first non-string argument, or `Field(mt, "__index")`; `nameFromBase` points at that base |
 | I7 | `p.k = v` where `p` is declared `---@param p C` or `---@type C` | attached to class C as a `methodPart` **only if** `v` is a function definition, or `p` is `self` inside a method of C. Otherwise it is a `pc:C` patch (I12), seen only through reads rooted at a `C`-typed variable, never as a class member (Risk 1.3) |
 | I8 | `---@type T`, `---@return T`, `---@param p T`, `---@alias N T` | `LuaSummaryTypeReader.read` of the tag's `LuaCatsType`: a declared type replaces the inferred one, as the engine's declaration wins |
@@ -204,9 +267,9 @@ files. Rules, each one an engine behaviour the summary must keep:
 | I10 | `require("m")` with a string literal; `require(e)` otherwise | `Require("m")`; `Unknown("dynamic-require")` |
 | I11 | a field write into an opaque call result held by a local (`local o = f(); o.x = 1`) | the local becomes a table inheriting the call, as DR-02 did |
 | I12 | a write the file cannot attach to an own table or class part | a `LuaSummaryPatch(root, path, value)`: the target's root (a `Require`, a `Global`, or a `---@type`/`---@param` class variable, read through single-hole `VarRef`s as in R7) and the field names from it; `require("m").k.j = v` has root `Require("m")` and path `[k, j]`. A write with any other root, or a non-constant key, is dropped |
-| I13 | each entry of `LuaDeclPaths.declarationsOf(file)` | `declarations[path]` = the declared variable's `VarRef`, the function's `FunctionRef`, or the assigned value |
+| I13 | each entry of `LuaDeclPaths.declarationsOf(file)` | `declarations[path]` = the declared variable's `VarRef`, the function's `FunctionRef`, or the assigned value. The walk registers paths in `declarationsOf`'s order, so it computes them without calling it |
 
-`LuaSummaryTypeReader` covers every `LuaCatsType` form `TypeParser.parseType` handles: names, unions,
+`LuaSummaryTypeReader` covers every `LuaCatsType` form `TypeParser.parse` handles: names, unions,
 `T[]`, `table<K, V>`, `{ k: T }` table literals, `fun(...): R`, parameterized names, and string-literal
 captures. `self` in a tag of a method of class C reads as `ClassRef(C)`. Arrays and dictionaries become anonymous tables with `indexValue`; table literals become
 tables; `fun(...)` becomes a `LuaSymFunction` with `declaredSignature = true`.
@@ -225,7 +288,8 @@ environments nest at most `GENERIC_DEPTH = 3` deep; an atom deeper than that is 
 `Unknown("generic-depth")`. A summary has finitely many nodes and names and nesting is bounded, so the
 atom universe of a link is finite.
 
-**Cells.** Every `VarRef`, every hole occurrence, each file's export, each declared global and each
+**Cells.** Every variable, every hole entry of the term table (one cell per entry, shared by every
+parent of that entry), each file's export, each declared global and each
 patch's value is a cell. A patch's cell belongs to the patcher's SCC. A cell starts empty and only grows:
 each evaluation is joined (set union) into it.
 
@@ -244,6 +308,7 @@ each evaluation is joined (set union) into it.
 | `Field(b, k)` | union over atoms `a` of `eval(b, env)` of `member(a, k)` (R3), plus matching patches (R7) |
 | `Index(b)` | union over atoms: a table node's `indexValue`; `Unknown("dynamic-index")` for any other atom |
 | `Call(c, args, i)` | union over atoms of `eval(c, env)` of `call(a, args, i)` (R4) |
+| `MethodCall(r, m, args, i)` | as `Call(Field(r, m), [r] + args, i)`, with `r` evaluated once (R4) |
 
 **Rules.**
 - **R1, require.** The module file is the first file, in `resolveModuleCandidates(project, m)` order
@@ -297,7 +362,7 @@ patch seen only through its root; DR-09 measures what that changes against the e
 **Linking an SCC.** An SCC is linked from scratch, always as one unit: every cell starts empty, the
 upstream SCCs' final cells are inputs, and the cells are evaluated in one canonical order, sorted by
 `(file URL, cell id)`; a file's cells are numbered variables by canonical id, then the export, globals by
-name, hole occurrences in canonical traversal order, then patches in order. Repeat full passes in that order until a pass changes nothing. Cells only grow
+name, hole entries in term-table order (one cell per entry, shared by every parent of that entry), then patches in order. Repeat full passes in that order until a pass changes nothing. Cells only grow
 over a finite universe, so this ends; if 64 passes do not, every cell that changed in the last pass gets
 `Unknown("link-cap")` added. `ProgressManager.checkCanceled()` runs before each pass. There is no
 depth-bounded expansion and no recursion cut: a recursive class is a `Class` atom whose members refer

@@ -103,11 +103,11 @@ before that story is planned in detail, except DR-11, which is TYPE-25-06's own 
 | DR-03 | Probe: does `FileBasedIndex.getFileData` reflect an edited document | Risk 1.5 | TYPE-25 | done: yes, once committed |
 | DR-04 | druid link cost with named class nodes | Risk 1.2 | TYPE-25-02 | todo |
 | DR-05 | Determinism across query orders | TYPE-25-R-02 | TYPE-25-02 | todo |
-| DR-06 | Coverage and spurious paths with rule I7 | Risk 1.3 | TYPE-25-01 | todo |
+| DR-06 | Coverage and spurious paths with rule I7 | Risk 1.3 | TYPE-25-01 | done: pass |
 | DR-07 | Edit stability with classes | Risk 1.4 | TYPE-25-04 | todo |
 | DR-08 | Incremental relink cost with the cutoffs | Risk 1.4 | TYPE-25-04 | todo |
 | DR-09 | What the unions and root-only patches change against the engine | design §3.3 | TYPE-25-02 | todo |
-| DR-10 | Summary index time and size, corpus plus definition libraries | design §3.1 | TYPE-25-01 | todo |
+| DR-10 | Summary index time and size, corpus plus definition libraries | design §3.1 | TYPE-25-01 | done: pass (round 2) |
 | DR-11 | Parity gate: both engines over the type corpus | TYPE-25-R-05, TYPE-25-R-09 | TYPE-25-06 | todo |
 
 ### DR-01: summary-link spike (formerly TYPE-23)
@@ -234,6 +234,29 @@ Owner TYPE-25-01. Run the DR-02 comparison twice, with rule I7 and with DR-02's 
 Report the change in engine-known coverage, and re-classify a seeded sample of 30 linker-only paths
 under I7, with the writes I7 does not attach as `pc:` patches. **Pass:** coverage falls by under 0.5 points, and the four kristal `wave` paths are gone.
 **Fail:** rule I7 is revisited before TYPE-25-01 is planned in detail.
+- **Method as run.** DR-02's prototype with one switch. Under I7, a write through a `---@param`/`---@type`
+  class variable attaches to the class only when the value is a function definition or the receiver is
+  the method's `self`; any other such write is counted as a `pc:` patch and not attached. The linker
+  reads no `pc:` patch: under R7 one is visible only through a `Field` hole rooted at a typed variable,
+  and no compared export path has one. The engine's exports are computed once per member and compared
+  with both links. 35 members, libvirt builder, `053c0233` plus the probe. The sample is
+  Python's `random.Random(25).sample` of 30 from the sorted linker-only known paths of the I7 run, each
+  traced to source. Raw output, sample and probe source:
+  `~/.cache/claude-scratch/type-25-01/out/dr06/` and `~/.cache/claude-scratch/type-25-01/prototype/`.
+- **Results.**
+
+  | Measure | Result |
+  |---|---|
+  | Engine-known paths matched, unrestricted | 19897 / 23040 = 86.36% |
+  | Engine-known paths matched, I7 | 19895 / 23040 = 86.35% |
+  | Change | −0.01 points (2 paths, both blinkcmp) |
+  | Typed writes | 613 attached unrestricted. Under I7: 228 attached as function definitions, 47 through `self`, 338 made `pc:` patches |
+  | Linker-only known paths | 13207 unrestricted, 11973 under I7 |
+  | kristal linker-only paths with a `wave` segment | 1207 unrestricted (1191 under `R.wave`, the rest under roots such as `R.battler.wave`), 0 under I7. DR-02's four sampled `wave` paths are present unrestricted and absent under I7 |
+  | Sample of 30 linker-only known paths under I7 | 28 correct (95% Wilson interval 79% to 98%). 2 spurious, neither a typed write: lde's `const expectedDists` read as a global (Gap 2.1), and tntmetrics `Shared:new_class('counter')` read by rule I6 as inheriting `Shared`, whose returned class exposes only the listed methods (`metrics/collectors/counter.lua:4`, `metrics/collectors/shared.lua:25-41`) |
+  | Controls | the unrestricted run reproduces DR-02's 19898 / 23042 within two paths at this commit; DR-02's class fixture gives the engine's exports under I7 |
+
+- **Verdict.** Pass: coverage falls by 0.01 points, and the `wave` paths are gone.
 
 ### DR-07: edit stability with classes
 Owner TYPE-25-04. DR-01's edit-stability figure came from a prototype whose summary held no source
@@ -273,6 +296,72 @@ time with fewer rules; 25% allows for I7 to I13 and canonical form while keeping
 share of indexing. The per-file bound keeps re-indexing an edited file well inside MAINT-60-06's 100 ms
 after-edit target. **Fail:** design §3.1 and §3.2 are revisited (the rule or root that costs most)
 before TYPE-25-01 is planned in detail.
+- **Method as run (round 1).** A throwaway summarizer: DR-02's walk extended to rules I1 to I13, with a
+  `LuaCatsType` PSI reader for I8 and I9, the canonical form of §3.1 (roots in §3.1 order, first-visit
+  renumbering) and its serialization (tag bytes, `DataInputOutputUtil.writeINT`, `IOUtil.writeUTF`,
+  sorted maps, digested part then `locations`), with a SHA-256 digest. It was registered as a
+  `FileBasedIndexExtension` with the §3.4 keys for the container and lookup figures. Per file, the
+  probe builds a non-physical PSI from the text, times a full tree walk as parse (as DR-02's parse figure
+  did, lazy LuaCATS comments included), then times summarize plus serialization, twice; the second pass
+  is reported. Files: the 2026 corpus files and 422 library files (the definition libraries each member
+  provisions and the bundled stdlib stubs, each timed once). 35 members, libvirt builder, `053c0233`
+  plus the probe, three runs. Deviations from the design: the walk keeps DR-02's structure and depth
+  caps; the I5 class-head set and the I13 enumeration are separate full-tree passes; the index value is
+  the raw entry bytes, so `getFileData` does no object decode (a full decode is timed separately); and a
+  summary whose serialized form would exceed 2,000,000 terms is not written, its term count is recorded.
+  Raw output, aggregation and probe source: `~/.cache/claude-scratch/type-25-01/out/dr10/` (run 3; runs
+  1 and 2 beside it) and `~/.cache/claude-scratch/type-25-01/prototype/`.
+- **Results, round 1** (run 3).
+
+  | Measure | Result |
+  |---|---|
+  | Parse, all files | 21224 ms |
+  | Index, all files | 4920 ms = **23.2%** of parse (runs 2 and 3: 22.5%, 23.2%) |
+  | Index per file | p50 0.88 ms, **p99 17.2 ms** (runs 1 to 3: 14.7 to 17.2 ms), max 53.6 ms (neovim `vim/_meta/options.gen.lua`, 8449 lines). 67 files take over 10 ms; their median is 1455 lines |
+  | Index time by part | main walk (I1 to I12) 38%; I13 declaration enumeration 28%; I5 class-head pre-scan 22%; bare tags and aliases 4%; canonical form and serialization 7% |
+  | Bytes per entry | p50 960, p99 19319, max **1,884,485** (luals `script/vm/variable.lua`, 412 lines) |
+  | Entries not written | 6 luals files (`script/vm/compiler.lua`, `global.lua`, `infer.lua`, `operator.lua`, `ref.lua`, `tracer.lua`), whose serialized form has 1.6e9 to 2.3e18 terms over 162 to 946 distinct ones |
+  | `#` container, per member project | largest 1.93 MB (luals, 26 entries); most entries 419 (kong, 0.55 MB). `getValues("#")` median of five ≤ 2.0 ms; decoding every entry ≤ 57 ms |
+  | `getFileData(...)["#"]` | p50 13 µs and p99 51 µs at the median member; worst member p99 1.9 ms (luals) |
+  | Controls | `return o:m1():…:mN()` serializes 96, 3072, 98304, 3.1e6 and 1.0e8 terms for N = 5, 10, 15, 20, 25, over 12 to 52 distinct terms. `local _ = 0;` in an unexported function's body leaves the digest unchanged while the entry bytes differ (`locations`); changing that function's `return 1` to `return "x"` moves it |
+
+- **Cause of the size failure.** Round 1's §3.1 wrote a method call `a:m(x)` as `Call(Field(a, "m"), [a, x], 0)`,
+  so the receiver term occurred twice, and terms were serialized as trees. Each colon step of a chain
+  doubles the term. luals builds dispatch tables as `util.switch() : case … : call(…)` chains of dozens
+  of steps (`script/vm/compiler.lua:1892`, `:2713`).
+- **Verdict, round 1.** Fail on two of the three conditions: per-file p99 is 17.2 ms against 10 ms, and one entry
+  is 1.88 MB with six more not representable. The total, 23.2% of parse, is under 25%. By the fail
+  action, design §3.1 and §3.2 are revisited before TYPE-25-01 is planned in detail. The roots that cost
+  most: for size, the receiver repetition in §3.1's method-call form; for time, the two full-tree passes
+  besides the main walk (I5 class heads and I13), half of the index time.
+- **Method as run (round 2),** after design §3.1 gained the term table and `MethodCall`, and §3.2 the one
+  walk. The round-1 probe, changed to match: method calls as `MethodCall`; a hash-consed, post-order term
+  table serialized first in the digested part, every other term written as its entry number; the I5
+  heads, the bare tags and the I13 paths collected in the main walk, I5 writes decided after it; no
+  term cap. Same files, members, builder and commit; three runs. Two controls run per file, outside the
+  timed region: the walk's I13 paths against `declarationsOf`, and the comments it collected against a
+  full-tree search. Deviations: the walk keeps DR-02's structure and depth caps, and the index value is
+  still the raw entry bytes. Raw output: `~/.cache/claude-scratch/type-25-01/out/r2-run{1,2,3}/`; probe
+  source and aggregation: `~/.cache/claude-scratch/type-25-01/prototype-r2/`. Two earlier runs beside
+  them, `r2-run0-catsbug` and `r2-run0b-catspartial`, predate the comment-collection fix and are not
+  counted.
+- **Results, round 2** (run 3; runs 1 to 3 where given).
+
+  | Measure | Result |
+  |---|---|
+  | Parse, all files | 21106 ms |
+  | Index, all files | 2716 ms = **12.9%** of parse (runs 1 to 3: 12.4% to 12.9%) |
+  | Index per file | p50 0.54 ms, **p99 8.3 ms** (runs 1 to 3: 8.2 to 8.3 ms), max 22.3 ms (luals `script/vm/compiler.lua`, 2808 lines; runs 1 to 3: 22.3 to 29.9 ms). 17 files take over 10 ms (runs 1 to 3: 11 to 17); their median is 2328 lines |
+  | Index time by part | main walk 82%; deferred I5 writes and bare tags 4%; canonical form and serialization 14% |
+  | Bytes per entry | p50 800, p99 13590, max **60452** (neovim `vim/_meta/options.gen.lua`); none over 1 MB, every entry written |
+  | The six luals files round 1 could not write | `compiler.lua` 8384 bytes, 523 term entries; `global.lua` 5499, 340; `infer.lua` 5366, 378; `operator.lua` 1913, 152; `ref.lua` 2075, 115; `tracer.lua` 5554, 389. Index time 2.0 to 22.3 ms |
+  | Term table | p50 42 entries, p99 532, max 1227 |
+  | `#` container, per member project | largest 0.86 MB (differ, 352 entries); most entries 419 (kong, 0.46 MB). `getValues("#")` median of five ≤ 2.1 ms; decoding every entry ≤ 19 ms |
+  | `getFileData(...)["#"]` | p50 12 µs and p99 39 µs at the median member; worst member p99 0.81 ms (luals) |
+  | Controls | `return o:m1():…:mN()` is N + 2 entries and 67 to 223 bytes for N = 5 to 25. The digest control is unchanged from round 1. The walk's I13 paths equal `declarationsOf` in every file. The walk misses 26 LuaCATS comments in 11 files, all inside call arguments or operands, none with a `@class` tag. Missed `@alias` tags were not counted |
+
+- **Verdict, round 2. Pass** on all three conditions, in all three runs: 12.9% of parse against 25%,
+  p99 8.3 ms against 10 ms, largest entry 60 KB against 1 MB.
 
 ### DR-11: parity gate
 Owner TYPE-25-06, run as that feature's first step, with the switch on and off at the same commit: the
