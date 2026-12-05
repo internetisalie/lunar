@@ -90,9 +90,9 @@ All new code is in `net.internetisalie.lunar.lang.psi.types.link`, except the in
 | `LuaNodeRef` | data class `(fileId: Int, kind: NodeKind, local: Int)` | — | TYPE-25-02 |
 | `LuaLinkGraph` | immutable class | `fun sccOf(fileId: Int): Int`; `fun dependents(scc: Int): IntArray` | TYPE-25-02 |
 | `LuaSccLinker` | internal class, one per SCC link | `fun link(scc: LuaLinkScc, inputs: LuaLinkInputs): LuaLinkedScc` | TYPE-25-02 |
-| `LuaLinkState` | immutable class | linked SCCs, graph, summary digests and key sets, export versions | TYPE-25-02 |
+| `LuaLinkState` | immutable class | linked SCCs, graph, summary digests and key sets, export versions | TYPE-25-04 |
 | `LuaLinkMeter` | internal object | `@Volatile var sink: ((IntArray) -> Unit)?`, called with an SCC's file ids each time that SCC is linked | TYPE-25-02 |
-| `LuaLinkService` | project service | `fun export(file: VirtualFile): LuaLinkValue?`; `fun global(name: String, reader: VirtualFile): LuaLinkValue?`; `fun linkedClass(name: String): LuaLinkedClass?`; `fun declaration(file: VirtualFile, path: String): LuaLinkValue?`; `fun refresh(file: VirtualFile)`; `fun readTracker(keys: Set<LuaExportKey>): ModificationTracker`; `@TestOnly fun linkedFileIds(): IntArray` | TYPE-25-02, TYPE-25-04 |
+| `LuaLinkService` | project service | `fun export(file: VirtualFile): LuaLinkValue?`; `fun global(name: String): LuaLinkValue?`; `fun linkedClass(name: String): LuaLinkedClass?`; `fun declaration(file: VirtualFile, path: String): LuaLinkValue?`; `fun refresh(file: VirtualFile)`; `fun readTracker(keys: Set<LuaExportKey>): ModificationTracker`; `@TestOnly fun linkedFileIds(): IntArray` | TYPE-25-02, TYPE-25-04 |
 | `LuaGenericBinder`, `LuaBindArg` | internal object; data class `(value: LuaLinkValue, literal: String?)` | `fun bind(function: LuaSymFunction, args: List<LuaBindArg>): LuaGenericEnv` | TYPE-25-03 |
 | `LuaExportKey` | sealed class: `Module(fileId)`, `Global(name)`, `Class(name)`, `Declaration(fileId, path: String)`, `Patch(key: String, path: List<String>)` | — | TYPE-25-04 |
 | `LuaLinkReadTracker` | `ModificationTracker` | `getModificationCount()` (§3.5) | TYPE-25-04 |
@@ -144,8 +144,9 @@ base whose class names an unnamed table takes (−1 for none). `methodPart` mark
 members attached to a class by name.
 
 `LuaSymFunction(local, generics: List<String>, params: List<LuaSymParam>, declaredReturns:
-List<LuaSymType>?, inferredReturns: List<LuaSymType>, declaredSignature: Boolean)`. Return lists are per
-slot. `inferredReturns[i]` is the `Union` of slot `i` over every `return` in the body.
+List<LuaSymType>?, inferredReturns: List<LuaSymType>, declaredSignature: Boolean, implicitSelf: Boolean)`.
+Return lists are per slot. `implicitSelf` is true for a function declared `function a:m()`, whose `params`
+exclude `self`; TYPE-25-03 adds it. `inferredReturns[i]` is the `Union` of slot `i` over every `return` in the body.
 
 `LuaFileSummary(export: LuaSymType, globals: Map<String, LuaSymType>, classParts: Map<String,
 List<Int>>, classGenerics: Map<String, List<String>>, aliases: Map<String, LuaSymType>, patches:
@@ -304,7 +305,9 @@ atom universe of a link is finite.
 **Cells.** Every variable, every hole entry of the term table (one cell per entry, shared by every
 parent of that entry), each file's export, each declared global and each
 patch's value is a cell. A patch's cell belongs to the patcher's SCC. A cell starts empty and only grows:
-each evaluation is joined (set union) into it.
+each evaluation is joined (set union) into it. A hole evaluated under a non-empty `env` (a node reached
+through a class's type arguments, or a call that bound generics) is evaluated again rather than read from
+its cell; more than `HOLE_DEPTH = 48` nested re-evaluations give the empty value.
 
 **Evaluation.** `eval(t, env)` maps a `LuaSymType` to a `LuaLinkValue` using the current cell values:
 
@@ -321,7 +324,7 @@ each evaluation is joined (set union) into it.
 | `Field(b, k)` | union over atoms `a` of `eval(b, env)` of `member(a, k)` (R3), plus matching patches (R7) |
 | `Index(b)` | union over atoms: a table node's `indexValue`; `Unknown("dynamic-index")` for any other atom |
 | `Call(c, args, i)` | union over atoms of `eval(c, env)` of `call(a, args, i)` (R4) |
-| `MethodCall(r, m, args, i)` | as `Call(Field(r, m), [r] + args, i)`, with `r` evaluated once (R4) |
+| `MethodCall(r, m, args, i)` | as `Call(Field(r, m), args, i)`, with `r` evaluated once and passed to R4 as the receiver |
 
 **Rules.**
 - **R1, require.** The module file is the first file, in `resolveModuleCandidates(project, m)` order
@@ -342,7 +345,8 @@ each evaluation is joined (set union) into it.
   - `Prim(string)`: `member(Class("string", []), k)`, as the string metatable does;
   - any other atom: `Unknown("field-of-<kind>")`.
 
-  A visited set of `(atom, k)` within one evaluation stops inheritance cycles.
+  A recursion stack of `(atom, k)` stops inheritance cycles: a lookup already on the stack is the
+  empty value, and a lookup leaves the stack when it returns.
 - **R4, call.** `call(a, args, i)` per atom, with `args` the call's argument **terms**:
   - a function node: `declaredReturns[i]` if the function declares returns, else `inferredReturns[i]`,
     evaluated under `env` extended by `LuaGenericBinder.bind(function, args.map { LuaBindArg(eval(it),
@@ -355,13 +359,19 @@ each evaluation is joined (set union) into it.
 
   `names(t)` is `{T.className}` when set; else, when `T.nameFromBase = j ≥ 0`, the class names of the
   atoms of `eval(T.bases[j])`; else empty.
+
+  **Receiver alignment.** The arguments given to `bind` start from the call's self-inclusive list: `[r] +
+  args` for a `MethodCall` with receiver `r`, `args` for a `Call`, and `[t] + args` for `__call`. When the
+  called function has `implicitSelf`, the first element is dropped. So `o:m(x)` and `C.m(o, x)` bind
+  `x` to `function C:m(x)`'s `x` and to `function C.m(self, x)`'s `x` alike. Arguments are read only by
+  `bind`, so this is TYPE-25-03's; TYPE-25-02 evaluates no argument.
 - **R5, generics.** `bind` matches each parameter's declared type against the argument's value:
   `Generic(T)` binds `T` to the whole value; `T[]` and `table<K, V>` bind from table nodes' `indexValue`
   and fields; `fun(...): T` binds `T` from a function argument's return; a string-literal capture binds
   `T` to `Class(literal)` when the argument's `literal` is set. Several bindings of one name join. This is
   TYPE-25-03.
 - **R6, alias.** `@alias N T` makes `ClassRef(N)` evaluate to `eval(T)` in the declaring file, through
-  a visited set of alias names.
+  a visited set of alias names; an alias reached again through its own target is `Unknown("alias-cycle")`.
 - **R7, patches.** A patch's cell is `eval(value)` in the patcher's SCC. A patch is identified by its key
   (§3.4) and its field path. A `Field` hole whose chain has the same root and path reads the union of
   every matching patch's cell. A chain's root and path are read through each `VarRef` whose `vars` entry
@@ -516,7 +526,7 @@ propagates to the snapshot read, which the platform retries.
 | Today | Under the switch |
 |---|---|
 | `resolveModule(name, context)` | `LuaLinkedTypes.moduleType`: R1's module file, `LuaLinkService.export`, converted |
-| `resolveGlobal(name, context)` | `LuaLinkedTypes.globalType`: `LuaLinkService.global(name, context's file)`, converted |
+| `resolveGlobal(name, context)` | `LuaLinkedTypes.globalType`: `LuaLinkService.global(name)`, converted |
 | `resolveType(name, context)` for a class or alias | `LuaLinkedTypes.classType`: `linkedClass(name)` converted to a `LuaClassType` with `superTypes`, members, `typeParameters` and `methodTemplates`; an alias converts its target |
 | `functionTypeOf(decl)`, decl in another file | `LuaLinkedTypes.declarationType(decl)`: `LuaLinkService.declaration(fileOf(decl), LuaDeclPaths.pathOf(decl))`, converted; null when the path is null |
 | `functionTypeOf(decl)`, decl in the same file | unchanged: `forFile` serves the in-progress snapshot |
@@ -550,6 +560,10 @@ because the link state is the cache.
   holds one. Linking uses no write action and no lock; concurrent links meet at §3.5 step 6.
 - In dumb mode, `LuaLinkedTypes` returns null, as `resolveType` and `resolveGlobal` do today, and
   `refresh(file)` returns without linking (§3.5).
+- A `LuaLinkService` query returns null, meaning no answer, in dumb mode, for a file with no summary, for
+  a declaration path its summary does not hold, and for a class name with no owner of `c:<name>`; every
+  other query returns its linked value, `Unknown` atoms included. An uncommitted document needs no gate:
+  its PSI and its index entry are the same committed version (DR-03).
 - `ProgressManager.checkCanceled()` runs before each fixpoint pass, each SCC and each closure step. A
   `ProcessCanceledException` propagates, and the published state is unchanged.
 - No new EDT work: the linker runs wherever the snapshot build runs today.

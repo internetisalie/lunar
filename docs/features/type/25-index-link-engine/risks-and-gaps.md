@@ -112,15 +112,23 @@ converted type resolves its class lazily, possibly after the build, so that read
 Design §3.3 evaluates `MethodCall(r, m, args, i)` as `Call(Field(r, m), [r] + args, i)`. A summary of
 `function C:m(a)` lists `a` only, because the summarizer binds `self` as a variable, not a parameter.
 Prepending `r` would therefore bind every argument one place late. DR-04's probe did not prepend `r`.
-- **Resolved by**: TYPE-25-02's detailed plan. It either drops `[r]` from §3.3 or has the summarizer
-  record that a function takes `self`, and adds a requirement case with a typed parameter after `self`.
+- **Resolution**: the summarizer records `implicitSelf`, and R4 aligns the receiver by it (design §3.1,
+  §3.3 R4). Neither uniform rule is right: run through the prototype with binding on, not prepending
+  binds `C.id(C, "s")` and `C:id2("s")` wrongly, and prepending binds `C:id("s")` and `C.id(C, "s")`
+  wrongly (plan probe `P09`, `~/.cache/claude-scratch/type-25-02/out/plan/fixtures.txt`). Arguments are read
+  only by R5, so the field, the alignment and requirements case 8b are TYPE-25-03's; TYPE-25-02 evaluates
+  no argument.
 
 ### Gap 2.6: A hole read under a non-empty environment
 Cells are per term entry (design §3.3, Cells), but `eval(t, env)` takes an environment. §3.3 does not say
 whether a hole evaluated under a non-empty `env` (a function body reached through a call that bound a
 generic) reads the entry's cell, which was computed under the empty environment, or is evaluated
 again. DR-04's probe evaluated it again, with a recursion guard of depth 48.
-- **Resolved by**: TYPE-25-02's detailed plan, with TYPE-25-03, which owns the bindings.
+- **Resolution**: evaluated again, as the prototype did (design §3.3 Cells). In TYPE-25-02 a non-empty
+  environment comes only from a class's type arguments. The guard never stops on the corpus (DR-04, rerun
+  without R5 binding); plan probe `P08`, a generic class's method that calls itself through a `Box<T>`
+  local, stops at it 4 times and links to the empty value. TYPE-25-03's bindings add environments; it
+  keeps this rule unless its own tests show a cell read is equivalent.
 
 ### Gap 2.7: A value-carrying atom captures an early empty value
 `Class(n, args)` and `Node(ref, env)` carry values. A pass that evaluates them before their argument's
@@ -128,8 +136,14 @@ cell is filled stores an atom holding the empty value, and cells only grow, so t
 it made fallo's `lua/fallo/init.lua` depend on cell order (`Class(Result, args)` with an empty argument,
 in a single-file SCC), and requirements case 10b's `ga`/`gb` fixture (R5 binding `T` to an empty value)
 differ under all 4 cell orders. It is deterministic, as design §3.3 requires.
-- **Resolved by**: TYPE-25-02's detailed plan for `Class(n, args)`; TYPE-25-03 for R5's environments.
-  If the plans find no rule-level fix, it is the lattice redesign that design §9 defers.
+- **Resolution for `Class(n, args)` (TYPE-25-02)**: no atom can capture an empty value without R5. A
+  `ClassRef`'s arguments are type terms (`LuaSummaryTypeReader` emits no hole, `VarRef` or `Require`), and
+  each evaluates to a non-empty value: an unbound `Generic` is `Unknown("generic")`, a class environment
+  binds only a `Class` atom's non-empty arguments, and an alias cycle, which the prototype evaluated to the
+  empty value (`C:Box<{}>`, plan probe `P07`), is `Unknown("alias-cycle")` (design §3.3 R6). fallo's
+  empty argument is `E` of `Result.err(err)` (`lua/fallo/init.lua:116-120`), bound by the prototype's R5.
+- **Owner of the rest**: TYPE-25-03, whose binder is the only source left. If its plan finds no
+  rule-level fix, it is the lattice redesign that design §9 defers.
 
 ### Gap 2.8: Summary gaps in TYPE-25-01
 DR-09's samples traced two misses to how LuaCATS comments are read, not to the linker. Both are
@@ -357,6 +371,19 @@ coverage is 0.89 or more. **Fail:** go back to design §3.3 before TYPE-25-02 is
   | kristal coverage | 2752 / 3683 = 0.747 | 3297 / 3683 = 0.895 |
   | Whole corpus coverage | 17422 / 23042 = 0.756 | 20633 / 23040 = **0.896** (DR-06: 0.864) |
   | Passes, capped SCCs, overflows, off-edge reads | at most 9; 0; 0; 0 | at most 9; 0; 0; 0 |
+
+- **Rerun without R5 binding.** TYPE-25-02 binds no generic (R5 is TYPE-25-03's), so its plan reran the
+  prototype with binding off (`ProbeMode.noBind`) over the same 35 members, at `d2b348e1` on the libvirt
+  builder (`test --rerun --no-build-cache --tests ...Type25LinkProbeTest.testM*`, the probe returning before
+  the DR-09 counterfactuals). One fresh service linked every file in URL order and another in reverse URL
+  order. Output: `out/plan/members.jsonl`; probe source: `planprobe/`.
+
+  | Measure | Binding off |
+  |---|---|
+  | Most passes in any SCC; capped SCCs; overflows; off-edge reads | 9; 0; 0; 0 |
+  | Files whose rendering differs between URL and reverse URL order | 0 of 2026 |
+  | Hole-guard stops (design §3.3 Cells), binding off and on | 0 and 0 |
+  | Largest link (ms) | telescope 1478, blinkcmp 1440, differ 1231, gitsigns 1176, kong 704 |
 
 - **Verdict.** Pass. druid's link is at most 9.9% of its cold build, and its coverage is 0.933. Two
   results fall outside the gate. Neovim members link SCCs of about 200 files, mostly through `pg:vim`
