@@ -78,8 +78,7 @@ All new code is in `net.internetisalie.lunar.lang.psi.types.link`, except the in
 | Class | Kind | Key signatures | Story |
 |---|---|---|---|
 | `LuaSymType` | sealed class | variants in §3.1 | TYPE-25-01 |
-| `LuaSymTable`, `LuaSymFunction`, `LuaSymParam`, `LuaSummaryPatch`, `LuaSummaryLocations` | data classes | §3.1 | TYPE-25-01 |
-| `LuaFileSummary` | data class | §3.1 | TYPE-25-01 |
+| `LuaSymTable`, `LuaSymFunction`, `LuaSummaryPatch`, `LuaSummaryLocations`, `LuaFileSummary` | plain classes (a data class over identity-equal terms would compare by identity anyway); `LuaSymParam` is a data class | §3.1 | TYPE-25-01 |
 | `LuaDeclPaths` | internal object | `fun declarationsOf(file: LuaFile): List<Pair<String, PsiElement>>`; `fun pathOf(decl: PsiElement): String?`; `fun find(file: LuaFile, path: String): PsiElement?` (§3.1) | TYPE-25-01 |
 | `LuaSummarizer` | internal class, one per file | `fun summarize(file: LuaFile): LuaFileSummary` | TYPE-25-01 |
 | `LuaSummaryTypeReader` | internal object | `fun read(type: LuaCatsType, scope: LuaSummaryTypeScope): LuaSymType` | TYPE-25-01 |
@@ -133,7 +132,7 @@ part its digest covers.
 | `Generic(name)` | a `@generic` or class type parameter in scope |
 | `Union(members)` | a union, members in source order |
 | `Require(module)` | hole: the export of module `module` |
-| `Global(name)` | hole: the global `name`; it occurs only where this file does not declare `name` |
+| `Global(name)` | hole: the global `name`; it occurs only where this file does not declare `name`, except as the root of a patch, which stays a `Global` even where the file declares the name later, so the key `pg:<name>` can be built from it |
 | `Field(base, name)` | hole: field `name` of `base` |
 | `Index(base)` | hole: a non-constant index of `base` |
 | `Call(callee, args, slot)` | hole: return slot `slot` of calling `callee` with `args` |
@@ -159,7 +158,7 @@ sorted by path; the walk's registration order shows only in each path's `#n`.
 `LuaSummaryPatch(root: LuaSymType, path: List<String>, value: LuaSymType)` is a write into a table this
 file does not own (rule I12).
 `LuaSummaryLocations(tables: IntArray, functions: IntArray)` holds the start offset of each table and
-function by local id. It is the only place a summary holds an offset.
+function by local id: a table's constructor (or the call that makes it, or the comment that names its class), a function's declaration or function expression (its `function` keyword for an expression), a function type's `fun`, and -1 for a class part made by a write. It is the only place a summary holds an offset.
 
 **Declaration paths.** `LuaDeclPaths.declarationsOf(file)` enumerates, in source order: every
 `LuaLocalVarDecl` name and `LuaLocalFuncDecl` whose nearest enclosing function body is none (the chunk,
@@ -233,8 +232,22 @@ hosting below. In that pass it:
   A comment above a file's first statement is a direct child of the file (measured by a probe: the
   default left binder leaves it outside the root block); the note at `LuaFile.kt:42` that a file's
   children are blocks and whitespace only holds for a file that opens with code;
-- registers each I13 path on entering the declaring element, before evaluating its value, and binds
-  the value when it is evaluated.
+- registers each I13 path on entering the declaring element, before evaluating its value, and binds the
+  value when it is evaluated. `LuaDeclPaths.declarationsOf(file)` is this same walk, returning its
+  registrations (path and element) without building the summary, so a summary's `declarations` and `pathOf` /
+  `find` cannot disagree about which declarations exist or how they are numbered. A separate enumeration pass
+  was measured (DR-10 round 3) at a third of the index time and is not used inside the indexer.
+
+**Malformed code.** A half-typed file is summarized, not rejected. The generated getters that return a required
+child (`getFuncName`, `getNameRef` of an `AttName`, `getExprList` of an assignment, and the like) are
+`@NotNull`, and log an error when the child is missing, which an indexer must never do. So the summarizer, and
+`LuaDeclPaths` with it, read PSI only through the null-answering accessors of `LuaSummaryPsi`, and skip what they cannot
+read. A parse error therefore degrades only the innermost unit that holds it: a field whose value is missing
+reads as `Unknown("opaque")`, an operand that is missing reads as `Unknown("opaque")`, a statement inside a
+function body that cannot be read is skipped and its neighbours are not, and only a `DummyBlock` is skipped
+whole (its comments are still collected). The parser decides how much structure survives: an error in a place
+the grammar does not recover (a table field with no value, for one) leaves the rest of the file as loose tokens,
+and nothing after it can be summarized. A file's summary is a function of its PSI, whatever the PSI is.
 
 **Comment hosting.** Each site hosts comments exactly as the engine's site does, through the same
 `LuaCatsHosting` function:
@@ -259,19 +272,19 @@ Rules, each one an engine behaviour the summary must keep:
 | I2 | `local x = e`, `x = e`, `function x()`, Lua 5.5 `global x = e` and `global function x()` (`LuaGlobalVarDecl`, `LuaGlobalFuncDecl`) | the variable's cell gets `e`; the 5.5 forms always make a `globals` entry; a variable stays a `VarRef` in every expression that reads it (it is never folded into its value). A free name not declared in the file becomes `Global(name)` on read and a `globals` entry on write |
 | I3 | `{ k = v, ... }` | a `LuaSymTable` with those fields; positional values join `indexValue` |
 | I4 | `---@class C: A, B<T>` with `@field`s, hosted or bare | the annotated table (or a new table inheriting the host's non-table value) gets `className = C`, bases `ClassRef(A)`, `ClassRef(B, [T])`, fields from `LuaCatsDeclarations.fieldMembers`; listed in `classParts[C]` |
-| I5 | `function C:m`, `function C.f`, `C.x = v`, `self.x = v` in a method of C | the field joins C's table when C names an in-file table. When `C` is not declared in the file, the write is a class part **only if** the file has a `---@class` tag whose `LuaCatsDeclarations.classHeadName` is `C`: then a `methodPart` table for class C, listed in `classParts[C]`. Otherwise it is a `pg:C` patch (I12). Whether `C` is declared is decided at the write, during the walk: `C` is declared when a local `C` is in scope or `C`'s variable has a table value written before the write. The `@class` test reads only the file's own text, and is decided after the walk from the heads it collected |
-| I6 | `X:extend()`, `:derive()`, `:inherit()`, `:new_class()`, `:subclass()`; `Class(Base)`, `class("Name", Base)`, `subClass(Base)`; `setmetatable(t, mt)` | a table inheriting `X`, the first non-string argument, or `Field(mt, "__index")`; `nameFromBase` points at that base |
+| I5 | `function C:m`, `function C.f`, `C.x = v`, `self.x = v` in a method of C | the field joins C's table when C names an in-file table. When `C` is not declared in the file, the write is a class part **only if** the file has a `---@class` tag whose `LuaCatsDeclarations.classHeadName` is `C`: then a `methodPart` table for class C, listed in `classParts[C]`. Otherwise it is a `pg:C` patch (I12). Whether `C` is declared is decided at the write, during the walk: `C` is declared when a local `C` is in scope or `C`'s variable has a table value written before the write. The `@class` test reads only the file's own text, and is decided after the walk from the heads it collected. Every direct member write rooted at `C` is deferred this way, whatever form it takes (`function C:m`, `C.x = v`, `self.x = v`); a deeper write such as `C.a.b = v` is always a `pg:C` patch, and the patches that were not class parts are added after the walk, in walk order |
+| I6 | `X:extend()`, `:derive()`, `:inherit()`, `:new_class()`, `:subclass()`; `Class(Base)`, `class("Name", Base)`, `subClass(Base)`; `setmetatable(t, mt)` | a table inheriting `X`, the first non-string, non-constructor argument, or `Field(mt, "__index")`; `nameFromBase` points at that base. A table-constructor argument (`Class{ ... }`, `class("N", Base, { ... })`) holds the class's members and is the class table itself, walked like any table, so its methods and writes appear; every non-string argument is walked in source order, and the first one that is not a table constructor is the base |
 | I7 | `p.k = v` where `p` is declared `---@param p C` or `---@type C` | attached to class C as a `methodPart` **only if** `v` is a function definition, or `p` is `self` inside a method of C. Otherwise it is a `pc:C` patch (I12), seen only through reads rooted at a `C`-typed variable, never as a class member (Risk 1.3) |
 | I8 | `---@type T`, `---@return T`, `---@param p T`, `---@alias N T` | `LuaSummaryTypeReader.read` of the tag's `LuaCatsType`: a declared type replaces the inferred one, as the engine's declaration wins |
 | I9 | `---@generic T`, `---@class Box<T>` | the names are in scope for I8, read as `Generic(T)` |
 | I10 | `require("m")` with a string literal; `require(e)` otherwise | `Require("m")`; `Unknown("dynamic-require")` |
 | I11 | a field write into an opaque call result held by a local (`local o = f(); o.x = 1`) | the local becomes a table inheriting the call, as DR-02 did |
-| I12 | a write the file cannot attach to an own table or class part | a `LuaSummaryPatch(root, path, value)`: the target's root (a `Require`, a `Global`, or a `---@type`/`---@param` class variable, read through single-hole `VarRef`s as in R7) and the field names from it; `require("m").k.j = v` has root `Require("m")` and path `[k, j]`. A write with any other root, or a non-constant key, is dropped |
-| I13 | each entry of `LuaDeclPaths.declarationsOf(file)` | `declarations[path]` = the declared variable's `VarRef`, the function's `FunctionRef`, or the assigned value. The walk registers paths in `declarationsOf`'s order, so it computes them without calling it |
+| I12 | a write the file cannot attach to an own table or class part | a `LuaSummaryPatch(root, path, value)`: the target's root (a `Require`, a `Global`, or a `---@type`/`---@param` class variable, read through single-hole `VarRef`s as in R7) and the field names from it; `require("m").k.j = v` has root `Require("m")` and path `[k, j]`, and `p.a.k = v` through `---@param p C` has root `p` and path `[a, k]`, filed under `pc:C`. A global the file itself assigns is still a `Global` root: `Foo = require("a"); Foo.x = 1` is a `pg:Foo` patch, exactly as when the two lines are in different files (requirements case 4b). A write with any other root, or a non-constant key, is dropped |
+| I13 | each entry of `LuaDeclPaths.declarationsOf(file)` | `declarations[path]` = the declared variable's `VarRef`, the function's `FunctionRef`, or the assigned value. The walk registers each path as it enters the declaration, in walk order, which is source order except where a class call's arguments are walked (also source order), and `declarationsOf` returns the walk's registrations |
 
 `LuaSummaryTypeReader` covers every `LuaCatsType` form `TypeParser.parse` handles: names, unions,
 `T[]`, `table<K, V>`, `{ k: T }` table literals, `fun(...): R`, parameterized names, and string-literal
-captures. `self` in a tag of a method of class C reads as `ClassRef(C)`. Arrays and dictionaries become anonymous tables with `indexValue`; table literals become
+captures. `self` in a tag of a method of class C reads as `ClassRef(C)`, and so does `---@return self` of such a method (`function C:m`); where the receiver has no single class name (`function a.b:m()`), `---@return self` reads as the receiver term. Arrays and dictionaries become anonymous tables with `indexValue`; table literals become
 tables; `fun(...)` becomes a `LuaSymFunction` with `declaredSignature = true`.
 
 ### 3.3 The linker's values and rules
@@ -381,7 +394,7 @@ The graph is defined over **every** file with a summary in `GlobalSearchScope.al
 library and definition-library files are linked like project files. A query links only the part
 reachable from its file, and that part's SCCs are the graph's SCCs.
 
-**Keys.** For each file, `LuaSummaryIndex` emits `#` → `LuaSummaryEntry.Summary(summary)`, and
+**Keys.** For each file, `LuaSummaryIndex` emits `#` → `LuaSummaryEntry.Summary(summary)` (`Owner` instead when the walk overflowed the indexing thread's stack, which is logged: that outcome depends on the stack size, and the file then has no summary), and
 `LuaSummaryEntry.Owner` under:
 - `g:<name>` for each `globals` key; `c:<name>` for each `classParts` and `aliases` key;
 - for each patch, by the root of its target: `p:<module>` for `Require(module)`, `pg:<name>` for

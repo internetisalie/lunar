@@ -308,84 +308,6 @@ class LuaTypesVisitor : LuaRecursiveVisitor() {
         return result
     }
 
-    private fun getAllCatsComments(o: PsiElement): List<LuaCatsComment> {
-        val result = mutableListOf<LuaCatsComment>()
-        var current: PsiElement? = o.prevSibling
-        while (current != null) {
-            val typeStr = current.node.elementType.toString()
-            val isCats = current is LuaCatsComment || typeStr.contains("LUACATS") || typeStr.contains("COMMENT")
-            if (isCats) {
-                val comment =
-                    if (current is LuaCatsComment) {
-                        current
-                    } else {
-                        PsiTreeUtil.findChildOfType(
-                            current,
-                            LuaCatsComment::class.java,
-                        )
-                    }
-                if (comment != null) result.add(comment)
-            } else if (current is PsiWhiteSpace || current is PsiComment) {
-                // Skip
-            } else {
-                break
-            }
-            current = current.prevSibling
-        }
-        return result.reversed()
-    }
-
-    /**
-     * BUG-427: the comments belonging to a function EXPRESSION, which owns none of its own.
-     *
-     * `---@param n number` above `count = function(n) end` is a sibling of the *assignment*, not of
-     * the function, so [getAllCatsComments]' prev-sibling walk starts inside the statement and finds
-     * nothing. The declaration form `function count(n) end` never had this problem, which is why
-     * only the assignment form resolved with `fun(n: unknown)`.
-     *
-     * Restricted to a lone right-hand side. With several expressions there is no way to tell which
-     * one a `@param` was written for, and guessing the first would attach a contract to code nobody
-     * annotated.
-     */
-    private fun enclosingStatementCats(element: PsiElement): List<LuaCatsComment> {
-        var statement: PsiElement? = element.parent
-        while (statement != null && statement !is LuaAssignmentStatement && statement !is LuaLocalVarDecl) {
-            if (statement is LuaBlock || statement is PsiFile) return emptyList()
-            statement = statement.parent
-        }
-        val expressions =
-            when (statement) {
-                is LuaAssignmentStatement -> statement.exprList.exprList
-                is LuaLocalVarDecl -> statement.exprList?.exprList ?: emptyList()
-                else -> return emptyList()
-            }
-        val sole = expressions.singleOrNull() ?: return emptyList()
-        if (!PsiTreeUtil.isAncestor(sole, element, false)) return emptyList()
-        return statementCats(statement)
-    }
-
-    /**
-     * The LuaCATS comments attached to a statement.
-     *
-     * `LuaLocalVarDecl` is a [LuaCommentOwner] and answers directly. `LuaAssignmentStatement` is
-     * **not** — it is a bare `LuaStatement` — and its comment is frequently a sibling of an
-     * *ancestor* rather than of the statement itself, so a flat prev-sibling walk finds nothing.
-     * Climbing is what `LuaPsiImplUtil.getCatsComment` does for comment owners, with the same
-     * ownership rule reproduced here: stop as soon as something else sits before us, because a
-     * comment above *that* belongs to it.
-     */
-    private fun statementCats(statement: PsiElement): List<LuaCatsComment> {
-        (statement as? LuaCommentOwner)?.catsComment?.let { return listOf(it) }
-        var current: PsiElement? = statement
-        while (current != null && current !is PsiFile) {
-            val found = getAllCatsComments(current)
-            if (found.isNotEmpty()) return found
-            if (current.prevSibling != null) return emptyList()
-            current = current.parent
-        }
-        return emptyList()
-    }
-
     override fun visitFile(file: PsiFile) {
         if (rootReturnNodes.isEmpty()) {
             repeat(8) { rootReturnNodes.add(graph.variable(file)) }
@@ -478,7 +400,8 @@ class LuaTypesVisitor : LuaRecursiveVisitor() {
 
     /** BUG-99: the `---@cast` tags written above [anchor] take effect before it is visited. */
     private fun applyCasts(anchor: PsiElement) {
-        getAllCatsComments(anchor)
+        LuaCatsHosting
+            .getAllCatsComments(anchor)
             .flatMap { it.castTagList }
             .forEach { castBinder.apply(it, scope) }
     }
@@ -1316,7 +1239,7 @@ class LuaTypesVisitor : LuaRecursiveVisitor() {
             }
 
         // BUG-557: a statement takes the nearest annotation; `@class` blocks above it only declare.
-        val cat = getAllCatsComments(o).lastOrNull { it.typeTagList.isNotEmpty() || it.classTagList.isNotEmpty() }
+        val cat = LuaCatsHosting.assignmentCats(o)
         val target = varNodes.firstOrNull()
         if (cat != null && target != null) {
             LuaTypeGraphBridge.injectTypeAnnotation(cat, o, target, graph, o)
@@ -1593,7 +1516,7 @@ class LuaTypesVisitor : LuaRecursiveVisitor() {
     private fun ambientCatsComments(statement: LuaAssignmentStatement): List<LuaCatsComment> {
         var current: PsiElement? = statement
         while (current != null && current !is PsiFile) {
-            val found = getAllCatsComments(current)
+            val found = LuaCatsHosting.getAllCatsComments(current)
             if (found.isNotEmpty()) return found
             current = current.parent
         }
@@ -1608,9 +1531,7 @@ class LuaTypesVisitor : LuaRecursiveVisitor() {
         parList: LuaParList?,
         funcNode: VariableNode? = null,
     ) {
-        val allCats =
-            (element as? LuaCommentOwner)?.catsComment?.let { listOf(it) }
-                ?: getAllCatsComments(element).ifEmpty { enclosingStatementCats(element) }
+        val allCats = LuaCatsHosting.functionCats(element)
         val returnDescriptors = allCats.flatMap { it.getReturnTagList() }.flatMap { it.returnTypeDescriptorList }
         val returnCount = returnDescriptors.size
         val returnNodes: MutableList<VariableNode> =

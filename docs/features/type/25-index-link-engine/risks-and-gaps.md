@@ -107,7 +107,7 @@ before that story is planned in detail, except DR-11, which is TYPE-25-06's own 
 | DR-07 | Edit stability with classes | Risk 1.4 | TYPE-25-04 | todo |
 | DR-08 | Incremental relink cost with the cutoffs | Risk 1.4 | TYPE-25-04 | todo |
 | DR-09 | What the unions and root-only patches change against the engine | design §3.3 | TYPE-25-02 | todo |
-| DR-10 | Summary index time and size, corpus plus definition libraries | design §3.1 | TYPE-25-01 | done: pass (round 2) |
+| DR-10 | Summary index time and size, corpus plus definition libraries | design §3.1 | TYPE-25-01 | done: pass (round 3) |
 | DR-11 | Parity gate: both engines over the type corpus | TYPE-25-R-05, TYPE-25-R-09 | TYPE-25-06 | todo |
 
 ### DR-01: summary-link spike (formerly TYPE-23)
@@ -362,6 +362,40 @@ before TYPE-25-01 is planned in detail.
 
 - **Verdict, round 2. Pass** on all three conditions, in all three runs: 12.9% of parse against 25%,
   p99 8.3 ms against 10 ms, largest entry 60 KB against 1 MB.
+
+- **Round 3: the real summarizer** (TYPE-25-01 code review, after the declaration-path rewrite). The index no
+  longer ran the round-2 walk: `LuaSummarizer.summarize` first called `LuaDeclPaths.declarationsOf`, a recursive
+  pass over every PSI node, before the evaluating walk. Round 1 had measured exactly that pass at 28% of index
+  time. The method is round 2's, applied to the code on the branch: for each of the same 2448 files (the corpus
+  files of 35 members and the 422 library files, each timed once), build a non-physical PSI, time a full tree
+  walk as parse, then time `LuaSummarizer().summarize` plus `LuaFileSummaryExternalizer.save` into a byte
+  array, twice, and report the second pass. Builder: libvirt. A throwaway test,
+  `Type25RealIndexCostProbeTest` (not committed), run as
+  `~/.cache/claude-scratch/lunar/bin/builder-run libvirt "test --rerun --no-build-cache --tests *Type25RealIndexCostProbe*"`;
+  it writes `files.tsv`, one row per file. Aggregation `bin/dr10r3agg.py`; raw output
+  `~/.cache/claude-scratch/type-25-01/out/{before-fix,fix1,fold}-run*/files.tsv`, probe source beside them.
+  Three states of the code were measured:
+
+  | State | Index / parse | p50 | p99 | max | files over 10 ms |
+  |---|---|---|---|---|---|
+  | A. two passes, as reviewed | 24.1% | 0.73 ms | **13.87 ms** | **865 ms** (omniinv `Omni/DestroyRules.lua`, 457 lines; `Omni/Data.lua` 489 ms) | 51 |
+  | B. A with the `tablesOf` blow-up fixed | 18.1% | 0.61 ms | **11.83 ms** | 44.5 ms | 40 |
+  | C. one walk, `declarationsOf` returns the walk's registrations (shipped) | 12.4% to 13.0% | 0.56 to 0.58 ms | **8.38 to 8.94 ms** | 27.6 to 69.5 ms | 18 to 21 |
+
+  Row C is runs 1 to 3 (index 2921, 2690 and 2818 ms against 22409, 21745 and 21693 ms of parse). Bytes per
+  entry, unchanged by the fold: p50 796, p99 13518, max 60412; every entry written.
+- **What the measurement found.** Two things, neither visible to a test. First, `TableSearch` in
+  `LuaSummaryWrites` revisited the same `Field` terms through fresh sub-searches, so a file that repeats
+  `Db = Db or {}` and `Db.global = Db.global or {}` dozens of times took exponential time; the prototype's
+  shared identity set had been dropped in the port. Fixed with an identity set of visited terms
+  (`testRepeatedGlobalDefaultsAreSummarizedInBoundedTime`). Second, with that fixed, the separate declaration
+  pass was a third of the remaining index time (32.6% in state B) and p99 was still 11.8 ms, over the 10 ms limit.
+  The two-pass design therefore does not stand: the walk registers each I13 path as it enters the declaration
+  and `declarationsOf` runs that same walk, so the two cannot disagree (design §3.2).
+- **Verdict, round 3. Pass** on all three conditions for the shipped code, in all three runs: 12.4% to 13.0% of
+  parse against 25%, p99 8.38 to 8.94 ms against 10 ms, largest entry 60 KB against 1 MB. The largest
+  single-file time varies between runs (27.6, 35.5 and 69.5 ms for the 2808-line to 11337-line files that top
+  every run), as in round 2 (22.3 to 29.9 ms).
 
 ### DR-11: parity gate
 Owner TYPE-25-06, run as that feature's first step, with the switch on and off at the same commit: the

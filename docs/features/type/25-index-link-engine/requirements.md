@@ -2,7 +2,7 @@
 id: "TYPE-25"
 title: "25: Index-Then-Link Type Engine"
 type: "feature"
-status: "todo"
+status: "in_progress"
 priority: "high"
 parent_id: "TYPE"
 folders:

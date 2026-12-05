@@ -701,6 +701,7 @@
     <fileBasedIndex implementation="net.internetisalie.lunar.lang.indexing.LuaFileBindingsIndex"/>
     <fileBasedIndex implementation="net.internetisalie.lunar.lang.indexing.LuaDescriptionIndex"/>
     <fileBasedIndex implementation="net.internetisalie.lunar.lang.indexing.LuaCatsTypeNameIndex"/>
+    <fileBasedIndex implementation="net.internetisalie.lunar.lang.indexing.LuaSummaryIndex"/>
     <fileBasedIndex implementation="net.internetisalie.lunar.lang.indexing.LuaMemberFieldIndex"/>
     <fileBasedIndex implementation="net.internetisalie.lunar.lang.indexing.LuaGlobalAssignmentIndex"/>
     <!-- COMP-09 receiver-keyed member enumeration. Complete and tested; the completion consumer is

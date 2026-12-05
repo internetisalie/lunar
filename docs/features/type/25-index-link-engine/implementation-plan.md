@@ -21,6 +21,7 @@ planned in detail only after that DR has run**; each story below says which.
 - **Scope:** the `LuaSymType` model, `LuaDeclPaths`, `LuaSummarizer` (rules I1 to I13, canonical form), `LuaSummaryTypeReader`, the externalizer with `digestOf`, and `LuaSummaryIndex` with its owner keys (design §3.1, §3.2, §3.4 Keys).
 - **Size:** M. **Depends on:** nothing.
 - **DRs before its detailed plan:** DR-06 (passed), DR-10 (passed in round 2); see [risks-and-gaps](risks-and-gaps.md).
+- **Status:** done. Phases 1 to 4 landed; nothing reads the index yet (TYPE-25-02 does).
 
 #### Detailed plan
 New code is in `net.internetisalie.lunar.lang.psi.types.link` (a new package under the existing
@@ -157,7 +158,7 @@ with cases 1 and 2, passes. The switch, the linker and every consumer are untouc
 - **DRs before its detailed plan:** DR-07, DR-08.
 
 ### TYPE-25-05: Linked lookups behind the switch
-- **Scope:** the switch `lunar.types.linkedEngine` and, behind it, `LuaLinkedTypes`, `LuaLinkedTypeConverter`, `refresh()` before the snapshot `CachedValue`, the snapshot dependency under the switch, and the consumers' cross-file reads (design §3.7, §4.1); settles Gap 2.2 and Gap 2.4.
+- **Scope:** the switch `lunar.types.linkedEngine` and, behind it, `LuaLinkedTypes`, `LuaLinkedTypeConverter`, `refresh()` before the snapshot `CachedValue`, the snapshot dependency under the switch, and the consumers' cross-file reads (design §3.7, §4.1); settles Gap 2.2 and Gap 2.4. `LuaDeclPaths.pathOf`/`find` run a whole walk per call and `declarationsOf` does not catch `StackOverflowError` as the indexer does: cache per file stamp, check the summary's stamp before trusting a path (DR-03), and guard deep files.
 - **Size:** L. **Depends on:** TYPE-25-02, TYPE-25-04.
 - **DRs before its detailed plan:** none of its own; DR-08 (TYPE-25-04) must have passed.
 
