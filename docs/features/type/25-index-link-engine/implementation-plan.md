@@ -146,6 +146,7 @@ with cases 1 and 2, passes. The switch, the linker and every consumer are untouc
 - **Scope:** the project-wide file graph, SCCs, the deterministic per-SCC fixpoint over named atoms, `LuaLinkMeter`, and `LuaLinkService` queries, relinking in full per query, with an opt-in export-coverage sweep (design §3.3, §3.4).
 - **Size:** L. **Depends on:** TYPE-25-01.
 - **DRs before its detailed plan:** DR-04, DR-05 and DR-09, all passed.
+- **Status:** done. Phases 1 to 4 landed; nothing calls the linker yet (TYPE-25-05 does).
 
 #### Detailed plan
 New code is in `net.internetisalie.lunar.lang.psi.types.link`. Tests go in
@@ -160,7 +161,8 @@ in `~/.cache/claude-scratch/type-25-02/planprobe/Type25LinkProto.kt`; each task 
 function it ports. A value marked † was executed: the plan probe ran the fixture through that prototype
 with R5 binding off, as this story has none (`Type25PlanProbeTest`, libvirt builder, `d2b348e1`; output
 `~/.cache/claude-scratch/type-25-02/out/plan/fixtures.txt`, cited by its line prefix, `P01` to `P16`). A
-value marked ‡ is confirmed test-first.
+value marked ‡ had no prototype run; it was confirmed by executing the production test, and the test
+proved by the mutations its row names, each turning it red.
 
 **Where production differs from the prototype.**
 
@@ -211,7 +213,11 @@ stays with DR-08.
   cells to its members, and for any other file logs the off-edge read and answers the empty value.
   `summaryOf(file)` is how the rules read another file's summary (class parts, alias owners, patch roots):
   it answers `LuaLinkFiles.summary` for a file linked or in the linking SCC, and for any other file logs
-  the off-edge read and answers null. Only `LuaLinkGraph` reads `LuaLinkFiles.summary` directly.
+  the off-edge read and answers null. `LuaLinkGraph`, the session's lookup of its root file, R1's module
+  summary and a node's file (`fileOf`, through `LuaLinkFiles.byId`) read `LuaLinkFiles` directly. The
+  off-edge check stays sound: R1's value is the module's export, read through `cells.export`, which logs
+  an off-edge module; and a `Node` atom is made only by evaluating a term in a file that is linked or in
+  the linking SCC, so a node's file always is too.
 - `LuaSccLinker.kt`: `fun link(scc: LuaLinkScc, inputs: LuaLinkInputs): LuaLinkedScc` (`linkScc`):
   `checkCanceled`, then one pass setting each cell to `old ∪ compute(cell)`; repeat until a pass changes
   nothing or `MAX_PASSES = 64`, then add `Unknown("link-cap")` to every cell the last pass changed.
@@ -265,9 +271,13 @@ selected file's export in URL order and another in reverse URL order. **Gates:**
 the same in both; no SCC is capped; nothing is logged as an error. **Reported** in
 `build/link-sweep/sweep.jsonl`: files, SCCs, largest SCC, most passes, link time, and coverage. Coverage
 is DR-02's comparison, kinds at depth 2 over the paths `R`, `R.f`, `R.f()` and `G:name`: the linked side
-walks `LuaLinkReader`; the engine side, in its own read action per file, is `LuaTypesSnapshot.forFile(file)`'s
+walks `LuaLinkReader` (`R` from the export, `R.f()` as `call` over the value's function atoms, `G:name` as the session's R2 value of each global the file's summary declares); the engine side, in its own read action per file, is `LuaTypesSnapshot.forFile(file)`'s
 `graphTypeToLuaType(getFileReturnType())` and, per `declaredGlobalNames()` (a `@TestOnly` member of
-`LuaTypesSnapshot`, reached by a cast as `TypeGolden.kt` does), `getGlobalType`.
+`LuaTypesSnapshot`, reached by a cast as `TypeGolden.kt` does), `getGlobalType`. The two sides are not symmetric, so the figure can be biased either way: the engine side calls only
+the first function of a union, and its `G:name` is this file's own `getGlobalType`, not a join over
+every owner. Coverage is reported, not gated. The link statistics (`linkedFiles`, `sccs`,
+`largestScc`, `maxPasses`) are a copy taken when the export pass ends, so they count only the export
+closure that `linkMs` times, not the owners that the coverage walk's `session.global` links later.
 The figure is engine-known paths whose kinds match over engine-known paths, per member and in total. It is
 reported, not gated: R5 is TYPE-25-03's, so coverage below DR-02's is expected here, and the engine's
 module type is the file's return type rather than DR-02's private `getModuleType`.
@@ -284,7 +294,8 @@ output; files are named as in the requirements case, or as given.
 | `testCase6ClassMembers` | case 6's `shape.lua` and `square.lua`, as in the probe's `testP04Case6` (`~/.cache/claude-scratch/type-25-02/planprobe/`) | `linkedClass("Square")` has members `area, id, me, name, side`; `id` is `{number}`, `name` is `{F0()->D[{string}]I[{string}]}`, `reader.call(me, 0)` is `{C:Square}` † `P04` | plain union over bases: `id` is `{number\|?field-of-table}` † `P04 plain`; no base inheritance: no `id` or `name` |
 | `testCase7StringMethods` | case 7 | `{number}` † `P15` (no off-edge read) | case 7's: dropping the `c:string` want gives `{}` † `P15 dropString`, and 8 off-edge reads are logged |
 | `testJoinKeepsOwnUnknown` | `l.lua` = `---@class L` / `local L = {}` / `function L:init(opts)` / `self.items = opts.items` / `self.items = {}` / `end` / `return L` | member `items` is `{T0{}B[]\|?field-of-unknown}` † `P10`: accepted, DR-09 round 2's blinkcmp `provider/list.lua` `R.items` | dropping a known contribution's own `Unknown` atoms gives `{T0{}B[]}` ‡ |
-| `testJoinAllUnknownKept` | `m.lua` = `local T = setmetatable({}, {})` / `return T.k` | `{?field-of-table}` † `P10` | absorbing an all-`Unknown` contribution when no other is known gives `{}` ‡ |
+| `testJoinAllUnknownKept` | `m.lua` = `local T = setmetatable({}, {})` / `return T.k`; `n.lua` = `local B = setmetatable({}, {})` / `local T = B:extend()` / `return T.k` | both `{?field-of-table}` († `P10` for `m.lua`) | absorbing an all-`Unknown` contribution when no other is known gives `n.lua` `{}`. `m.lua` alone cannot go red: `T` is the `Call` of the library's `setmetatable`, whose declared `table` return answers `field-of-table` with no join; `n.lua` reaches it through `extend`'s base, one all-`Unknown` contribution |
+| `testInheritanceCycleTerminates` | `self.lua` = `local M = {}` / `M.hit = 1` / `setmetatable(M, { __index = M })` / `local o = {}` / `setmetatable(o, { __index = M })` / `local p = o` / `return { a = o.hit, b = p.hit, miss = o.miss }`; `classes.lua` = `---@class A : B` / `local A = {}` / `A.a = 1` / `---@class B : A` / `local B = {}` / `B.b = "s"` / `---@type A` / `local x = A` / `local y = x` / `return { a = x.b, b = y.b, miss = x.miss }` | `self.lua` `{T0{a={number};b={number};miss={};}B[]}`; `classes.lua` `{T0{a={string};b={string};miss={};}B[]}` ‡. The statement form of `setmetatable` adds the base; the expression form is the library's declared `table` return and never reaches R3. The second read goes through another local, as one term read twice is one hole | no early return on a lookup already on the stack: `StackOverflowError` ‡; no `finally` pop: `b={}` in `self.lua` ‡ |
 | `testAliasCycle` | `al.lua` = `---@alias A B` / `---@alias B A` / `---@class Box<T>` / `local Box = {}` / `---@type Box<A>` / `local x = Box` / `return x` | `{C:Box<{?alias-cycle}>}` † `P07 unknown` | the empty value from the visited set gives `{C:Box<{}>}` † `P07 empty` |
 | `testHoleGuard` | `box.lua` = `---@class Box<T>` / `local Box = {}` / `function Box:get()` / `---@type Box<T>` / `local b = self` / `return b:get()` / `end` / `---@type Box<string>` / `local s = Box` / `return s:get()` | `{}` † `P08` (the guard stops 4 times) | no guard: `StackOverflowError` ‡; the member stack cannot stop it, as `member` has returned before R4 evaluates the return again |
 | `testPassCap` | `fwd.lua` = `local t = {}`, then `t.fNN = t.fMM` with `MM = NN + 1` for `NN` = `01` to `69`, `t.f70 = 1`, `return t`; `rev.lua` the same with `MM = NN − 1`, `t.f01 = 1` | `fwd.lua`'s SCC takes 64 passes and is capped: `f01` to `f05` render `{}`, `f06` `{number\|?link-cap}`, the rest `{number}`; `rev.lua` takes 2 passes, uncapped, every field `{number}` † `P06` | not marking the last pass's cells leaves `f06` `{number}` ‡ |

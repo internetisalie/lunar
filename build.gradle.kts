@@ -467,6 +467,17 @@ tasks {
             // MAINT-61: the pair-scan differential over a sweep: `-PwithPairScanDifferential`.
             systemProperty("lunar.pairScan.differential", project.hasProperty("withPairScanDifferential").toString())
         }
+        // TYPE-25-02: the linker's export sweep over the type corpus. Its own opt-in (BUG-418):
+        // `./gradlew test -PwithLinkSweep --tests '*LinkExportSweep*'`.
+        if (!project.hasProperty("withLinkSweep")) {
+            filter {
+                excludeTestsMatching("*LinkExportSweep*")
+                isFailOnNoMatchingTests = false
+            }
+        } else {
+            val linkSweepDir = layout.buildDirectory.dir("link-sweep").get().asFile
+            doFirst { linkSweepDir.deleteRecursively() }
+        }
         // MAINT-65: alone-read findings digests (MAINT-65-02). Opt-in:
         // `./gradlew test -PwithAloneDigest -PaloneDigestBase=<sweep.jsonl> -PaloneDigestChange=<sweep.jsonl> --tests '*LuaAloneDigestTest*'`.
         if (!project.hasProperty("withAloneDigest")) {

@@ -1,0 +1,180 @@
+package net.internetisalie.lunar.lang.psi.types.link
+
+import com.intellij.openapi.roots.ProjectFileIndex
+
+/** A hole under a non-empty environment is evaluated again, at most this deep (Gap 2.6). */
+internal const val HOLE_DEPTH = 48
+
+/**
+ * Design §3.3, Evaluation: maps a summary term to a linked value over the current cells, with rules R1,
+ * R2, R6 and the hole table here, R3 in [members], R4 in [calls] and R7 in [patches].
+ */
+internal class LuaLinkEval(
+    val inputs: LuaLinkInputs,
+) {
+    val members = LuaLinkMembers(this)
+    val calls = LuaLinkCalls(this)
+    val patches = LuaLinkPatches(this)
+    private val aliasStack = HashSet<String>()
+    private var holeDepth = 0
+
+    val cells: LuaLinkCellStore get() = inputs.cells
+
+    /** The value [cell]'s rule gives over the current cells. */
+    fun compute(cell: LuaLinkCell): LuaLinkValue {
+        val file = cell.cells.file
+        val summary = file.summary
+        return when (cell.kind) {
+            LuaLinkCellKind.VAR -> union(summary.vars[cell.index].map { eval(file, it, LuaGenericEnv.EMPTY) })
+            LuaLinkCellKind.EXPORT -> eval(file, summary.export, LuaGenericEnv.EMPTY)
+            LuaLinkCellKind.GLOBAL -> globalValue(cell)
+            LuaLinkCellKind.HOLE -> hole(file, summary.terms[cell.index], LuaGenericEnv.EMPTY)
+            LuaLinkCellKind.PATCH -> eval(file, summary.patches[cell.index].value, LuaGenericEnv.EMPTY)
+        }
+    }
+
+    private fun globalValue(cell: LuaLinkCell): LuaLinkValue {
+        val term =
+            cell.cells.globalNames
+                .getOrNull(cell.index)
+                ?.let { cell.cells.file.summary.globals[it] }
+        return term?.let { eval(cell.cells.file, it, LuaGenericEnv.EMPTY) } ?: LuaLinkValue.EMPTY
+    }
+
+    fun eval(
+        file: LuaLinkFile,
+        term: LuaSymType,
+        env: LuaGenericEnv,
+    ): LuaLinkValue =
+        when (term) {
+            is LuaSymType.Prim -> LuaLinkValue.of(LuaLinkAtom.Prim(term.kind))
+            is LuaSymType.Str -> LuaLinkValue.of(LuaLinkAtom.Prim("string"))
+            is LuaSymType.Unknown -> LuaLinkValue.of(LuaLinkAtom.Unknown(term.reason))
+            is LuaSymType.TableRef -> node(LuaNodeRef(file.fileId, NodeKind.TABLE, term.local), env)
+            is LuaSymType.FunctionRef -> node(LuaNodeRef(file.fileId, NodeKind.FUNCTION, term.local), env)
+            is LuaSymType.VarRef -> cells.variable(file, term.local)
+            is LuaSymType.ClassRef -> classRef(file, term, env)
+            is LuaSymType.Generic -> env[term.name] ?: LuaLinkValue.of(LuaLinkAtom.Unknown("generic"))
+            is LuaSymType.Union -> union(term.members.map { eval(file, it, env) })
+            else -> holeValue(file, term, env)
+        }
+
+    /** A hole under the empty env reads its cell; under any other it is evaluated again. */
+    private fun holeValue(
+        file: LuaLinkFile,
+        term: LuaSymType,
+        env: LuaGenericEnv,
+    ): LuaLinkValue {
+        val entry = if (env.isEmpty()) file.entryOf(term) else null
+        return if (entry != null) cells.hole(file, entry) else hole(file, term, env)
+    }
+
+    /** A hole's rule, guarded at [HOLE_DEPTH] nested evaluations (Gap 2.6). */
+    fun hole(
+        file: LuaLinkFile,
+        term: LuaSymType,
+        env: LuaGenericEnv,
+    ): LuaLinkValue {
+        if (holeDepth > HOLE_DEPTH) return LuaLinkValue.EMPTY
+        holeDepth++
+        try {
+            return when (term) {
+                is LuaSymType.Require -> require(term.module)
+                is LuaSymType.Global -> global(term.name)
+                is LuaSymType.Field -> field(file, term, env)
+                is LuaSymType.Index -> union(eval(file, term.base, env).atoms.map { index(it) })
+                is LuaSymType.Call -> calls.callHole(file, term, env)
+                is LuaSymType.MethodCall -> calls.methodHole(file, term, env)
+                else -> LuaLinkValue.EMPTY
+            }
+        } finally {
+            holeDepth--
+        }
+    }
+
+    /** R3 over each atom of the base, plus the patches whose chain matches (R7). */
+    private fun field(
+        file: LuaLinkFile,
+        term: LuaSymType.Field,
+        env: LuaGenericEnv,
+    ): LuaLinkValue {
+        val viaAtoms = union(eval(file, term.base, env).atoms.map { members.member(it, term.name) })
+        return viaAtoms.union(patches.forField(file, term.base, term.name))
+    }
+
+    /** R1: the module's export cell, or `Unknown("require-external")` when no candidate has a summary. */
+    fun require(module: String): LuaLinkValue {
+        val target = inputs.files.module(module)?.let { inputs.files.summary(it) } ?: return REQUIRE_EXTERNAL
+        return cells.export(target)
+    }
+
+    /** R2: the join of the owners' cells, content owners only when there is one, else library owners. */
+    fun global(name: String): LuaLinkValue {
+        val owners =
+            inputs.files.owners("g:$name").mapNotNull { owner ->
+                cells.summaryOf(owner)?.takeIf { name in it.summary.globals }?.let { owner to it }
+            }
+        if (owners.isEmpty()) return GLOBAL_EXTERNAL
+        val fileIndex = ProjectFileIndex.getInstance(inputs.files.targetProject)
+        val chosen = owners.filter { fileIndex.isInContent(it.first) }.ifEmpty { owners }
+        return LuaLinkJoin.join(chosen.map { cells.global(it.second, name) })
+    }
+
+    /** A table node's `indexValue`; `Unknown("dynamic-index")` for any other atom. */
+    private fun index(atom: LuaLinkAtom): LuaLinkValue {
+        val node = atom as? LuaLinkAtom.Node
+        if (node == null ||
+            node.ref.kind != NodeKind.TABLE
+        ) {
+            return LuaLinkValue.of(LuaLinkAtom.Unknown("dynamic-index"))
+        }
+        val file = fileOf(node.ref) ?: return LuaLinkValue.EMPTY
+        val indexValue =
+            file.summary.tables
+                .getOrNull(node.ref.local)
+                ?.indexValue ?: return LuaLinkValue.EMPTY
+        return eval(file, indexValue, node.env)
+    }
+
+    /** R6, then a `Class` atom: an alias reached again through its own target is `Unknown("alias-cycle")`. */
+    private fun classRef(
+        file: LuaLinkFile,
+        term: LuaSymType.ClassRef,
+        env: LuaGenericEnv,
+    ): LuaLinkValue {
+        val aliasOwners =
+            inputs.files.owners("c:${term.name}").mapNotNull { cells.summaryOf(it) }.filter {
+                term.name in
+                    it.summary.aliases
+            }
+        if (aliasOwners.isEmpty()) {
+            return LuaLinkValue.of(bounded(LuaLinkAtom.Class(term.name, term.args.map { eval(file, it, env) })))
+        }
+        if (!aliasStack.add(term.name)) return LuaLinkValue.of(LuaLinkAtom.Unknown("alias-cycle"))
+        try {
+            return union(
+                aliasOwners.mapNotNull { owner ->
+                    owner.summary.aliases[term.name]?.let { eval(owner, it, LuaGenericEnv.EMPTY) }
+                },
+            )
+        } finally {
+            aliasStack -= term.name
+        }
+    }
+
+    private fun node(
+        ref: LuaNodeRef,
+        env: LuaGenericEnv,
+    ): LuaLinkValue = LuaLinkValue.of(bounded(LuaLinkAtom.Node(ref, env)))
+
+    /** The file of a node; every node comes from a summary this session read. */
+    fun fileOf(ref: LuaNodeRef): LuaLinkFile? = inputs.files.byId(ref.fileId)
+
+    companion object {
+        private val REQUIRE_EXTERNAL = LuaLinkValue.of(LuaLinkAtom.Unknown("require-external"))
+        private val GLOBAL_EXTERNAL = LuaLinkValue.of(LuaLinkAtom.Unknown("global-external"))
+
+        fun union(values: List<LuaLinkValue>): LuaLinkValue =
+            values.fold(LuaLinkValue.EMPTY) { joined, value -> joined.union(value) }
+    }
+}

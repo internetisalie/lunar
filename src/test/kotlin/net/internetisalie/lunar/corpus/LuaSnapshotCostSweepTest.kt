@@ -32,7 +32,6 @@ import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 import org.junit.runners.MethodSorters
 import java.io.File
-import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
 
 /** One read of a file's snapshot errors (MAINT-60 design §2.1): its time, status, findings digest and builds. */
@@ -41,12 +40,6 @@ internal data class Read(
     val status: String,
     val errorDigest: Int,
     val builds: List<LuaSnapshotBuildMeter.BuildRecord>,
-)
-
-/** A selected file of the member being swept, and its PSI in the fixture's temp tree. */
-private data class SweptFile(
-    val path: String,
-    val file: LuaFile,
 )
 
 /** A cold read, and whether the file's snapshot was already built before it (design §3.1 step 4). */
@@ -84,9 +77,7 @@ private data class PassSummary(
 @RunWith(JUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
-    private var savedSourcePath: String = ""
-    private var savedTarget: SavedTarget? = null
-    private var provisioned: List<Path> = emptyList()
+    private var memberFixture: CorpusMemberFixture? = null
 
     private val repoRoot: File get() = File(testDataPath)
     private val outputDir: File get() = File(repoRoot, OUTPUT_DIR).also { it.mkdirs() }
@@ -100,14 +91,14 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
         VfsRootAccess.allowRootAccess(testRootDisposable, File(repoRoot, CorpusManifest.CORPUS_DIR).canonicalPath)
         VfsRootAccess.allowRootAccess(testRootDisposable, LuaDefinitionLibraryFetcher.defaultCacheRoot().toString())
         LuaProjectSettings.getInstance(project).state.enabledDefinitionLibraries = mutableListOf()
-        savedSourcePath = CorpusSourcePath.snapshot(project)
+        memberFixture = CorpusMemberFixture(project, repoRoot)
         if (PAIR_SCAN_ON && !LuaTypePairScanDifferential.enabled) LuaTypePairScanDifferential.start()
     }
 
     override fun tearDown() {
         try {
             LuaSnapshotBuildMeter.sink = null
-            restoreMember()
+            memberFixture?.restoreMember()
         } finally {
             super.tearDown()
         }
@@ -267,11 +258,9 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
         entry: CorpusEntry,
         selected: List<String>,
     ): List<FileResult> {
-        CorpusGuards.assertCorpusFetched(repoRoot, entry)
-        savedTarget = CorpusTarget.pin(project, CorpusTarget.memberTarget(entry))
-        provisioned = CorpusDefinitionLibraries.provision(project, entry, repoRoot)
-        applyModuleRoot(entry)
-        val files = copyRoots(entry, selected)
+        val fixture = requireNotNull(memberFixture)
+        fixture.setUpMember(entry)
+        val files = fixture.copyRoots(myFixture, entry, selected)
         val colds = coldPass(files)
         val edits = editPass(files, colds)
         val rebuilds = if (ORACLE_ON) rebuildPass(entry.name, files, edits) else edits.map { notRead(NOT_RUN) }
@@ -283,7 +272,7 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
     /** MAINT-63 design §2.6: per file, a forced full rebuild and a read of it, for the after-edit oracle. */
     private fun rebuildPass(
         member: String,
-        files: List<SweptFile>,
+        files: List<CorpusMemberFile>,
         edits: List<Read>,
     ): List<Read> =
         files.zip(edits).map { (swept, edit) ->
@@ -304,7 +293,7 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
         WriteCommandAction.runWriteCommandAction(project) { PsiManager.getInstance(project).dropPsiCaches() }
     }
 
-    private fun coldPass(files: List<SweptFile>): List<ColdRead> {
+    private fun coldPass(files: List<CorpusMemberFile>): List<ColdRead> {
         var stopped = false
         return files.map { swept ->
             when {
@@ -327,7 +316,7 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
     }
 
     private fun editPass(
-        files: List<SweptFile>,
+        files: List<CorpusMemberFile>,
         colds: List<ColdRead>,
     ): List<Read> =
         files.zip(colds).map { (swept, cold) ->
@@ -391,42 +380,10 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
 
     private fun notRead(status: String): Read = Read(0, status, 0, emptyList())
 
-    /** As `AuditMemberRun.applyModuleRoot`: module names resolve against the on-disk checkout. */
-    private fun applyModuleRoot(entry: CorpusEntry) {
-        val moduleRoot = entry.moduleRoot ?: return
-        val base = File(CorpusManifest.checkoutDir(repoRoot, entry.name), moduleRoot).canonicalPath
-        LuaProjectSettings.getInstance(project).state.sourcePath = "$base/?.lua;$base/?/init.lua"
-    }
-
-    private fun copyRoots(
-        entry: CorpusEntry,
-        selected: List<String>,
-    ): List<SweptFile> {
-        entry.roots.forEach { root ->
-            myFixture.copyDirectoryToProject("${CorpusManifest.CORPUS_DIR}/${entry.name}/$root", root)
-        }
-        val psiManager = PsiManager.getInstance(project)
-        return selected.map { path ->
-            val copied = myFixture.findFileInTempDir(path) ?: error("${entry.name}/$path was not copied")
-            SweptFile(path, psiManager.findFile(copied) as? LuaFile ?: error("${entry.name}/$path is not a Lua file"))
-        }
-    }
-
     private fun lineCount(
         entry: CorpusEntry,
         path: String,
     ): Int = File(CorpusManifest.checkoutDir(repoRoot, entry.name), path).useLines { it.count() }
-
-    /** `LuaCorpusSweepTest.tearDown`'s order: source path, then libraries, then the target in `finally`. */
-    private fun restoreMember() {
-        try {
-            val restored = CorpusSourcePath.restore(project, savedSourcePath)
-            CorpusDefinitionLibraries.release(project, provisioned)
-            if (restored && provisioned.isEmpty()) CorpusDefinitionLibraries.refreshRoots(project)
-        } finally {
-            savedTarget?.let { CorpusTarget.restore(project, it) }
-        }
-    }
 
     private fun readRows(): List<SweepRow> {
         val sweep = File(outputDir, "sweep.jsonl")

@@ -1,0 +1,341 @@
+package net.internetisalie.lunar.type.link
+
+import com.intellij.openapi.application.runReadAction
+import com.intellij.psi.PsiFile
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkRendering
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkSession
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkValue
+
+/**
+ * TYPE-25-02 phase 2: the linker, through a fresh [LuaLinkSession] per query order, compared by
+ * [LuaLinkRendering] (implementation plan, TYPE-25-02 tests; requirements cases 3, 4, 4b, 6 and 7).
+ */
+class LuaLinkerTest : BasePlatformTestCase() {
+    private val caseThreeExport = "{T0{name={string};other={string};}B[]}"
+
+    private fun add(
+        path: String,
+        text: String,
+    ): PsiFile = myFixture.addFileToProject(path, text)
+
+    private fun lua(vararg lines: String): String = lines.joinToString("\n", postfix = "\n")
+
+    private fun <T> inSession(block: (LuaLinkSession) -> T): T = runReadAction { block(LuaLinkSession(project)) }
+
+    private fun LuaLinkSession.render(value: LuaLinkValue?): String =
+        LuaLinkRendering.render(requireNotNull(value), reader)
+
+    private fun LuaLinkSession.exportOf(file: PsiFile): String = render(export(file.virtualFile))
+
+    private fun addCaseThree(): List<PsiFile> =
+        listOf(
+            add("a.lua", "local b = require(\"b\")\nlocal M = { name = \"a\" }\nM.other = b.name\nreturn M\n"),
+            add("b.lua", "local a = require(\"a\")\nlocal M = { name = \"b\" }\nM.other = a.name\nreturn M\n"),
+        )
+
+    /** Each file's export after querying [order] in one fresh session, keyed by file name. */
+    private fun exportsAfter(
+        order: List<PsiFile>,
+        all: List<PsiFile>,
+    ): Map<String, String> =
+        inSession { session ->
+            order.forEach { session.export(it.virtualFile) }
+            all.associate { it.name to session.exportOf(it) }
+        }
+
+    fun testCase3CycleEitherOrder() {
+        val (a, b) = addCaseThree()
+
+        listOf(listOf(a, b), listOf(b, a)).forEach { order ->
+            assertEquals(
+                mapOf("a.lua" to caseThreeExport, "b.lua" to caseThreeExport),
+                exportsAfter(order, listOf(a, b)),
+            )
+        }
+    }
+
+    fun testCase4GlobalOwners() {
+        val x = add("x.lua", "return g\n")
+        val y = add("y.lua", "local _ = require(\"x\")\ng = 1\n")
+        add("z.lua", "g = \"s\"\n")
+
+        assertEquals("{number|string}", exportsAfter(listOf(x), listOf(x))["x.lua"])
+        assertEquals("{number|string}", exportsAfter(listOf(y, x), listOf(x))["x.lua"])
+    }
+
+    fun testCase4bPatchThroughRoot() {
+        add("a.lua", "return {}\n")
+        add("b.lua", "Foo = require(\"a\")\n")
+        val p = add("p.lua", "Foo.x = 1\n")
+        val r = add("r.lua", "return require(\"a\").x\n")
+        val s = add("s.lua", "return Foo.x\n")
+        val expected = mapOf("r.lua" to "{}", "s.lua" to "{number}")
+
+        assertEquals(expected, exportsAfter(listOf(r, s), listOf(r, s)))
+        assertEquals(expected, exportsAfter(listOf(p, r, s), listOf(r, s)))
+    }
+
+    fun testCase6ClassMembers() {
+        add(
+            "shape.lua",
+            lua(
+                "---@class Shape",
+                "---@field id number",
+                "local Shape = {}",
+                "",
+                "---@return string",
+                "function Shape:name() return \"shape\" end",
+                "",
+                "return Shape",
+            ),
+        )
+        add(
+            "square.lua",
+            lua(
+                "local Shape = require(\"shape\")",
+                "",
+                "---@class Square : Shape",
+                "---@field side number",
+                "local Square = setmetatable({}, { __index = Shape })",
+                "",
+                "---@return number",
+                "function Square:area() return self.side * self.side end",
+                "",
+                "---@return self",
+                "function Square:me() return self end",
+                "",
+                "return Square",
+            ),
+        )
+
+        inSession { session ->
+            val square = requireNotNull(session.linkedClass("Square"))
+            assertEquals(listOf("area", "id", "me", "name", "side"), square.members.keys.toList())
+            assertEquals("{number}", session.render(square.members["id"]))
+            assertEquals("{F0()->D[{string}]I[{string}]}", session.render(square.members["name"]))
+            assertEquals("{C:Square}", session.render(session.reader.call(requireNotNull(square.members["me"]), 0)))
+        }
+    }
+
+    fun testCase7StringMethods() {
+        add("strlib.lua", "local up = 1\n---@class string\nlocal string = {}\nfunction string.shout(s) return up end\n")
+        val u = add("u.lua", "local s = \"x\"\nreturn s:shout()\n")
+
+        inSession { session ->
+            assertEquals("{number}", session.exportOf(u))
+            assertEquals(0, session.offEdgeReads)
+        }
+    }
+
+    fun testJoinKeepsOwnUnknown() {
+        add(
+            "l.lua",
+            lua(
+                "---@class L",
+                "local L = {}",
+                "function L:init(opts)",
+                "  self.items = opts.items",
+                "  self.items = {}",
+                "end",
+                "return L",
+            ),
+        )
+
+        inSession { session ->
+            assertEquals("{T0{}B[]|?field-of-unknown}", session.render(session.linkedClass("L")?.members?.get("items")))
+        }
+    }
+
+    /**
+     * `m.lua` reads a member of `setmetatable`'s declared `table` return directly, with no join; `n.lua`
+     * reads it through `extend`'s base, so its one contribution is all `Unknown` and is kept.
+     */
+    fun testJoinAllUnknownKept() {
+        val m = add("m.lua", "local T = setmetatable({}, {})\nreturn T.k\n")
+        val n = add("n.lua", "local B = setmetatable({}, {})\nlocal T = B:extend()\nreturn T.k\n")
+
+        inSession { session ->
+            assertEquals("{?field-of-table}", session.exportOf(m))
+            assertEquals("{?field-of-table}", session.exportOf(n))
+        }
+    }
+
+    /**
+     * R3's recursion stack (design §3.3) is all that ends a member lookup around an inheritance
+     * cycle: a table whose `__index` is itself, and two classes based on each other. Each file reads
+     * the same member of the same atom twice, through two locals so the reads are two terms, not one
+     * interned term with one hole: a stack entry that outlives its lookup answers the second read wrongly.
+     */
+    fun testInheritanceCycleTerminates() {
+        val self =
+            add(
+                "self.lua",
+                lua(
+                    "local M = {}",
+                    "M.hit = 1",
+                    "setmetatable(M, { __index = M })",
+                    "local o = {}",
+                    "setmetatable(o, { __index = M })",
+                    "local p = o",
+                    "return { a = o.hit, b = p.hit, miss = o.miss }",
+                ),
+            )
+        val classes =
+            add(
+                "classes.lua",
+                lua(
+                    "---@class A : B",
+                    "local A = {}",
+                    "A.a = 1",
+                    "---@class B : A",
+                    "local B = {}",
+                    "B.b = \"s\"",
+                    "---@type A",
+                    "local x = A",
+                    "local y = x",
+                    "return { a = x.b, b = y.b, miss = x.miss }",
+                ),
+            )
+
+        inSession { session ->
+            assertEquals("{T0{a={number};b={number};miss={};}B[]}", session.exportOf(self))
+            assertEquals("{T0{a={string};b={string};miss={};}B[]}", session.exportOf(classes))
+        }
+    }
+
+    fun testAliasCycle() {
+        val al =
+            add(
+                "al.lua",
+                lua(
+                    "---@alias A B",
+                    "---@alias B A",
+                    "---@class Box<T>",
+                    "local Box = {}",
+                    "---@type Box<A>",
+                    "local x = Box",
+                    "return x",
+                ),
+            )
+
+        inSession { session -> assertEquals("{C:Box<{?alias-cycle}>}", session.exportOf(al)) }
+    }
+
+    fun testHoleGuard() {
+        val box =
+            add(
+                "box.lua",
+                lua(
+                    "---@class Box<T>",
+                    "local Box = {}",
+                    "function Box:get()",
+                    "  ---@type Box<T>",
+                    "  local b = self",
+                    "  return b:get()",
+                    "end",
+                    "---@type Box<string>",
+                    "local s = Box",
+                    "return s:get()",
+                ),
+            )
+
+        inSession { session -> assertEquals("{}", session.exportOf(box)) }
+    }
+
+    fun testPassCap() {
+        val fwd = add("fwd.lua", chain(reverse = false))
+        val rev = add("rev.lua", chain(reverse = true))
+        val capped =
+            (1..70).associate {
+                "f%02d".format(it) to
+                    if (it < 6) {
+                        "{}"
+                    } else if (it == 6) {
+                        "{number|?link-cap}"
+                    } else {
+                        "{number}"
+                    }
+            }
+        val uncapped = (1..70).associate { "f%02d".format(it) to "{number}" }
+
+        inSession { session ->
+            assertEquals(tableOf(capped), session.exportOf(fwd))
+            assertEquals(64 to true, session.linkedSccs.last().let { it.passes to it.capped })
+        }
+        inSession { session ->
+            assertEquals(tableOf(uncapped), session.exportOf(rev))
+            assertEquals(2 to false, session.linkedSccs.last().let { it.passes to it.capped })
+        }
+    }
+
+    private fun tableOf(fields: Map<String, String>): String =
+        fields.entries.joinToString("", "{T0{", "}B[]}") {
+            "${it.key}=${it.value};"
+        }
+
+    private fun chain(reverse: Boolean): String {
+        val lines =
+            (1..70).map { i ->
+                val last = if (reverse) i == 1 else i == 70
+                val next = "f%02d".format(if (reverse) i - 1 else i + 1)
+                "t.f%02d = ".format(i) + if (last) "1" else "t.$next"
+            }
+        return (listOf("local t = {}") + lines + "return t").joinToString("\n", postfix = "\n")
+    }
+
+    fun testQueryOrderDoesNotMatter() {
+        val files =
+            addCaseThree() + listOf(add("o1.lua", "g = 1\n"), add("o2.lua", "g = \"s\"\n"), add("r.lua", "return g\n"))
+        val byName = files.associateBy { it.name }
+        val url = files.sortedBy { it.virtualFile.url }
+        val third = listOf("o2.lua", "r.lua", "o1.lua", "a.lua", "b.lua").map { byName.getValue(it) }
+        val expected =
+            mapOf(
+                "a.lua" to caseThreeExport,
+                "b.lua" to caseThreeExport,
+                "o1.lua" to "{nil}",
+                "o2.lua" to "{nil}",
+                "r.lua" to "{number|string}",
+            )
+
+        listOf(url, url.reversed(), third).forEach { order -> assertEquals(expected, exportsAfter(order, files)) }
+    }
+
+    fun testGlobalJoinsOwners() {
+        add("o1.lua", "g = 1\n")
+        add("o2.lua", "g = \"s\"\n")
+        val r = add("r.lua", "return g\n")
+
+        inSession { session ->
+            assertEquals("{number|string}", session.render(session.global("g")))
+            assertEquals(session.exportOf(r), session.render(session.global("g")))
+            assertEquals("{?global-external}", session.render(session.global("zz")))
+        }
+    }
+
+    fun testProjectOwnersBeforeLibrary() {
+        add("v.lua", "_VERSION = 1\n")
+        val r = add("r.lua", "return _VERSION\n")
+
+        inSession { session -> assertEquals("{number}", session.exportOf(r)) }
+    }
+
+    fun testLibraryOnlyGlobal() {
+        val r = add("r.lua", "return _VERSION\n")
+
+        inSession { session -> assertEquals("{string}", session.exportOf(r)) }
+    }
+
+    fun testRequireCandidatesAndExternal() {
+        add("m.lua", "return 1\n")
+        add("a/m.lua", "return \"s\"\n")
+        val q = add("q.lua", "return { m = require(\"m\"), x = require(\"nosuch\") }\n")
+
+        inSession { session ->
+            val export = requireNotNull(session.export(q.virtualFile))
+            assertEquals("{string}", session.render(session.reader.member(export, "m")))
+            assertEquals("{?require-external}", session.render(session.reader.member(export, "x")))
+        }
+    }
+}
