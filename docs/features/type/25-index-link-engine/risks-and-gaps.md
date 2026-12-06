@@ -217,7 +217,7 @@ before that story is planned in detail, except DR-11, which is TYPE-25-06's own 
 | DR-04 | druid link cost with named class nodes | Risk 1.2 | TYPE-25-02 | done: pass |
 | DR-05 | Determinism across query orders | TYPE-25-R-02 | TYPE-25-02 | done: pass |
 | DR-06 | Coverage and spurious paths with rule I7 | Risk 1.3 | TYPE-25-01 | done: pass |
-| DR-07 | Edit stability with classes | Risk 1.4 | TYPE-25-04 | todo |
+| DR-07 | Edit stability with classes | Risk 1.4 | TYPE-25-04 | done: pass |
 | DR-08 | Incremental relink cost with the cutoffs | Risk 1.4 | TYPE-25-04 | todo |
 | DR-09 | What the unions and root-only patches change against the engine | design §3.3 | TYPE-25-02 | done: pass (round 2) |
 | DR-10 | Summary index time and size, corpus plus definition libraries | design §3.1 | TYPE-25-01 | done: pass (round 3) |
@@ -496,6 +496,75 @@ that change the edited summary's digest and the number of other files whose link
 **Fail:** design §3.1's canonical form is revisited before TYPE-25-04 is planned in detail. The other
 samples feed DR-08's edit set and are not gated here.
 
+- **Method as run.** The shipped summarizer, summary index and linker at `45cabada` (TYPE-25-01 to 03), with
+  a throwaway probe built on `LuaLinkExportSweepTest`'s pattern (`LuaLinkExportSweepDr07ProbeTest`, not
+  committed), on the libvirt builder: 35 members, 2026 files, class edges in the graph. Each edit changes the
+  file's document in a write command, commits it, runs `FileBasedIndex.ensureUpToDate`, reads the summary
+  through `LuaSummaries.of`, compares `LuaFileSummaryExternalizer.digestOf` against the baseline, and then
+  reverts and checks the digest returned (0 of 2962 edits did not).
+  - **Sweep edit.** `local _ = 0; ` at the start of the last function body (by start offset) of every file
+    that has one: 1692 files.
+  - **Export edit.** `<name>.__t23 = 0;` before the last top-level `return <name>` when only whitespace
+    follows: 1270 files.
+  - **Other files.** Where the digest changed, the member's file graph (the design §3.4 wants, as
+    `LuaLinkClosure` builds them) before and after the edit gives the member files that can reach the edited
+    file. A fresh session then links and renders (`LuaLinkRendering`) each one's export, which is compared
+    with its baseline rendering. Where the digest did not change the linker's input is the same apart from
+    `locations`, and nothing is relinked. Only the member's selected files are rendered, not library files.
+  - **Control relink.** On a stride sample of about 24 edits per member (581 sweep, 259 export) every other
+    member file was relinked instead, and the set of changed files compared with the pruned one.
+  - **History sample.** No corpus checkout has history: `test/corpus/<member>` holds files and a
+    `.corpus-sha`, with no `.git`. The one upstream clone on this host is `~/Documents/src/lua/lua-language-server`,
+    which does not contain the corpus pin (`a58fc7b0` is not an object in it); it is an older revision
+    (2024-09). So the third sample is digest-only and not from a corpus member: its last 20 commits touching
+    `.lua`, of which 15 modify files (22 before/after pairs), 1 only adds three files and 4 are merges with no
+    first-parent diff. Each pair is summarized from its text by `LuaSummarizer`. There are no linked exports for
+    it: the trees at those revisions are not a corpus member. Nothing was fetched.
+  - Raw output, the edit sets (`<member>-edit-set.jsonl`: file, offset and inserted text, which DR-08 reuses)
+    and the probe: `~/.cache/claude-scratch/type-25-dr07/out/full2/` and `probe/`.
+- **Controls.**
+  - Digest: a comment-only edit and `local _ = 0;` in an exported method's body leave the digest unchanged; a
+    change of that method's `return 1` to `return 'x'` moves it.
+  - Positive edit: `lib.lua` `{ x = 1 }` to `{ x = 'a' }` changes `dep.lua`'s linked export (`number` to
+    `string`) and the revert restores it, so the relink-and-render path can see a change.
+  - Pruning: all 840 sampled edits (581 sweep, 259 export) give the same changed files under the full
+    relink as under the pruned one.
+  - Reproducibility: two complete runs gave identical aggregates in every figure below.
+  - Attribution of the digest-changing sweep edits (below), by execution.
+- **Results.**
+
+  | Sample | Edits | Digest changed | Digest unchanged | Edits changing at least one other file's linked export | Other files changed (total, most in one edit) |
+  |---|---|---|---|---|---|
+  | Sweep | 1692 | 6 (0.35%) | 1686 (**99.65%**) | 0 | 0, 0 |
+  | Export | 1270 | 1240 (97.64%) | 30 (2.36%) | 71 (5.6%) | 82, 4 |
+  | History (luals, not the pin) | 22 pairs, 15 commits | 9 (40.9%); 7 of the 15 commits | 13 | n/a | n/a |
+
+  - **Locations.** 506 of the 1692 sweep edits (29.9%) moved a `locations` offset. Their stored entries differ
+    (`Summary.equals` compares locations) while the digest is equal, so the index rewrites them and the digest
+    is what cuts the relink off.
+  - **Digest-changing sweep edits (6).** blinkcmp `keymap/init.lua` and `lib/window/docs.lua`, lain
+    `widget/weather.lua`, prism `levelbuilder.lua` and `systems/senses.lua`, and telescope
+    `pickers/layout_strategies.lua`. None is a numbering instability; each edit changed what the program
+    means. Probe `Dr07SweepAttributionProbeTest` re-summarized the six files with the insertion varied:
+
+    | Cause | Files | Edit as run | Name `__t23`, same offset | `_`, before the annotation comment |
+    |---|---|---|---|---|
+    | The block starts after a `---@type` comment, so the inserted `local` takes the annotation | blinkcmp 2, prism 2 | changed | changed | unchanged |
+    | The function assigns the global `_` (`weather_now, _, err = …`, `height, _ = …`) and `local _` captures it | lain, telescope | changed | unchanged | changed |
+
+    With a name that cannot collide, placed before the comment, none of the six changes, and so none of the
+    1692 would. Placing the edit at the block's end is not a usable control for four of the six (the block
+    ends in `return`, or its range runs past the `end`).
+  - **Export edits.** 30 leave the digest unchanged (29 in lde, 1 in restyhttp; not investigated). By member, edits that change another file's export: druid 20 of 43, factoryplanner 16 of
+    67, opensmce 14 of 123, tntcrud 4 of 70, awesome 3 of 5, blinkcmp 3 of 95, somewm 3 of 51, differ 2 of
+    73, tntmetrics 2 of 13; DR-01's summary-level count had most in prism, opensmce and factoryplanner.
+  - **Against DR-01.** Sweep 99.65% unchanged (DR-01: 2025 of 2026, 99.95%); export edits 97.6% change the
+    digest (DR-01: 92%). DR-01's summary held no declarations or locations.
+- **Verdict.** **Pass.** 99.65% of sweep edits leave the digest unchanged against the 99% gate, and the
+  six that did not are the edit's own doing, not the canonical form's. design §3.1 stands. Two figures go to
+  DR-08: 30% of sweep edits still change the stored entry through `locations`, and 5.6% of export edits reach
+  another file's linked export (82 files over 71 edits, at most 4 in one).
+
 ### DR-08: incremental relink cost
 Owner TYPE-25-04. On DR-07's edits, measure per edit the relink time of design §3.5, whether it rebuilt
 the graph, and the rebuild's time; per snapshot build, the `refresh` calls and their time on a cached
@@ -506,6 +575,102 @@ room for the reader's check); graph rebuild p99 under 50 ms and on under 5% of s
 `refresh` p99 under 2 ms; no snapshot stored after a mid-build bump. **Fail:** TYPE-25-04 plans the
 incremental graph update (design §3.5) and reruns this DR before TYPE-25-05 starts. A fail on the edits
 inside Risk 1.6's SCCs instead reopens design §3.4's wants before TYPE-25-05 starts.
+
+- **Pre-measurement: a value-level dependency graph (before DR-08 runs).** Risk 1.6's SCCs of 190 to 233
+  files come from `pg:vim` wants and the universal `c:string` want, which are per file. Does the same linker
+  have large SCCs when dependence is taken per cell?
+  - **Method as run.** The DR-07 run (`45cabada`, libvirt, 35 members, `LuaLinkExportSweepDr07ProbeTest`)
+    with temporary instrumentation of the linker: in `LuaSccLinker.pass`, each `compute(cell)` records the
+    cells it reads through `LuaLinkCellStore` (`variable`, `hole`, `export`, `patch`, `global`) and the files
+    whose tables or class parts it reads structurally. The instrumentation is six small edits in four files and one
+    new class, restored byte for byte (`git status` clean) before the commit. Each member was linked in URL order
+    by the file-level linker and its reads taken over every pass of every SCC.
+  - **Nodes** are all cells of every linked file in the member's closure, library files included: variables,
+    exports, globals, hole entries (`Require`, `Global`, `Field`, `Index`, `Call`, `MethodCall`) and patches.
+    **Edges:** a cell to each cell it read. SCCs by iterative Tarjan.
+  - **V1** is those reads as made. A `Field` read of a patch chain reads only the patches whose key and
+    path match exactly (R7), a `Global` read only the owners R2 picks.
+  - **V2** adds edges where V1 is narrower than a graph built without reading values: every read of a patch
+    cell under key `K` also reads every patch cell under `K` (path-blind, `pg:vim` as a whole), and every
+    read of a global cell reads that global's cell in every file of the closure that declares it, library
+    and content owners alike.
+  - **Touched by an edit to file F:** all of F's cells and the cells that read F's tables or class parts
+    structurally, then every cell that reads a touched cell. No early cutoff on an unchanged value. The
+    file-level figures beside them are F's SCC size and the files that can reach F in the design §3.4 graph.
+  - **Approximations.**
+    - Atoms come from the linker, not from a pre-link analysis. A `Field` or `MethodCall` on a table node or
+      class, an `Index` with a non-literal key (which reads `indexValue` of the base's table atoms) and a
+      `Call` result (the callee's function nodes' returns, generic bindings included) read what the shipped
+      evaluator read at the fixpoint. A graph built from summaries alone must over-approximate those atoms,
+      so V1 and V2 are lower bounds for such a graph. This is the main caveat, and it is not measured.
+    - Patch edges by exact `(key, path)` assume an index keyed by path. The shipped index is keyed by root
+      (`pg:vim`); finding the matching patches still reads the summaries of every owner of the key, and
+      those reads are not counted as dependencies.
+    - Reads that only a different evaluation order would make are absent: V1 is the reads of the order the
+      file-level linker used. Cells only grow, so the final atoms contain every earlier one.
+    - Lazy readers, such as `LuaLinkRendering`, the checker and `memberNames`, read outside every cell and are
+      not edges. A cell that holds `Class(c)` depends on `c`'s members only when it reads one.
+    - Touch counts include library files and take all of F's cells as changed.
+  - **Controls.**
+    - Three files, `g.lua` (`G = {}`), `w1.lua` and `w2.lua`. With `w1`: `G.a = 1; return { y = G.b }` and
+      `w2`: `G.b = 2; return { z = G.a }`, the file graph puts `w1` and `w2` in one SCC of 2, and the cell
+      graph has no SCC shared between them: `w1`'s read of `G.b` reaches `w2`'s `b` patch only.
+    - With `w1`: `G.a = G.b` and `w2`: `G.b = G.a`, the file graph again has `w1` and `w2` in one SCC, and one
+      cell SCC spans both (4 cells). The trace therefore sees a real cycle where there is one.
+    - The file-level SCC sizes of this run equal DR-04's: 190, 194, 233, 193, 114, 100 and 68.
+    - Two complete runs gave identical figures.
+    - Against the DR-07 relinks: for the 71 edits that changed another file's export, V1's reach covers
+      every changed file in 70. The exception, differ `panel/init.lua`, changed 4 renderings that are not all
+      inside a V1 reach of 8 files. The probable cause, not proven: `panel/init.lua` declares
+      `---@class differ.Panel`, the edit added a member to it, and other files return `differ.Panel|nil`
+      (`init.lua:136`, `git/init.lua:1225`). Rendering expands that class atom from its parts, outside any
+      cell, and no cell of theirs read the parts. File-level reach covers all 71.
+  - **Results: largest SCC.** The four members of Risk 1.6, and the three others whose largest file SCC
+    exceeds 50 files (opensmce, factoryplanner, kong).
+
+    | Member | Cells | Largest file SCC (files; cells) | V1 largest cell SCC (cells; files) | V1 SCCs of 2 or more | V1 SCC sizes 2 / 3-5 / 6-20 / over 20 | V2 largest (cells; files) |
+    |---|---|---|---|---|---|---|
+    | telescope | 17944 | 190; 17310 | 9; 1 | 196 | 131 / 62 / 3 / 0 | 1818; 13 |
+    | gitsigns | 17239 | 194; 16887 | 9; 1 | 133 | 103 / 28 / 2 / 0 | 1799; 9 |
+    | blinkcmp | 16826 | 233; 16173 | 15; 1 | 146 | 109 / 33 / 4 / 0 | 1821; 14 |
+    | differ | 19554 | 193; 18066 | 9; 1 | 124 | 96 / 26 / 2 / 0 | 1802; 10 |
+    | opensmce | 9277 | 114; 7086 | 6; 1 | 41 | 26 / 13 / 2 / 0 | 12; 2 |
+    | factoryplanner | 6113 | 100; 4427 | 4; 1 | 24 | 22 / 2 / 0 / 0 | 11; 1 |
+    | kong | 12702 | 68; 6221 | 6; 1 | 54 | 42 / 11 / 1 / 0 | 12; 2 |
+
+    - Across all 35 members the largest V1 cell SCC is 15 cells (blinkcmp, in one file; omniinv, over 3
+      files), and none has an SCC over 20 cells. Under V2, the four neovim members have one SCC each of 1799 to 1821 cells
+      over 9 to 14 files, omniinv has 26 cells over 4 files, and the rest 16 or fewer.
+    - The V2 SCC of the neovim members spans eight neovim library files (`man.lua`, `nvim/tutor.lua`,
+      `vim/_core/editor.lua`, `vim/_meta.lua`, `vim/_meta/options.gen.lua`, `vim/filetype/detect.lua`,
+      `vim/provider.lua`, `vim/treesitter/_headings.lua`) and member files (5 in telescope, 6 in blinkcmp).
+      What joins them was not traced beyond V2's definition: path-blind patch reads and all-owner global
+      reads.
+  - **Results: what an edit touches.** Edits whose digest changed in DR-07 (export edits, and the
+    sweep edits that changed it). Counts are cells or files in the closure, library files included.
+
+    | Member | Edits | F's file SCC (p50; max) | Files reaching F, file graph (p50; max) | V1 cells touched (p50; p99; max) | V1 files touched (p50; max) | V2 cells; files (max) |
+    |---|---|---|---|---|---|---|
+    | telescope | 46 | 190; 190 | 220; 220 | 64; 793; 793 | 4; 33 | 4994; 109 |
+    | gitsigns | 54 | 194; 194 | 202; 202 | 61; 312; 452 | 3; 27 | 4855; 114 |
+    | blinkcmp | 97 | 233; 233 | 263; 263 | 29; 168; 180 | 2; 24 | 4504; 124 |
+    | differ | 73 | 193; 193 | 220; 220 | 63; 453; 743 | 3; 22 | 4849; 102 |
+    | opensmce | 123 | 114; 114 | 127; 131 | 66; 309; 657 | 4; 50 | 657; 50 |
+    | factoryplanner | 67 | 100; 100 | 128; 128 | 13; 299; 412 | 2; 29 | 427; 30 |
+    | kong | 103 | 1; 68 | 2; 152 | 54; 281; 392 | 2; 6 | 392; 12 |
+
+    - The 1686 sweep edits whose digest did not change touch nothing at either level, by design §3.5's
+      digest cutoff. Over every file of these seven members, whatever the edit, the V1 touch reaches 1209
+      cells in 58 files at most (factoryplanner).
+    - Value-level touch is not small in files everywhere: for opensmce, an edit inside the largest file SCC
+      touches 47 files at the median (76 cells), because its cells chain through `require`d exports. In the
+      four neovim members the median is 2 to 4 files and 27 to 80 cells.
+  - **Reading.** Taken per cell, with the evaluator's own atoms, none of the seven members has an SCC over
+    15 cells, against 68 to 233 files; and a digest-changing edit touches at most 793 cells and 50 files
+    (opensmce), where the file-level relink is the SCC of 100 to 233 files plus everything that reaches it.
+    Under V2 the neovim members keep one SCC of about 1800 cells over 9 to 14 files, 9% to 11% of their cells. Not measured here: a graph
+    built before linking, which must over-approximate atoms; link or relink time by cell SCC; and early
+    cutoff. DR-08 itself is not run, and design §3.4 is unchanged.
 
 ### DR-09: unions and patches against the engine
 Owner TYPE-25-02. Count export paths where a rule of design §3.3 (global owners, inherited members,
