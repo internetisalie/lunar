@@ -93,7 +93,9 @@ All new code is in `net.internetisalie.lunar.lang.psi.types.link`, except the in
 | `LuaLinkState` | immutable class | linked SCCs, graph, summary digests and key sets, export versions | TYPE-25-04 |
 | `LuaLinkMeter` | internal object | `@Volatile var sink: ((IntArray) -> Unit)?`, called with an SCC's file ids each time that SCC is linked | TYPE-25-02 |
 | `LuaLinkService` | project service | `fun export(file: VirtualFile): LuaLinkValue?`; `fun global(name: String): LuaLinkValue?`; `fun linkedClass(name: String): LuaLinkedClass?`; `fun declaration(file: VirtualFile, path: String): LuaLinkValue?`; `fun refresh(file: VirtualFile)`; `fun readTracker(keys: Set<LuaExportKey>): ModificationTracker`; `@TestOnly fun linkedFileIds(): IntArray` | TYPE-25-02, TYPE-25-04 |
-| `LuaGenericBinder`, `LuaBindArg` | internal object; data class `(value: LuaLinkValue, literal: String?)` | `fun bind(function: LuaSymFunction, args: List<LuaBindArg>): LuaGenericEnv` | TYPE-25-03 |
+| `LuaCallArgs`, `LuaBindCallee` | internal classes `(file: LuaLinkFile?, env: LuaGenericEnv, leading: List<LuaLinkValue>, terms: List<LuaSymType>)` with `withLeading(value)` and `NONE`, a call's self-inclusive arguments; `(file: LuaLinkFile, function: LuaSymFunction)`, a called function | read by R5 (§3.3 R4, Receiver alignment) | TYPE-25-03 |
+| `LuaHoleKey` | internal data class `(fileId: Int, term: LuaSymType, envKey: String)`, `term` compared by identity | the key of a recorded re-evaluation (§3.3 Cells) | TYPE-25-03 |
+| `LuaGenericBinder`, `LuaBindArg`, `LuaBindResult` | internal class, one per `LuaLinkEval` (it reads a table argument's members and calls a function argument); data class `(value: LuaLinkValue, literal: String?)`; class `(bound: Map<String, LuaLinkValue>, pending: Set<String>)` | `fun bind(callee: LuaBindCallee, args: LuaCallArgs): LuaBindResult`; `fun mentioned(file: LuaLinkFile, term: LuaSymType): Set<String>`; `fun mentionedByValue(file: LuaLinkFile, term: LuaSymType): Set<String>` (§3.3 R5) | TYPE-25-03 |
 | `LuaExportKey` | sealed class: `Module(fileId)`, `Global(name)`, `Class(name)`, `Declaration(fileId, path: String)`, `Patch(key: String, path: List<String>)` | — | TYPE-25-04 |
 | `LuaLinkReadTracker` | `ModificationTracker` | `getModificationCount()` (§3.5) | TYPE-25-04 |
 | `LuaLinkedTypeConverter` | internal class, one per conversion | `fun toLuaType(value: LuaLinkValue): LuaType` | TYPE-25-05 |
@@ -129,7 +131,8 @@ part its digest covers.
 | `Unknown(reason)` | one of `dynamic-require`, `dynamic-index`, `loop-var`, `parameter`, `vararg`, `multi-return`, `opaque` |
 | `TableRef(local)`, `FunctionRef(local)`, `VarRef(local)` | a file-local node |
 | `ClassRef(name, args)` | a named class, with type arguments as `LuaSymType`s |
-| `Generic(name)` | a `@generic` or class type parameter in scope |
+| `Generic(name, scope)` | a `@generic` or class type parameter in scope; `scope` is its declaration: `f<id>` for the function with id `<id>` in this summary, `c:<class>` for a class's type parameter. Its env name (`key`) is `<name>@<scope>` |
+| `Capture(name, scope)` | a `` `T` `` parameter type, `T` a `@generic` in scope: evaluates as `Generic(name, scope)`, and R5 binds it from a string-literal argument |
 | `Union(members)` | a union, members in source order |
 | `Require(module)` | hole: the export of module `module` |
 | `Global(name)` | hole: the global `name`; it occurs only where this file does not declare `name`, except as the root of a patch, which stays a `Global` even where the file declares the name later, so the key `pg:<name>` can be built from it |
@@ -207,8 +210,11 @@ several values meet in one term: the export (slot 0 of every top-level `return`,
 `DataInputOutputUtil.writeINT`, strings with `IOUtil.writeUTF`, lists as a count then items, maps as a
 count then sorted keys with values. Nullable fields write a 0/1 byte first. Tags: `Prim` 0, `Str` 1,
 `Unknown` 2, `TableRef` 3, `FunctionRef` 4, `VarRef` 5, `ClassRef` 6, `Generic` 7, `Union` 8,
-`Require` 9, `Global` 10, `Field` 11, `Index` 12, `Call` 13, `MethodCall` 14; a new variant takes the
-next unused tag. `LuaSummaryEntry.Owner`
+`Require` 9, `Global` 10, `Field` 11, `Index` 12, `Call` 13, `MethodCall` 14, `Capture` 15; a new variant
+takes the next unused tag. `Generic` and `Capture` write `name`, then `scope`. The canonical form
+renumbers functions, so it rewrites a function scope to the function's canonical id (`f<raw>` becomes
+`f<functionId(raw)>`; `functionId` numbers a function before building its contents, so a scope met
+inside the function's own signature or body already has its id). `LuaSummaryEntry.Owner`
 writes tag 0 only; `Summary` writes tag 1, then the **digested part**, then `locations`. The digested
 part is `terms` first, as a count then each entry (tag byte, then fields, with each child term written
 as its entry number), followed by every other `LuaFileSummary` field except `locations` in declaration
@@ -277,7 +283,7 @@ Rules, each one an engine behaviour the summary must keep:
 | I6 | `X:extend()`, `:derive()`, `:inherit()`, `:new_class()`, `:subclass()`; `Class(Base)`, `class("Name", Base)`, `subClass(Base)`; `setmetatable(t, mt)` | a table inheriting `X`, the first non-string, non-constructor argument, or `Field(mt, "__index")`; `nameFromBase` points at that base. A table-constructor argument (`Class{ ... }`, `class("N", Base, { ... })`) holds the class's members and is the class table itself, walked like any table, so its methods and writes appear; every non-string argument is walked in source order, and the first one that is not a table constructor is the base |
 | I7 | `p.k = v` where `p` is declared `---@param p C` or `---@type C` | attached to class C as a `methodPart` **only if** `v` is a function definition, or `p` is `self` inside a method of C. Otherwise it is a `pc:C` patch (I12), seen only through reads rooted at a `C`-typed variable, never as a class member (Risk 1.3) |
 | I8 | `---@type T`, `---@return T`, `---@param p T`, `---@alias N T` | `LuaSummaryTypeReader.read` of the tag's `LuaCatsType`: a declared type replaces the inferred one, as the engine's declaration wins |
-| I9 | `---@generic T`, `---@class Box<T>` | the names are in scope for I8, read as `Generic(T)` |
+| I9 | `---@generic T`, `---@class Box<T>` | the names are in scope for I8, read as `Generic(T, f<id>)` within the declaring function (its signature and body) and `Generic(T, c:Box)` within the class's own tags; an inner declaration of a name shadows an outer one |
 | I10 | `require("m")` with a string literal; `require(e)` otherwise | `Require("m")`; `Unknown("dynamic-require")` |
 | I11 | a field write into an opaque call result held by a local (`local o = f(); o.x = 1`) | the local becomes a table inheriting the call, as DR-02 did |
 | I12 | a write the file cannot attach to an own table or class part | a `LuaSummaryPatch(root, path, value)`: the target's root (a `Require`, a `Global`, or a `---@type`/`---@param` class variable, read through single-hole `VarRef`s as in R7) and the field names from it; `require("m").k.j = v` has root `Require("m")` and path `[k, j]`, and `p.a.k = v` through `---@param p C` has root `p` and path `[a, k]`, filed under `pc:C`. A global the file itself assigns is still a `Global` root: `Foo = require("a"); Foo.x = 1` is a `pg:Foo` patch, exactly as when the two lines are in different files (requirements case 4b). A write with any other root, or a non-constant key, is dropped |
@@ -285,7 +291,7 @@ Rules, each one an engine behaviour the summary must keep:
 
 `LuaSummaryTypeReader` covers every `LuaCatsType` form `TypeParser.parse` handles: names, unions,
 `T[]`, `table<K, V>`, `{ k: T }` table literals, `fun(...): R`, parameterized names, and string-literal
-captures. `self` in a tag of a method of class C reads as `ClassRef(C)`, and so does `---@return self` of such a method (`function C:m`); where the receiver has no single class name (`function a.b:m()`), `---@return self` reads as the receiver term. Arrays and dictionaries become anonymous tables with `indexValue`; table literals become
+captures (`` `T` `` reads as `Capture(T, scope)`, the scope of the `T` in scope). `self` in a tag of a method of class C reads as `ClassRef(C)`, and so does `---@return self` of such a method (`function C:m`); where the receiver has no single class name (`function a.b:m()`), `---@return self` reads as the receiver term. Arrays and dictionaries become anonymous tables with `indexValue`; table literals become
 tables; `fun(...)` becomes a `LuaSymFunction` with `declaredSignature = true`.
 
 ### 3.3 The linker's values and rules
@@ -306,8 +312,27 @@ atom universe of a link is finite.
 parent of that entry), each file's export, each declared global and each
 patch's value is a cell. A patch's cell belongs to the patcher's SCC. A cell starts empty and only grows:
 each evaluation is joined (set union) into it. A hole evaluated under a non-empty `env` (a node reached
-through a class's type arguments, or a call that bound generics) is evaluated again rather than read from
-its cell; more than `HOLE_DEPTH = 48` nested re-evaluations give the empty value.
+through a class's type arguments, or a call that bound generics), and a variable evaluated under one
+(the `VarRef` rule below), is **re-evaluated** rather than read from its cell. Every re-evaluation goes
+through one guard, keyed `LuaHoleKey(fileId, term, env.key)` (`term` the hole or the `VarRef`):
+1. a key already recorded in the current cell's evaluation gives the recorded value;
+2. more than `HOLE_DEPTH = 48` nested re-evaluations give the empty value (a depth cut);
+3. `ProgressManager.checkCanceled()`;
+4. the key is recorded as the empty value, the term is evaluated, and the result is recorded.
+
+The record is cleared when the next cell's evaluation starts. `HOLE_DEPTH` bounds depth, and the record
+bounds the total: a recursion that calls itself more than once per level, or variables written from
+several others (`local d = b or c` over `b = a`, `c = a`), costs one evaluation per distinct
+`(term, env)`, not one per path. A result computed while any cut held is recorded: the in-progress
+empty value of step 4, a depth cut, R3's member stack, and R6's alias stack. Each of those cuts depends only on the
+order of evaluation within the cell, which the rules and the canonical cell order fix, so the recorded
+value is the same on every run, an approximation of the unrolled value that is deterministic as §3.3
+requires. Recording every result is what keeps the total bounded: a depth cut that removed records
+would let a non-cyclic chain deeper than `HOLE_DEPTH` re-evaluate once per path again. The cost is
+that such a chain's tail past depth 48 is the empty value, and a key first reached near that depth is
+recorded with that cut-short value, which a later, shallower read of the key in the same cell also
+gets. The TYPE-25-03 sweep's comparisons were unchanged; it does not count depth cuts. The reader's `LuaLinkEval` (`LuaLinkSession`) never computes
+a cell, so its record is never cleared; it reads only published cells, which do not change.
 
 **Evaluation.** `eval(t, env)` maps a `LuaSymType` to a `LuaLinkValue` using the current cell values:
 
@@ -315,9 +340,9 @@ its cell; more than `HOLE_DEPTH = 48` nested re-evaluations give the empty value
 |---|---|
 | `Prim`, `Str`, `Unknown` | the atom (`Str` gives `Prim(string)`) |
 | `TableRef`, `FunctionRef` | `Node(ref, env)` |
-| `VarRef(v)` | the cell of `v` |
+| `VarRef(v)` | the cell of `v`; but when `env` binds a name that `v`'s terms mention by value (R5's `mentionedByValue`), the union of `v`'s terms evaluated under `env`, re-evaluated as Cells states |
 | `ClassRef(n, args)` | the alias target if `n` is an alias (R6); else `Class(n, args.map(eval))` |
-| `Generic(n)` | `env[n]`, or `Unknown("generic")` if unbound |
+| `Generic(n, s)`, `Capture(n, s)` | `env[n@s]`, or `Unknown("generic")` if unbound |
 | `Union(ms)` | union of `eval(m, env)` |
 | `Require(m)` | R1 |
 | `Global(g)` | R2 |
@@ -339,7 +364,7 @@ its cell; more than `HOLE_DEPTH = 48` nested re-evaluations give the empty value
   - a table node of table `T`: `eval(T.fields[k])` if `T` has field `k`; else, if `T.className = n`,
     `member(Class(n, []), k)`; else the join over the bases of `T`, where a base's contribution is the
     union of `member(b, k)` over its atoms `b`;
-  - `Class(n, args)`, with `n`'s class generics bound to `args`, over every `classParts[n]` table of every
+  - `Class(n, args)`, with `n`'s class generics bound to `args` (as `<T>@c:<n>`), over every `classParts[n]` table of every
     owner of `c:n`: if any part has `k`, the join of those parts' `fields[k]`, one contribution per part;
     else the join over every part's bases, one contribution per base as above;
   - `Prim(string)`: `member(Class("string", []), k)`, as the string metatable does;
@@ -349,8 +374,9 @@ its cell; more than `HOLE_DEPTH = 48` nested re-evaluations give the empty value
   empty value, and a lookup leaves the stack when it returns.
 - **R4, call.** `call(a, args, i)` per atom, with `args` the call's argument **terms**:
   - a function node: `declaredReturns[i]` if the function declares returns, else `inferredReturns[i]`,
-    evaluated under `env` extended by `LuaGenericBinder.bind(function, args.map { LuaBindArg(eval(it),
-    (it as? Str)?.value) })` (R5);
+    evaluated under `env` extended by R5's `bound`, restricted to the names the returned term
+    mentions, for the call's aligned arguments, each a `LuaBindArg(eval(it), (it as? Str)?.value)`; the
+    empty value when a name in R5's `pending` is one the returned term mentions;
   - `Class(n, as)`: `Class(n, as)`, the instance;
   - a table node `t`: the join of the instance `{ Class(n, []) | n ∈ names(t) }` and, one contribution
     each, the calls of every atom of `member(t, "__call")`, with `t` prepended as a
@@ -365,11 +391,47 @@ its cell; more than `HOLE_DEPTH = 48` nested re-evaluations give the empty value
   called function has `implicitSelf`, the first element is dropped. So `o:m(x)` and `C.m(o, x)` bind
   `x` to `function C:m(x)`'s `x` and to `function C.m(self, x)`'s `x` alike. Arguments are read only by
   `bind`, so this is TYPE-25-03's; TYPE-25-02 evaluates no argument.
-- **R5, generics.** `bind` matches each parameter's declared type against the argument's value:
-  `Generic(T)` binds `T` to the whole value; `T[]` and `table<K, V>` bind from table nodes' `indexValue`
-  and fields; `fun(...): T` binds `T` from a function argument's return; a string-literal capture binds
-  `T` to `Class(literal)` when the argument's `literal` is set. Several bindings of one name join. This is
-  TYPE-25-03.
+- **R5, generics.** A function with no `generics` binds nothing, and its arguments are not evaluated.
+  Otherwise `bind` matches each parameter's declared type against its aligned argument (a parameter with
+  no argument matches nothing), and several bindings of one name join (set union):
+  - `Generic(T, s)`: when `s` is the called function's own scope, `T@s` gets the argument's value; a
+    type parameter of any other scope (an enclosing function's, a class's) matches nothing;
+  - `Capture(T, s)`: likewise, `T@s` gets `Class(literal)` when the argument's `literal` is set, else nothing;
+  - `Union(ms)`: each member is matched against the whole argument;
+  - a `TableRef` (`T[]`, `{ k: T }`, `{ [K]: V }`; the reader keeps no key type, so `K` there is never
+    bound): for each table-node atom `a` of the argument, the table's `indexValue` against `a`'s
+    index value (the `Index` rule) and each field `k` against `member(a, k)` (R3);
+  - `ClassRef("table", [K, V])` (`table<K, V>`): for each table-node atom, `K` against `Prim(number)` when
+    it has an `indexValue` and `Prim(string)` when it has fields, `V` against the union of its index value
+    and the member value of every field;
+  - any other `ClassRef(n, as)`: for each `Class(n, bs)` atom of the argument, each `as[j]` against `bs[j]`;
+  - a `FunctionRef` with declared returns (`fun(...): T`): for each function-node atom of the argument,
+    return slot `j` against R4's `call` of that atom with no arguments;
+  - any other term: nothing. Only table-node atoms are read by the two table rules.
+
+  **Empty values.** A name whose bindings join to the empty value is not in `bound`. When a parameter's
+  aligned argument evaluates to the empty value, every name that parameter's type mentions is added to
+  `pending` unless it is in `bound`. A non-empty argument from which an empty value is derived (`{}`
+  matched against `T[]`, a missing field, a member lookup stopped by R3's recursion stack) adds nothing,
+  so that name stays unbound and evaluates to `Unknown("generic")`, as without R5.
+
+  **Pending and projection.** A call whose returned term mentions a name in `pending` gives the empty
+  value. Cells only grow, so the call is evaluated again in a later pass, once its argument is filled; an
+  argument still empty at the fixpoint leaves the call empty. Otherwise the returned term is evaluated
+  under the atom's env shadowed by the part of `bound` whose names the returned term mentions
+  (`LuaGenericEnv.shadowedBy`: a name in both takes `bound`'s value), so a name the returned term does
+  not mention never enters the key of a node built from it (Gap 2.7). When the function declares no
+  generics, `bind` returns `NONE` and the returned term is evaluated under the atom's env, with no
+  mention walk.
+
+  **Mentions.** `mentioned(file, t)` is the set of `Generic` and `Capture` env names (`n@s`) reached from `t` through
+  union members, class arguments, the base of `Field` and `Index`, the callee and arguments of `Call`, the
+  receiver and arguments of `MethodCall`, the terms of a `VarRef`'s variable, the fields, bases and
+  `indexValue` of a `TableRef`'s table, and the parameter types and returns (declared if any, else
+  inferred) of a `FunctionRef`'s function, all in `file`'s summary, each term visited once.
+  `mentionedByValue` is the same walk except that it does not enter a `FunctionRef`: a function held in a
+  variable is a value, and evaluating it under `env` would give its own recursive calls a growing env.
+  Both are cached per term. This is TYPE-25-03.
 - **R6, alias.** `@alias N T` makes `ClassRef(N)` evaluate to `eval(T)` in the declaring file, through
   a visited set of alias names; an alias reached again through its own target is `Unknown("alias-cycle")`.
 - **R7, patches.** A patch's cell is `eval(value)` in the patcher's SCC. A patch is identified by its key
@@ -564,7 +626,8 @@ because the link state is the cache.
   a declaration path its summary does not hold, and for a class name with no owner of `c:<name>`; every
   other query returns its linked value, `Unknown` atoms included. An uncommitted document needs no gate:
   its PSI and its index entry are the same committed version (DR-03).
-- `ProgressManager.checkCanceled()` runs before each fixpoint pass, each SCC and each closure step. A
+- `ProgressManager.checkCanceled()` runs before each fixpoint pass, each SCC, each closure step and each
+  re-evaluation under a non-empty env (§3.3 Cells). A
   `ProcessCanceledException` propagates, and the published state is unchanged.
 - No new EDT work: the linker runs wherever the snapshot build runs today.
 

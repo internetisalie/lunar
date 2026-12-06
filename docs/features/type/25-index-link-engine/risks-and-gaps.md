@@ -117,7 +117,8 @@ Prepending `r` would therefore bind every argument one place late. DR-04's probe
   binds `C.id(C, "s")` and `C:id2("s")` wrongly, and prepending binds `C:id("s")` and `C.id(C, "s")`
   wrongly (plan probe `P09`, `~/.cache/claude-scratch/type-25-02/out/plan/fixtures.txt`). Arguments are read
   only by R5, so the field, the alignment and requirements case 8b are TYPE-25-03's; TYPE-25-02 evaluates
-  no argument.
+  no argument. TYPE-25-03's detailed plan specifies them (implementation plan, TYPE-25-03 Phases 1 and 2,
+  `testImplicitSelf` and `testCase8bReceiverAlignment`).
 
 ### Gap 2.6: A hole read under a non-empty environment
 Cells are per term entry (design §3.3, Cells), but `eval(t, env)` takes an environment. §3.3 does not say
@@ -127,8 +128,17 @@ again. DR-04's probe evaluated it again, with a recursion guard of depth 48.
 - **Resolution**: evaluated again, as the prototype did (design §3.3 Cells). In TYPE-25-02 a non-empty
   environment comes only from a class's type arguments. The guard never stops on the corpus (DR-04, rerun
   without R5 binding); plan probe `P08`, a generic class's method that calls itself through a `Box<T>`
-  local, stops at it 4 times and links to the empty value. TYPE-25-03's bindings add environments; it
-  keeps this rule unless its own tests show a cell read is equivalent.
+  local, stops at it 4 times and links to the empty value. TYPE-25-03's bindings add environments, and
+  the guard bounds depth, not work: a generic function that calls itself twice per level re-evaluates
+  about 2^48 holes in one cell, and only `LuaSccLinker.pass` checked cancellation. TYPE-25-03 keeps
+  re-evaluation and bounds it. A variable evaluated under an env (TYPE-25-03's `VarRef` rule) is a
+  re-evaluation too, and both kinds go through one guard: once per `(file, term, env)` within one cell's
+  evaluation, at most `HOLE_DEPTH` deep, each one checking cancellation. Every result is recorded, a depth-cut one
+  included, so the total stays bounded past `HOLE_DEPTH`; a non-cyclic chain deeper than that loses its
+  tail to the empty value, and a key first reached near that depth keeps its cut-short value for later,
+  shallower reads in the cell (design §3.3 Cells; implementation
+  plan, TYPE-25-03 `testDoubleRecursionIsMemoised` and `testVariableDiamondIsRecorded`, whose probes took
+  30 and 1700 re-evaluations with the record and were still running at 20 s and 1 s without it).
 
 ### Gap 2.7: A value-carrying atom captures an early empty value
 `Class(n, args)` and `Node(ref, env)` carry values. A pass that evaluates them before their argument's
@@ -142,8 +152,16 @@ differ under all 4 cell orders. It is deterministic, as design §3.3 requires.
   binds only a `Class` atom's non-empty arguments, and an alias cycle, which the prototype evaluated to the
   empty value (`C:Box<{}>`, plan probe `P07`), is `Unknown("alias-cycle")` (design §3.3 R6). fallo's
   empty argument is `E` of `Result.err(err)` (`lua/fallo/init.lua:116-120`), bound by the prototype's R5.
-- **Owner of the rest**: TYPE-25-03, whose binder is the only source left. If its plan finds no
-  rule-level fix, it is the lattice redesign that design §9 defers.
+- **Owner of the rest**: TYPE-25-03, whose binder is the only source left. Its plan keeps empty values out
+  of atoms at rule level (design §3.3 R5, Empty values, Pending and projection): an empty binding is not a
+  binding; a call whose return mentions a name with an empty argument is pending
+  (`testEmptyBindingIsPending`); a name the return does not mention is projected out of the env, so an
+  argument filled late changes no key (`testUnmentionedArgumentIsProjected`); and an empty value derived
+  from a non-empty argument leaves the name unbound (`testNonEmptyArgumentWithEmptyBinding`). A binding
+  that is non-empty but not yet complete is still captured (implementation plan, TYPE-25-03, Where R5
+  stops, fixture `Q04`); that remainder is the lattice redesign design §9 defers, and if that lands, `Q04`
+  stops depending on order too. Under these rules case 10b's `ga`/`gb` fixture no longer depends on cell
+  order, so TYPE-25-04 replaces it, with `Q04` from that plan section as the candidate.
 
 ### Gap 2.8: Summary gaps in TYPE-25-01
 DR-09's samples traced two misses to how LuaCATS comments are read, not to the linker. Both are

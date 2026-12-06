@@ -316,7 +316,343 @@ output; files are named as in the requirements case, or as given.
 ### TYPE-25-03: Generics
 - **Scope:** rule R5, `LuaGenericBinder`, environments bounded at depth 3 (design §3.3); `LuaSymFunction.implicitSelf` and R4's receiver alignment, with requirements case 8b (Gap 2.5); an empty value captured by a binding (Gap 2.7).
 - **Size:** M. **Depends on:** TYPE-25-02.
-- **DRs before its detailed plan:** none.
+- **DRs before its detailed plan:** none. Its runtime premises were prototyped for this plan (below).
+
+#### Detailed plan
+New code is in `net.internetisalie.lunar.lang.psi.types.link`; tests go in
+`src/test/kotlin/net/internetisalie/lunar/type/link/`. The story extends shipped parts and replaces
+none: the summary model gains `LuaSymFunction.implicitSelf`, the `Capture` term and a declaring scope on
+`Generic` and `Capture` (design §3.1, §3.2 I9), so
+`LuaSummaryIndex.getVersion()` goes from 1 to 2; R4 in `LuaLinkCalls` passes a call's arguments; and the new
+`LuaGenericBinder` is R5. Environments are already bounded: `GENERIC_DEPTH = 3` and `bounded(atom)`
+(`LuaLinkValue.kt`) replace a deeper `Node` or `Class` atom by `Unknown("generic-depth")`, and this story adds
+a test of it under binding. Binding makes environments non-empty, so the story also bounds the work
+re-evaluation does: `LuaLinkEval` records each re-evaluated hole and variable per `(file, term, env)`
+within one cell's evaluation, and checks cancellation before each re-evaluation (design §3.3 Cells). Nothing calls the linker before TYPE-25-05, so no user-visible answer changes.
+
+The executed reference is a prototype of this plan, applied to `5ca840bd` on the libvirt builder. Its
+evidence folder is `~/.cache/claude-scratch/type-25-03/evidence/r3-link-tests/`: `prototype.diff` and
+`LuaGenericBinder.kt` (the prototype), `Type25R5ProbeTest.kt` (the probe), `probe.txt` (what it printed),
+and `gradle.log`, the JUnit XML and `summary.txt` from its run, `builder-run libvirt "test --rerun
+--no-build-cache --tests net.internetisalie.lunar.type.link.*"`, in which every test of the package passed,
+the existing ones included (`summary.txt`: 10 suites, 92 tests, 0 failures, 0 errors). A value marked † was printed
+by that probe and is cited by its line prefix in `probe.txt` (`Q01` to `Q19b`, and `probe-q20.txt` for `Q20`); every probe ran with the
+type reader exactly as production keeps it. Each mutation marked † is one of the prototype's switches
+(`Type25R5Probe`), named after the label it printed. A value marked ‡ had no prototype run and is
+confirmed by executing the production test, which each mutation its row names must turn red.
+
+**Where production differs from the prototype.**
+
+| Prototype | Production | Reason |
+|---|---|---|
+| `Type25R5Probe`'s switches (read in `LuaLinkEval`, `LuaLinkCalls`, `LuaGenericBinder`, `LuaCanonicalForm` and `genericKey`), its `holeEvals` counter (it counts re-evaluations) and its `trace` list (`LuaLinkCalls.call`) | none | probe-only |
+| `matchDictionary` casts with `as LuaLinkAtom.Node` | `filterIsInstance<LuaLinkAtom.Node>()` | engineering contract §1 |
+| `bind`'s result holds `values.filterValues { ... }`, a view over the binder's map | `LuaBindResult(bound.toSortedMap(), pending.toSet())`, read-only copies | engineering contract §3 |
+| `LuaSummaryTypeReader.generic` left unused | deleted | no caller |
+
+A bare builtin type argument (`Box<string>`) stays `ClassRef(name, [])`, as `TypeParser.typeArgument` reads
+it (`nameType`) and the reader mirrors `TypeParser` (design §3.2); `Box<string>`'s `T` therefore binds
+`{C:string}` † `Q06 design .unbox`, which converts back to the engine's reference.
+
+**Phase 1: the summary.**
+- `LuaFileSummary.kt`: `LuaSymFunction` gains `val implicitSelf: Boolean` as its last constructor parameter.
+  `LuaRawSummary.kt`: `LuaRawFunction` gains `var implicitSelf = false`.
+- `LuaSummarizerStatements.function(site, scope)`: right after `val function = raw.functions[id]`, set
+  `function.implicitSelf = site.self != null`. `site.self` is non-null exactly for `function a:m()`:
+  `memberFuncDecl` passes `base.takeIf { isMethod }`, and every other site passes null.
+- `LuaCanonicalForm.functionOf` passes `source.implicitSelf`. `LuaSummaryNodesCodec.writeFunction` writes
+  `out.writeBoolean(function.implicitSelf)` after `declaredSignature`; `readFunction` reads
+  `declaredSignature` into a local, then `implicitSelf`.
+- `LuaSymType.kt` (design §3.1):
+  - `Generic` becomes `class Generic(val name: String, val scope: String)`, and a leaf variant
+    `class Capture(val name: String, val scope: String)` follows it; each has
+    `val key: String get() = genericKey(name, scope)`.
+  - Top-level `internal fun functionScope(id: Int): String = "f$id"`, `internal fun classScope(name:
+    String): String = "c:$name"`, `internal fun functionOfScope(scope: String): Int?` (`scope.substring(1)
+    .toIntOrNull()` when `scope` starts with `f`, else null) and `internal fun genericKey(name: String, scope:
+    String): String = "$name@$scope"`.
+- `LuaSymTermCodec`: `const val TAG_CAPTURE = 15`. `writeLeaf` writes `Generic` and `Capture` as their tag,
+  then `IOUtil.writeUTF(name)`, then `IOUtil.writeUTF(scope)`, through a private `writeScoped(out, name,
+  scope)`; `readLeaf` reads both strings back in that order.
+- The walk's generics carry their scope: `LuaWalkScope`'s `generics` and `functionBody`'s parameter become
+  `Map<String, String>` (name to scope), `block()` and the top scope (`LuaSummarizer.walk`) pass
+  `emptyMap()`, and `allGenerics(): Map<String, String> = (parent?.allGenerics() ?: emptyMap()) + generics`,
+  so an inner declaration shadows an outer one. `LuaSummarizerStatements.function` passes
+  `function.generics.associateWith { functionScope(id) }`, `id` being the raw function id.
+- `LuaSummaryTypeScope.generics` and `LuaSummaryAnnotations.scopeOf`'s and `classTable`'s `generics`
+  become `Map<String, String>`; `classTable` reads its tags under
+  `generics + typeParams.associateWith { classScope(name) }`; `LuaSummarizer.applyBareTags` passes
+  `emptyMap()` to `classTable` and `scopeOf`.
+- `LuaSummaryTypeReader`: `named` gives `Generic(name, scope.generics.getValue(name))` when
+  `name in scope.generics`; `readDistinct`'s `distinct.parameterName` goes to a new
+  `private fun capture(name: String, scope: LuaSummaryTypeScope): LuaSymType` =
+  `scope.generics[name]?.let { Capture(name, it) } ?: opaque()`. Delete `generic`, whose only caller this was.
+- `LuaCanonicalForm.buildComposite`: `Generic` and `Capture` are rebuilt with
+  `private fun canonicalScope(scope: String): String = functionOfScope(scope)?.let { functionScope(functionId(it)) } ?: scope`,
+  so a summary's function scope names the function's canonical id.
+- `LuaSummaryIndex.getVersion()` returns 2.
+- Test support: `LuaSymRender.render` writes `Capture("T")` for a `Capture` (its `when` is exhaustive, so
+  the test sources do not compile without it); it renders neither variant's scope, so no existing
+  rendering changes. `LuaSummaryTypeReaderTest.testReaderForms` builds its scope as
+  `LuaSummaryTypeScope(mapOf("T" to "f0"), null, raw)`.
+- Tests:
+
+  | Test | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `LuaSummarizerTest.testImplicitSelf` | case 8b's `c.lua` | the export's table has fields `id` and `id2`; `id`'s function has params `[x]` and `implicitSelf` true, `id2`'s params `[self, x]` and `implicitSelf` false † `Q02 c.lua functions` | never setting the flag makes `id` false; setting it for every member function (`keys.isNotEmpty()`) makes `id2` true |
+  | `LuaSummarizerTest.testCaptureParameter` | `Q05`'s `f.lua` | global `new`'s function has param `name` rendering `Capture("T")`; global `plain`'s, `Generic("T")` † `Q05 f.lua params` | reading `parameterName` as `Generic` gives `Generic("T")` for `new` |
+  | `LuaSummarizerTest.testGenericScopes` | `Q20`'s `s.lua` | functions `0` and `1` have their param's scope `f0` and `f1` (each its own `local`), and the table holding `v` has `v`'s scope `c:Box` † `Q20 design` | not rewriting the scope in the canonical form gives function 0 `f1` and function 1 `f0`, the raw ids † `Q20 noScopeRemap`; reading class tags with the enclosing scope only gives `v` no `Generic` ‡ |
+  | `LuaFileSummaryExternalizerTest.testFunctionFlagsRoundTrip` | a raw summary whose export is `FunctionRef(0)`; raw function 0 with `generics = [T]`, one param `name` typed `Capture("T", "f0")`, `implicitSelf = true`; a second raw summary the same with `implicitSelf = false` | `read(save(s))` of the first has `implicitSelf` true, its param renders `Capture("T")` with scope `f0`, and its digest equals the first's; the two summaries' digests differ ‡ | not writing the flag reads back false and gives the two equal digests; writing `Capture` under `TAG_GENERIC` reads back `Generic("T")`; not writing the scope fails the read |
+
+  `Q05`'s `f.lua`: `---@class Dog` / `---@field bark number` / `local Dog = {}` / `---@generic T` /
+  ``---@param name `T` `` / `---@return T` / `function new(name) end` / `---@generic T` / `---@param name T` /
+  `---@return T` / `function plain(name) end` / `return Dog`.
+
+  `Q20`'s `s.lua`: `---@class Box<T>` / `---@field v T` / `local Box = {}`, then under `---@generic T` /
+  `---@param x T` / `---@return T` each of `local function f(x) return x end` and
+  `local function g(x) return x end`, then `return { a = g, b = f, box = Box }`. Raw ids follow source order
+  (`f` 0, `g` 1); the canonical walk reaches `g` first through the sorted export fields, so `g` is 0 and `f` 1.
+
+**Phase 2: R4's arguments and R5.**
+- `LuaLinkCalls.kt`: a call's arguments, self-inclusive (design §3.3 Receiver alignment), as
+  `internal class LuaCallArgs(val file: LuaLinkFile?, val env: LuaGenericEnv, val leading: List<LuaLinkValue>,
+  val terms: List<LuaSymType>)`: `leading` are values already evaluated (a method call's receiver, a
+  `__call` table), then `terms`, evaluated in `file` under `env`. `fun withLeading(value: LuaLinkValue)`
+  returns a copy with `value` first in `leading`. `companion object { val NONE = LuaCallArgs(null,
+  LuaGenericEnv.EMPTY, emptyList(), emptyList()) }`.
+  - `call(atom, slot, args: LuaCallArgs)`; `callFunction` and `callTable` gain the same third argument.
+  - `callHole` passes `LuaCallArgs(file, env, emptyList(), term.args)`; `methodHole` passes
+    `LuaCallArgs(file, env, listOf(receiver), term.args)`, `receiver` being the value it already evaluates once.
+  - `callTable` calls each `__call` atom with `args.withLeading(LuaLinkValue.of(atom))`.
+  - `callFunction`, after finding `returned` (design §3.3 R4, Empty values, Pending and projection):
+    ```kotlin
+    val callee = LuaBindCallee(file, function)
+    val result = eval.binder.bind(callee, args)
+    if (result === LuaBindResult.NONE) return eval.eval(file, returned, atom.env)
+    val mentioned = eval.binder.mentioned(file, returned)
+    if (result.pending.any { it in mentioned }) return LuaLinkValue.EMPTY
+    return eval.eval(file, returned, atom.env.shadowedBy(result.bound.filterKeys { it in mentioned }))
+    ```
+- `LuaLinkValue.kt`: `LuaGenericEnv` gains `fun shadowedBy(more: Map<String, LuaLinkValue>): LuaGenericEnv`,
+  `plus` with `merged.putAll(more)` in place of the union, so a name in both takes `more`'s value (design
+  §3.3 R4). `plus` stays for its existing callers.
+- `LuaLinkMembers.classEnv` binds `names.map { genericKey(it, classScope(atom.name)) }.zip(atom.args)`, the
+  class's type parameters under their scoped names (design §3.3 R3).
+- `LuaGenericBinder.kt`, R5 as design §3.3 states it, ported from the prototype's file of that name:
+  - `internal data class LuaBindArg(val value: LuaLinkValue, val literal: String?)`;
+    `internal class LuaBindCallee(val file: LuaLinkFile, val function: LuaSymFunction)`;
+    `internal class LuaBindResult(val bound: Map<String, LuaLinkValue>, val pending: Set<String>)` with
+    `companion object { val NONE = LuaBindResult(emptyMap(), emptySet()) }`.
+  - A private `LuaBindings(callee)` holding `generics: Set<String>` =
+    `callee.function.generics.map { genericKey(it, functionScope(callee.function.local)) }.toSet()`, the
+    callee's own type parameters only; `values: SortedMap<String,
+    LuaLinkValue>` with `fun add(name, value)` joining by union; `emptyArguments: MutableSet<String>`; an
+    identity set `entered` of the `TableRef` and `FunctionRef` terms already matched, so no signature term
+    is entered twice; and `fun result(): LuaBindResult`:
+    ```kotlin
+    val bound = values.filterValues { !it.isEmpty() }.toSortedMap()
+    return LuaBindResult(bound, (emptyArguments - bound.keys).toSet())
+    ```
+  - `internal class LuaGenericBinder(private val eval: LuaLinkEval)` with
+    `fun bind(callee: LuaBindCallee, args: LuaCallArgs): LuaBindResult`: `LuaBindResult.NONE` when
+    `callee.function.generics` is empty (no argument is evaluated); else
+    ```kotlin
+    val bindings = LuaBindings(callee)
+    val aligned = aligned(callee.function, values(args))
+    callee.function.params.forEachIndexed { i, param ->
+        val arg = aligned.getOrNull(i) ?: return@forEachIndexed
+        val type = param.type ?: return@forEachIndexed
+        if (arg.value.isEmpty()) bindings.emptyArguments += mentioned(callee.file, type)
+        match(type, arg, bindings)
+    }
+    return bindings.result()
+    ```
+  - `private fun values(args: LuaCallArgs): List<LuaBindArg>`: `leading` as `LuaBindArg(it, null)`, then each
+    term as `LuaBindArg(eval.eval(file, it, env), (it as? LuaSymType.Str)?.value)`; only `leading` when
+    `file` is null.
+  - `private fun aligned(function: LuaSymFunction, args: List<LuaBindArg>)`: `args.drop(1)` when
+    `function.implicitSelf`, else `args`.
+  - `private fun match(term: LuaSymType, arg: LuaBindArg, bindings: LuaBindings)`, one branch per R5 case,
+    delegating to `captureOf`, `matchTable`, `matchFunction`, `matchClass` and `matchDictionary` (each
+    `(term, arg, bindings)`). `Generic` and `Capture` bind `term.key`, and only when `term.key in
+    bindings.generics`. `matchTable` reads a table atom's index value through `eval.index(atom)`,
+    whose `private` modifier is dropped, and each field through `eval.members.member(atom, name)`;
+    `matchFunction` calls `eval.calls.call(atom, slot, LuaCallArgs.NONE)`.
+  - `fun mentioned(file: LuaLinkFile, term: LuaSymType): Set<String>` =
+    `mentionCache.getOrPut(term) { LuaMentions(file.summary, true).of(term) }` and
+    `fun mentionedByValue(file, term)` = the same over `valueCache` with `LuaMentions(file.summary, false)`;
+    both caches are `IdentityHashMap<LuaSymType, Set<String>>` fields of the binder, which belongs to one
+    `LuaLinkEval`: one per SCC link (`LuaSccLinker`) plus the reader's (`LuaLinkSession`). A summary's terms
+    do not change within a session.
+  - A private class `LuaMentions(private val summary: LuaFileSummary, private val throughFunctions:
+    Boolean)` with an identity set `seen` and
+    ```kotlin
+    fun of(term: LuaSymType): Set<String> {
+        if (!seen.add(term)) return emptySet()
+        return when (term) {
+            is LuaSymType.Generic -> setOf(term.key)
+            is LuaSymType.Capture -> setOf(term.key)
+            else -> children(term).flatMap { of(it) }.toSet()
+        }
+    }
+    ```
+    `private fun children(term: LuaSymType): List<LuaSymType>` lists exactly the subterms design §3.3
+    Mentions names (a `VarRef`'s `summary.vars[local]`; a `TableRef`'s fields, bases and `indexValue`; a
+    `FunctionRef`'s parameter types and `declaredReturns ?: inferredReturns` only when
+    `throughFunctions`), and `emptyList()` for every other term.
+  - Every function is under 30 logic lines and 3 arguments, and none uses `!!`. The binder's loops are
+    bounded by one signature's parameters and one argument's atoms, and the mention walk by one summary's
+    terms; the recursion R5 enables is bounded in `LuaLinkEval` (below).
+- `LuaLinkEval.kt` (design §3.3 Cells and Evaluation):
+  - `val binder = LuaGenericBinder(this)` after `patches`; `eval` maps `Generic` and `Capture` to
+    `env[term.key] ?: Unknown("generic")`, and `VarRef` to `variable(file, term, env)`.
+    `LuaLinkReader.call` passes `LuaCallArgs.NONE`, so a reader's call binds nothing.
+  - `internal data class LuaHoleKey(val fileId: Int, val term: LuaSymType, val envKey: String)`, a
+    top-level class in `LuaLinkEval.kt`. `LuaSymType` compares by identity, so the key is one term of one
+    file under one env.
+  - Field `private val holeMemo = HashMap<LuaHoleKey, LuaLinkValue>()`;
+    `compute(cell)` starts with `holeMemo.clear()`. `holeDepth` stays.
+  - `hole(file, term, env)` loses its depth check and its `holeDepth` bookkeeping: it is the `when` over the
+    hole kinds alone. Every re-evaluation, of a hole or of a variable, goes through one function:
+    ```kotlin
+    private fun reEvaluated(key: LuaHoleKey, evaluate: () -> LuaLinkValue): LuaLinkValue {
+        holeMemo[key]?.let { return it }
+        if (holeDepth > HOLE_DEPTH) return LuaLinkValue.EMPTY
+        ProgressManager.checkCanceled()
+        holeMemo[key] = LuaLinkValue.EMPTY
+        holeDepth++
+        try {
+            val value = evaluate()
+            holeMemo[key] = value
+            return value
+        } finally {
+            holeDepth--
+        }
+    }
+    ```
+  - `holeValue`: the cell for an empty env, as now; else
+    `reEvaluated(LuaHoleKey(file.fileId, term, env.key)) { hole(file, term, env) }`.
+  - `private fun variable(file: LuaLinkFile, term: LuaSymType.VarRef, env: LuaGenericEnv): LuaLinkValue`:
+    the cell (`cells.variable(file, term.local)`) when `env` is empty, when `summary.vars[term.local]` is
+    absent, or when no name of `binder.mentionedByValue(file, term)` is bound in `env`; else
+    `reEvaluated(LuaHoleKey(file.fileId, term, env.key)) { union(vars.map { eval(file, it, env) }) }`. The
+    in-progress empty value of `reEvaluated` cuts a variable that reaches itself under the same env.
+- Fixtures, beyond the requirements cases:
+  - `Q03` (case 10b's): `wrap.lua` = `---@generic T` / `---@param x T` / `---@return T[]` /
+    `function wrap(x) return { x } end`; `ga.lua` = `A = { name = "a", w = wrap(B.name) }`; `gb.lua` =
+    `B = { name = "b", w = wrap(A.name) }`. Swapped: the same with the two file names exchanged, so the
+    other global's cells come first in the SCC.
+  - `Q06`: `s.lua` = `---@class Box<T>` / `local Box = {}`, then, each under `---@generic T` (`K, V` for
+    `pick`), `---@param list T[]` / `---@return T` / `function first(list) end`; `---@param t table<K, V>` /
+    `---@return K` / `---@return V` / `function pick(t) end`; `---@param f fun(): T` / `---@return T` /
+    `function run(f) end`; `---@param b Box<T>` / `---@return T` / `function unbox(b) end`;
+    `---@param o { item: T }` / `---@return T` / `function item(o) end`; `---@param x T|nil` /
+    `---@return T` / `function opt(x) end`; and `return Box`. `h.lua` = `local k, v = pick({ a = 1 })` /
+    `---@type Box<string>` / `local b = nil` / `return { first = first({ 1, 2 }), k = k, v = v, run =
+    run(function() return "s" end), unbox = unbox(b), item = item({ item = true }), opt = opt("s") }`.
+  - `Q08`: `g.lua` = `---@generic T` / `---@param x T` / `function id(x) return x end` / `---@generic T` /
+    `---@param x T` / `function box(x) return { x } end` (no `@return`); `h.lua` = `return { a = id("a"),
+    b = box("a") }`.
+  - `Q09`: `c.lua` = `local mt = {}` / `mt.__index = mt`, then under `---@generic T` / `---@param x T` /
+    `---@return T` both `function mt:__call(x) return x end` and `function mt.call2(self, x) return x end`,
+    then `local c = {}` / `setmetatable(c, mt)` / `return { a = c("s"), b = c:call2("s"), c = c }`. The
+    statement form of `setmetatable` is needed: the expression form is the library's declared `table`.
+  - `Q10`: `h.lua` = `---@generic T` / `---@param x T` / `function loop(x) return loop({ x }) end` /
+    `return loop(1)`. Its summary: var 0 (`loop`) is `FunctionRef(0)`, var 1 (`x`) `Generic("T")`, the
+    function's inferred return `Call(VarRef(0), [TableRef(0)], 0)` † `Q17`.
+  - `Q12`: `f.lua` = `---@generic T, U` / `---@param a T` / `---@param b U` / `---@return T[]` /
+    `function f(a, b) end`; `h.lua` = `local t = {}` / `return { r = f(1, t.nope), e = t.nope }`.
+  - `Q14`: `Q12`'s `f.lua`; `ga.lua` = `A = { name = "a", w = f(1, B.name) }`; `gb.lua` =
+    `B = { name = "b", w = f(1, A.name) }`: the unmentioned argument `b` is empty in the first pass and
+    filled in the second. Swapped as `Q03`.
+  - `Q15`: `h.lua` = `---@generic T` / `---@param n T` / `function walk(n) return walk(n.left) or
+    walk(n.right) end` / `local t = {}` / `t.left = t` / `t.right = t` / `return walk(t)`.
+  - `Q16`: `s.lua` = under `---@generic T` (`K, V` for `keys`) each of `---@param t T[]` / `---@return T[]`
+    / `function copy(t) end`; `---@param o { item: T }` / `---@return T` / `function item(o) end`;
+    `---@param t table<K, V>` / `---@return K[]` / `function keys(t) end`; `---@param list T[]` /
+    `---@return T` / `function first(list) end`; `h.lua` = `return { c = copy({}), i = item({}), k =
+    keys({}), f = first({}) }`.
+  - `Q18`: `s.lua` = `---@class Box<T>` / `---@field v T` / `local Box = {}` / `Box.__index = Box`, then
+    under `---@generic T` / `---@param x T` each of `function f(x) local b = Box return b end` and
+    `function g(x) local o = {} setmetatable(o, Box) return o end`, then `return Box`; `h.lua` =
+    `local Box = require("s")` / `local fb = f("s")` / `local go = g("s")` / `return { fb = fb, fv = fb.v,
+    go = go, gv = go.v, box = Box, bv = Box.v }`. `b`'s and `o`'s values reach `Box`'s table, whose field
+    `v` is the class's `T`, while `f` and `g` bind their own `T`; `setmetatable`'s base is `Box.__index`
+    (I6), hence that line.
+  - `Q19b`: `h.lua` = `---@generic T` / `---@param x T` / `function d(x)` / `local a0 = x`, then for each
+    `i` from 1 to 22 `local b<i> = a<i-1>` / `local c<i> = a<i-1>` / `local a<i> = b<i> or c<i>`, then
+    `return a22` / `end` / `return d("s")`: each level writes one variable from two that read the previous
+    one, under the env `d("s")` binds. `Q19` is the same with 18 levels.
+- Tests, `LuaLinkGenericsTest`, each through a fresh `LuaLinkSession` and `LuaLinkRendering`, as
+  `LuaLinkerTest`; a member is `reader.member(export, name)`, and a node's key is `LuaLinkAtom.key`:
+
+  | Test | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testCase8GenericCall` | case 8 | `export(h.lua)` is `{string}` † `Q01 design` | no binding gives `{?generic}` † `Q01 noBind` |
+  | `testCase8bReceiverAlignment` | case 8b | `a`, `b`, `c` and `d` are each `{string}` † `Q02 design` | never prepending the receiver: `b` is the table `C` and `c` is `{?generic}` (`id2`'s `x` has no argument, so `T` is unbound) † `Q02 noPrepend`; always prepending: `a` and `b` are the table `C` † `Q02 alwaysPrepend` |
+  | `testCallMetamethodAlignment` | `Q09` | `a` and `b` are `{string}` † `Q09 design` | ignoring `implicitSelf` binds `mt:__call`'s `x` to `c`, so `a` renders `c`'s table † `Q09 alwaysPrepend`; not prepending the `__call` table gives `a` `{?generic}` † `Q09 noCallLeading` |
+  | `testCapture` | `Q05`'s `f.lua`; `h.lua` = `local n = "Dog"` / `return { a = new("Dog"), b = new(n), c = plain("Dog"), d = new("Dog").bark }` | `a` `{C:Dog}`, `b` `{?generic}` (a variable is not a literal), `c` `{string}`, `d` `{number}` † `Q05 design` | binding a `Capture` from the argument's value, or Phase 1's reading of `parameterName` as `Generic`, gives `a` `{string}` ‡ |
+  | `testStructuralBindings` | `Q06` | `first` `{number}`, `k` `{string}`, `v` `{number}`, `run` `{string}`, `unbox` `{C:string}`, `item` `{boolean}`, `opt` `{string}` † `Q06 design` | each case of R5 dropped turns its own member `{?generic}`: `TableRef`'s `indexValue`: `first`; its fields: `item`; `table<K, V>`'s keys: `k`, its values: `v`; `FunctionRef`: `run`; class arguments: `unbox`; `Union`: `opt` ‡ (with no binding every one is `{?generic}` † `Q06 noBind`) |
+  | `testGenericDepthBound` | `wrap.lua` as `Q03`; `h.lua` = `return { d1 = wrap(1), d2 = wrap(wrap(1)), d3 = wrap(wrap(wrap(1))), d4 = wrap(wrap(wrap(wrap(1)))) }` | `d1` `{T0{}B[]I{number}}`, `d3` `{T0{}B[]I{T1{}B[]I{T2{}B[]I{number}}}}`, `d4` `{?generic-depth}` † `Q07 design` | `LuaLinkEval.node` without `bounded` gives `d4` a fourth nested table ‡ |
+  | `testReturnThroughParameter` | `Q08` | `a` `{string}`, `b` `{T0{}B[]I{string}}` † `Q08 design` (the engine gives `a` `string` † `Q08 engine`) | reading every `VarRef` from its cell gives `a` `{?generic}` and `b` `{T0{}B[]I{?generic}}` † `Q08 noVarEnv` |
+  | `testRecursiveFunctionValue` | `Q10` | `export(h.lua)` is `{}` † `Q10 design` | walking into `FunctionRef`s for the `VarRef` rule evaluates `loop`'s own variable under the growing env, so the callee reaches `generic-depth` and the export is `{?call-of-unknown}` † `Q10 varThroughFunctions` |
+  | `testEmptyBindingIsPending` | `Q03` | `member(global("A"), "w")` and `member(global("B"), "w")` are each `{T0{}B[]I{string}}` † `Q03 files=ga,gb design` | evaluating a pending call: `A.w` is `{T0{}B[]I{?generic}\|T1{}B[]I{string}}` † `Q03 files=ga,gb noPending` |
+  | `testEmptyBindingIsPendingSwapped` | `Q03` swapped | as above † `Q03 files=gb,ga design` | as above, on `B.w` † `Q03 files=gb,ga noPending` |
+  | `testPendingOnlyForReturnedNames` | `Q12` | `r` `{T0{}B[]I{number}}`; `e` `{}` † `Q12 design` | pending on any empty argument gives `r` `{}` † `Q12 pendingAnyName` |
+  | `testUnmentionedArgumentIsProjected` | `Q14` | `A.w` and `B.w` each hold one atom, keyed `…[T={0:number}]`, rendering `{T0{}B[]I{number}}` † `Q14 files=ga,gb design` | the full `bound` in the env: `A.w` holds two atoms, `[T={0:number}]` and `[T={0:number},U={0:string}]` † `Q14 files=ga,gb noProject` |
+  | `testUnmentionedArgumentIsProjectedSwapped` | `Q14` swapped | as above † `Q14 files=gb,ga design` | as above, on `B.w` † `Q14 files=gb,ga noProject` |
+  | `testNonEmptyArgumentWithEmptyBinding` | `Q16` | `c` `{T0{}B[]I{?generic}}`, `i` `{?generic}`, `k` `{T0{}B[]I{?generic}}`, `f` `{?generic}` † `Q16 design` | pending on a name whose derived binding is empty: all four `{}` † `Q16 pendingOnDerived` |
+  | `testDoubleRecursionIsMemoised` | `Q15`, linked inside `ProgressManager.getInstance().runProcess(…, indicator)` with an `EmptyProgressIndicator` that a `java.util.Timer` cancels after 10 s | the export is `{}` and no `ProcessCanceledException` is thrown † `Q15 design` (13 ms, 30 re-evaluations) | no record: the link is still running at 20 s, after more than 24 million re-evaluations, and the indicator's cancellation ends it with `ProcessCanceledException` † `Q15 noMemo` |
+  | `testVariableDiamondIsRecorded` | `Q19b`, linked as above with the indicator cancelled after 2 s | the export is `{string}` and no `ProcessCanceledException` is thrown † `Q19b cancel@1s design` (34 ms, 1700 re-evaluations) | no record: cancelled at 1 s after about 3 million re-evaluations † `Q19b cancel@1s noMemo`; uncancelled, that link takes 4.4 s and about 21 million † `Q19b cancel@1s noMemoNoCancel`, so a 2 s cancellation ends it |
+  | `testClassGenericNotCaptured` | `Q18` | `fb` and `box` are each one atom, `Box`'s table with no env, rendering `{T0:Box{__index={#0};v={?generic};}B[]}`; `fv`, `gv` and `bv` are `{?generic}` † `Q18 design` | keying generics by name alone: `fb`'s atom carries `[T={0:string}]`, and `fv` and `gv` are `{string}` † `Q18 unscoped` |
+  | `testScopeNumbering` | `Q20`'s `s.lua`; `h.lua` = `local s = require("s")` / `return { a = s.a(1), b = s.b("x") }` | `export(h.lua)` is `{T0{a={number};b={string};}B[]}` † `Q20 design export` | not rewriting the scope: `a` and `b` are `{?generic}` † `Q20 noScopeRemap export` |
+
+  Measured cost of the record on the other fixtures (re-evaluations, record on / off): `Q19` 1176 / 27.5
+  million (8 s) † `Q19`; `Q15c` (`Q10`'s `loop`) 32 / 196; `Q15b` (`walk({ n }) or walk({ n, n })`, a
+  growing env) 360 / more than 8.8 million, cancelled at 20 s † `Q15b`, `Q15c`.
+
+  Three rules have no test that turns red, each for a stated reason:
+  - **`checkCanceled` in `reEvaluated`.** With the record, a cell's evaluation does one re-evaluation per
+    distinct key and ends in milliseconds († `Q15 design`, `Q19b cancel@1s design`), so a cancellation is
+    seen by `LuaSccLinker.pass`'s check before the next cell, with or without this one. It is visible only
+    with the record off: `Q19b cancel@1s noMemo` ends at 1 s, `noMemoNoCancel` runs on to 4.4 s † `Q19b`;
+    `Q15 noMemo` is ended at 20 s by it † `Q15 noMemo`. The probes are its evidence.
+  - **A depth-cut result is recorded** (design §3.3 Cells), so the record bounds the total work even past
+    `HOLE_DEPTH`. Recording it changed no value of any probe (every `recordCut` line of `probe.txt` equals
+    its `design` line); telling the two apart needs a key first read just above the cut, with a value cut short
+    beneath it, and read again from shallower in the same cell, which none of these fixtures does.
+  - **The callee's bindings shadow the atom's env.** Joining them instead changed no value of any probe
+    (every `unionEnv` line equals its `design` line). With scoped names a clash needs a node of function `F`
+    carrying `F`'s own binding, which only `F`'s own body could build, and that body reaches `F` only
+    through a variable, whose value is read from its cell (`mentionedByValue` does not enter functions).
+
+
+**Where R5 stops.** Each is measured, follows from design §3.3 as written, and is reported rather than tested:
+- **A binding that is non-empty but not yet complete is still captured** (Gap 2.7). With `A = { name = "a",
+  s = "x", w = wrap(B.v) }` and `B = { v = 1 }` / `B.v = A.s`, `A.w` is `{T0{}B[]I{number|string}}` when
+  `A`'s file sorts first and `{T0{}B[]I{number|string}|T1{}B[]I{number}}` when `B`'s does † `Q04 design`. It
+  is deterministic, as design §3.3 requires.
+- **A function held in a variable keeps its cell.** `mentionedByValue` does not enter a `FunctionRef`, so a
+  local function that closes over `T` is called through its cell's node, under the empty env; `Q10`'s
+  mutation row shows the alternative.
+- **Recursion through a binding stops at the hole guard and the hole record.** `Q10` links to `{}` †
+  `Q10 design`, and `testHoleGuard` is unchanged † `Q11 design`.
+
+**Phase 3: the sweep.** No new sweep: `LuaLinkExportSweepTest` runs with R5 on. Its gates are TYPE-25-02's:
+the same rendering in URL and reverse URL order, no capped SCC, nothing logged as an error. † Executed
+2026-12-05 on `5ca840bd` plus the prototype (`-PwithLinkSweep --rerun --no-build-cache`; `sweep.jsonl` and
+`sweep.log` in the evidence folder): 35 members, 0 differ, 0 capped, 0 off-edge, max passes 9, link
+time 12736 ms in all. Engine-equal coverage is 20547 / 23040 (0.8918) against TYPE-25-02's gate run's
+20549 / 23042; the whole difference is opensmce's `engineKnownPaths`, 3719 against 3721, a count the
+sweep takes from the engine alone (`engineKindsOf`), and it varies between runs of the same engine: an earlier prototype run on the same commit counted 3721
+(`sweep-earlier-prototype.jsonl`). The
+linker changes no comparison on the corpus, so the sweep guards determinism and termination, and the
+`LuaLinkGenericsTest` fixtures carry R5's behaviour.
+
+**Exit.** `tooling/gce-builder/gce-builder.sh run test` green, with every test above and every existing
+test in `type/link/` passing unchanged; `ktlintCheck` green; `run "test -PwithCorpus --rerun
+--no-build-cache"` with every baseline unchanged (no consumer reads the linker); and one `-PwithLinkSweep`
+run passing its gates. The switch and every consumer are untouched.
 
 ### TYPE-25-04: Incremental relink
 - **Scope:** `LuaLinkState`, the change rule with graph rebuild, the summary and export cutoffs, export versions, `refresh(file)`, `LuaLinkReadTracker`, `compareAndSet` publication (design §3.5); an incremental graph update only behind DR-07, DR-08 and test case 10b. Before relying on 10b step (e), confirm its `ga`/`gb` fixture is order-dependent (DR-05's in-SCC shuffle); if it is not, replace the fixture, or step (e) cannot go red.
