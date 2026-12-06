@@ -16,7 +16,7 @@ internal class LuaSummaryAnnotations(
     ): LuaSymType = LuaSummaryTypeReader.readArg(arg, scope)
 
     fun scopeOf(
-        generics: Set<String>,
+        generics: Map<String, String>,
         selfClass: String?,
     ): LuaSummaryTypeScope = LuaSummaryTypeScope(generics, selfClass, raw)
 
@@ -40,13 +40,13 @@ internal class LuaSummaryAnnotations(
     fun classTable(
         cats: LuaCatsComment,
         value: LuaSymType?,
-        generics: Set<String>,
+        generics: Map<String, String>,
     ): LuaSymType.TableRef {
         val tag = cats.classTagList.first()
         val name = LuaCatsDeclarations.classHeadName(tag)
         val typeParams = LuaCatsDeclarations.classTypeParameterNames(tag)
         if (typeParams.isNotEmpty()) raw.classGenerics[name] = typeParams
-        val scope = scopeOf(generics + typeParams, null)
+        val scope = scopeOf(generics + typeParams.associateWith { classScope(name) }, null)
         val index = (value as? LuaSymType.TableRef)?.local ?: newClassTable(cats, value)
         val table = raw.tables[index]
         table.className = name

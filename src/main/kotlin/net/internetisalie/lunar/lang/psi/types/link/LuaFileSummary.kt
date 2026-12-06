@@ -27,6 +27,7 @@ class LuaSymFunction(
     val declaredReturns: List<LuaSymType>?,
     val inferredReturns: List<LuaSymType>,
     val declaredSignature: Boolean,
+    val implicitSelf: Boolean,
 )
 
 /** A write into a table this file does not own (rule I12). */

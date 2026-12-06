@@ -1,5 +1,6 @@
 package net.internetisalie.lunar.lang.psi.types.link
 
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.roots.ProjectFileIndex
 
 /** A hole under a non-empty environment is evaluated again, at most this deep (Gap 2.6). */
@@ -15,13 +16,16 @@ internal class LuaLinkEval(
     val members = LuaLinkMembers(this)
     val calls = LuaLinkCalls(this)
     val patches = LuaLinkPatches(this)
+    val binder = LuaGenericBinder(this)
     private val aliasStack = HashSet<String>()
     private var holeDepth = 0
+    private val holeMemo = HashMap<LuaHoleKey, LuaLinkValue>()
 
     val cells: LuaLinkCellStore get() = inputs.cells
 
     /** The value [cell]'s rule gives over the current cells. */
     fun compute(cell: LuaLinkCell): LuaLinkValue {
+        holeMemo.clear()
         val file = cell.cells.file
         val summary = file.summary
         return when (cell.kind) {
@@ -52,12 +56,26 @@ internal class LuaLinkEval(
             is LuaSymType.Unknown -> LuaLinkValue.of(LuaLinkAtom.Unknown(term.reason))
             is LuaSymType.TableRef -> node(LuaNodeRef(file.fileId, NodeKind.TABLE, term.local), env)
             is LuaSymType.FunctionRef -> node(LuaNodeRef(file.fileId, NodeKind.FUNCTION, term.local), env)
-            is LuaSymType.VarRef -> cells.variable(file, term.local)
+            is LuaSymType.VarRef -> variable(file, term, env)
             is LuaSymType.ClassRef -> classRef(file, term, env)
-            is LuaSymType.Generic -> env[term.name] ?: LuaLinkValue.of(LuaLinkAtom.Unknown("generic"))
+            is LuaSymType.Generic -> env[term.key] ?: LuaLinkValue.of(LuaLinkAtom.Unknown("generic"))
+            is LuaSymType.Capture -> env[term.key] ?: LuaLinkValue.of(LuaLinkAtom.Unknown("generic"))
             is LuaSymType.Union -> union(term.members.map { eval(file, it, env) })
             else -> holeValue(file, term, env)
         }
+
+    /** A variable reads its cell, unless its terms mention a name [env] binds: then they are evaluated under it. */
+    private fun variable(
+        file: LuaLinkFile,
+        term: LuaSymType.VarRef,
+        env: LuaGenericEnv,
+    ): LuaLinkValue {
+        val terms = file.summary.vars.getOrNull(term.local)
+        if (env.isEmpty() || terms == null || binder.mentionedByValue(file, term).none { env[it] != null }) {
+            return cells.variable(file, term.local)
+        }
+        return reEvaluated(LuaHoleKey(file.fileId, term, env.key)) { union(terms.map { eval(file, it, env) }) }
+    }
 
     /** A hole under the empty env reads its cell; under any other it is evaluated again. */
     private fun holeValue(
@@ -66,31 +84,47 @@ internal class LuaLinkEval(
         env: LuaGenericEnv,
     ): LuaLinkValue {
         val entry = if (env.isEmpty()) file.entryOf(term) else null
-        return if (entry != null) cells.hole(file, entry) else hole(file, term, env)
+        if (entry != null) return cells.hole(file, entry)
+        return reEvaluated(LuaHoleKey(file.fileId, term, env.key)) { hole(file, term, env) }
     }
 
-    /** A hole's rule, guarded at [HOLE_DEPTH] nested evaluations (Gap 2.6). */
-    fun hole(
-        file: LuaLinkFile,
-        term: LuaSymType,
-        env: LuaGenericEnv,
+    /**
+     * A re-evaluation under a non-empty env (design §3.3 Cells): once per [key] within one cell's evaluation,
+     * cancellable, and empty past [HOLE_DEPTH] nested re-evaluations; every result is recorded, a cut one included.
+     */
+    private fun reEvaluated(
+        key: LuaHoleKey,
+        evaluate: () -> LuaLinkValue,
     ): LuaLinkValue {
+        holeMemo[key]?.let { return it }
         if (holeDepth > HOLE_DEPTH) return LuaLinkValue.EMPTY
+        ProgressManager.checkCanceled()
+        holeMemo[key] = LuaLinkValue.EMPTY
         holeDepth++
         try {
-            return when (term) {
-                is LuaSymType.Require -> require(term.module)
-                is LuaSymType.Global -> global(term.name)
-                is LuaSymType.Field -> field(file, term, env)
-                is LuaSymType.Index -> union(eval(file, term.base, env).atoms.map { index(it) })
-                is LuaSymType.Call -> calls.callHole(file, term, env)
-                is LuaSymType.MethodCall -> calls.methodHole(file, term, env)
-                else -> LuaLinkValue.EMPTY
-            }
+            val value = evaluate()
+            holeMemo[key] = value
+            return value
         } finally {
             holeDepth--
         }
     }
+
+    /** A hole's rule; re-evaluation under a non-empty env is bounded by [reEvaluated] (Gap 2.6). */
+    fun hole(
+        file: LuaLinkFile,
+        term: LuaSymType,
+        env: LuaGenericEnv,
+    ): LuaLinkValue =
+        when (term) {
+            is LuaSymType.Require -> require(term.module)
+            is LuaSymType.Global -> global(term.name)
+            is LuaSymType.Field -> field(file, term, env)
+            is LuaSymType.Index -> union(eval(file, term.base, env).atoms.map { index(it) })
+            is LuaSymType.Call -> calls.callHole(file, term, env)
+            is LuaSymType.MethodCall -> calls.methodHole(file, term, env)
+            else -> LuaLinkValue.EMPTY
+        }
 
     /** R3 over each atom of the base, plus the patches whose chain matches (R7). */
     private fun field(
@@ -121,7 +155,7 @@ internal class LuaLinkEval(
     }
 
     /** A table node's `indexValue`; `Unknown("dynamic-index")` for any other atom. */
-    private fun index(atom: LuaLinkAtom): LuaLinkValue {
+    fun index(atom: LuaLinkAtom): LuaLinkValue {
         val node = atom as? LuaLinkAtom.Node
         if (node == null ||
             node.ref.kind != NodeKind.TABLE
@@ -178,3 +212,10 @@ internal class LuaLinkEval(
             values.fold(LuaLinkValue.EMPTY) { joined, value -> joined.union(value) }
     }
 }
+
+/** A term of one file under one environment; terms compare by identity. */
+internal data class LuaHoleKey(
+    val fileId: Int,
+    val term: LuaSymType,
+    val envKey: String,
+)

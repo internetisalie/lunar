@@ -76,6 +76,7 @@ internal object LuaSummaryNodesCodec {
         function.declaredReturns?.let { writeInts(out, it.map(indexOf)) }
         writeInts(out, function.inferredReturns.map(indexOf))
         out.writeBoolean(function.declaredSignature)
+        out.writeBoolean(function.implicitSelf)
     }
 
     private fun readFunction(
@@ -90,7 +91,8 @@ internal object LuaSummaryNodesCodec {
             ) { LuaSymParam(IOUtil.readUTF(input), readNullableTerm(input, terms)) }
         val declared = if (input.readBoolean()) readInts(input).map { terms[it] } else null
         val inferred = readInts(input).map { terms[it] }
-        return LuaSymFunction(local, generics, params, declared, inferred, input.readBoolean())
+        val declaredSignature = input.readBoolean()
+        return LuaSymFunction(local, generics, params, declared, inferred, declaredSignature, input.readBoolean())
     }
 
     private fun writeNullableTerm(

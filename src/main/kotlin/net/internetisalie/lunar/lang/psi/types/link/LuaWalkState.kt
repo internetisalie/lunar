@@ -12,7 +12,7 @@ import java.util.IdentityHashMap
 internal class LuaWalkScope(
     private val parent: LuaWalkScope?,
     private val function: Int?,
-    private val generics: Set<String>,
+    private val generics: Map<String, String>,
 ) {
     val vars = HashMap<String, Int>()
 
@@ -20,13 +20,14 @@ internal class LuaWalkScope(
 
     fun enclosingFunction(): Int? = function ?: parent?.enclosingFunction()
 
-    fun allGenerics(): Set<String> = generics + (parent?.allGenerics() ?: emptySet())
+    /** The type parameters in scope, each with its declaring scope; an inner declaration shadows an outer one. */
+    fun allGenerics(): Map<String, String> = (parent?.allGenerics() ?: emptyMap()) + generics
 
-    fun block(): LuaWalkScope = LuaWalkScope(this, null, emptySet())
+    fun block(): LuaWalkScope = LuaWalkScope(this, null, emptyMap())
 
     fun functionBody(
         function: Int,
-        generics: Set<String>,
+        generics: Map<String, String>,
     ): LuaWalkScope = LuaWalkScope(this, function, generics)
 }
 

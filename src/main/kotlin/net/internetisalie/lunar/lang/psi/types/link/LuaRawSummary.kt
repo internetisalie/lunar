@@ -22,6 +22,7 @@ internal class LuaRawFunction(
     var declaredReturns: List<LuaSymType>? = null
     val inferred = mutableListOf<MutableList<LuaSymType>>()
     var declaredSignature = false
+    var implicitSelf = false
 
     fun slot(i: Int): MutableList<LuaSymType> {
         while (inferred.size <= i) inferred += mutableListOf<LuaSymType>()

@@ -120,6 +120,15 @@ class LuaGenericEnv private constructor(
         return LuaGenericEnv(merged.entries.map { it.key to it.value })
     }
 
+    /** This environment with [more]'s names bound as [more] binds them: an inner binding shadows an outer one. */
+    fun shadowedBy(more: Map<String, LuaLinkValue>): LuaGenericEnv {
+        if (more.isEmpty()) return this
+        val merged = sortedMapOf<String, LuaLinkValue>()
+        bindings.forEach { merged[it.first] = it.second }
+        merged.putAll(more)
+        return LuaGenericEnv(merged.entries.map { it.key to it.value })
+    }
+
     override fun equals(other: Any?): Boolean = other is LuaGenericEnv && other.key == key
 
     override fun hashCode(): Int = key.hashCode()

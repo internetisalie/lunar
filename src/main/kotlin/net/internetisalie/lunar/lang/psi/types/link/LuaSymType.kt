@@ -37,9 +37,21 @@ sealed class LuaSymType {
         val args: List<LuaSymType>,
     ) : LuaSymType()
 
+    /** A type parameter [name] declared by [scope]: `f<id>`, the function with that id, or `c:<class>`. */
     class Generic(
         val name: String,
-    ) : LuaSymType()
+        val scope: String,
+    ) : LuaSymType() {
+        val key: String get() = genericKey(name, scope)
+    }
+
+    /** A `` `T` `` parameter: binds T to the class a string-literal argument names. */
+    class Capture(
+        val name: String,
+        val scope: String,
+    ) : LuaSymType() {
+        val key: String get() = genericKey(name, scope)
+    }
 
     class Union(
         val members: List<LuaSymType>,
@@ -86,3 +98,19 @@ sealed class LuaSymType {
             setOf("dynamic-require", "dynamic-index", "loop-var", "parameter", "vararg", "multi-return", "opaque")
     }
 }
+
+/** The scope of a type parameter that function [id] declares. */
+internal fun functionScope(id: Int): String = "f$id"
+
+/** The scope of a type parameter that class [name] declares. */
+internal fun classScope(name: String): String = "c:$name"
+
+/** The function id of a [functionScope], or null for a class scope. */
+internal fun functionOfScope(scope: String): Int? =
+    if (scope.startsWith("f")) scope.substring(1).toIntOrNull() else null
+
+/** The env name of type parameter [name] declared by [scope]. */
+internal fun genericKey(
+    name: String,
+    scope: String,
+): String = "$name@$scope"

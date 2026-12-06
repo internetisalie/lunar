@@ -22,6 +22,7 @@ internal object LuaSymTermCodec {
     const val TAG_INDEX = 12
     const val TAG_CALL = 13
     const val TAG_METHOD_CALL = 14
+    const val TAG_CAPTURE = 15
 
     fun write(
         out: DataOutput,
@@ -46,7 +47,8 @@ internal object LuaSymTermCodec {
                     TAG_FUNCTION_REF,
                 ).also { DataInputOutputUtil.writeINT(out, term.local) }
             is LuaSymType.VarRef -> tagged(out, TAG_VAR_REF).also { DataInputOutputUtil.writeINT(out, term.local) }
-            is LuaSymType.Generic -> tagged(out, TAG_GENERIC).also { IOUtil.writeUTF(out, term.name) }
+            is LuaSymType.Generic -> tagged(out, TAG_GENERIC).also { writeScoped(out, term.name, term.scope) }
+            is LuaSymType.Capture -> tagged(out, TAG_CAPTURE).also { writeScoped(out, term.name, term.scope) }
             is LuaSymType.Require -> tagged(out, TAG_REQUIRE).also { IOUtil.writeUTF(out, term.module) }
             is LuaSymType.Global -> tagged(out, TAG_GLOBAL).also { IOUtil.writeUTF(out, term.name) }
             else -> return false
@@ -133,7 +135,8 @@ internal object LuaSymTermCodec {
             TAG_TABLE_REF -> LuaSymType.TableRef(DataInputOutputUtil.readINT(input))
             TAG_FUNCTION_REF -> LuaSymType.FunctionRef(DataInputOutputUtil.readINT(input))
             TAG_VAR_REF -> LuaSymType.VarRef(DataInputOutputUtil.readINT(input))
-            TAG_GENERIC -> LuaSymType.Generic(IOUtil.readUTF(input))
+            TAG_GENERIC -> LuaSymType.Generic(IOUtil.readUTF(input), IOUtil.readUTF(input))
+            TAG_CAPTURE -> LuaSymType.Capture(IOUtil.readUTF(input), IOUtil.readUTF(input))
             TAG_REQUIRE -> LuaSymType.Require(IOUtil.readUTF(input))
             TAG_GLOBAL -> LuaSymType.Global(IOUtil.readUTF(input))
             else -> null
@@ -172,4 +175,13 @@ internal object LuaSymTermCodec {
         input: DataInput,
         decoded: List<LuaSymType>,
     ): List<LuaSymType> = List(DataInputOutputUtil.readINT(input)) { child(input, decoded) }
+
+    private fun writeScoped(
+        out: DataOutput,
+        name: String,
+        scope: String,
+    ) {
+        IOUtil.writeUTF(out, name)
+        IOUtil.writeUTF(out, scope)
+    }
 }

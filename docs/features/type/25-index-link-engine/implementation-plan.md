@@ -317,6 +317,7 @@ output; files are named as in the requirements case, or as given.
 - **Scope:** rule R5, `LuaGenericBinder`, environments bounded at depth 3 (design §3.3); `LuaSymFunction.implicitSelf` and R4's receiver alignment, with requirements case 8b (Gap 2.5); an empty value captured by a binding (Gap 2.7).
 - **Size:** M. **Depends on:** TYPE-25-02.
 - **DRs before its detailed plan:** none. Its runtime premises were prototyped for this plan (below).
+- **Status:** done. Phases 1 to 3 landed; nothing calls the linker yet (TYPE-25-05 does).
 
 #### Detailed plan
 New code is in `net.internetisalie.lunar.lang.psi.types.link`; tests go in

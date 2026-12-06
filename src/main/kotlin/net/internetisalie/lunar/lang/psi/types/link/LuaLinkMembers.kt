@@ -107,7 +107,7 @@ internal class LuaLinkMembers(
     ): LuaGenericEnv {
         val names = file.summary.classGenerics[atom.name].orEmpty()
         if (names.isEmpty() || atom.args.isEmpty()) return LuaGenericEnv.EMPTY
-        return LuaGenericEnv.EMPTY.plus(names.zip(atom.args).toMap())
+        return LuaGenericEnv.EMPTY.plus(names.map { genericKey(it, classScope(atom.name)) }.zip(atom.args).toMap())
     }
 
     /** `names(t)` of R4: the table's class name, else the class names of its `nameFromBase` base. */

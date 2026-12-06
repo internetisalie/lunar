@@ -6,6 +6,7 @@ import net.internetisalie.lunar.lang.psi.types.link.LuaFileSummary
 import net.internetisalie.lunar.lang.psi.types.link.LuaFileSummaryExternalizer
 import net.internetisalie.lunar.lang.psi.types.link.LuaRawSummary
 import net.internetisalie.lunar.lang.psi.types.link.LuaSummaryEntry
+import net.internetisalie.lunar.lang.psi.types.link.LuaSymParam
 import net.internetisalie.lunar.lang.psi.types.link.LuaSymType
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -91,5 +92,37 @@ class LuaFileSummaryExternalizerTest : TestCase() {
         raw.tables[outer].field("x") += LuaSymType.TableRef(inner)
         raw.export += LuaSymType.TableRef(outer)
         return raw
+    }
+
+    fun testFunctionFlagsRoundTrip() {
+        val withFlag = functionSummary(implicitSelf = true)
+        val withoutFlag = functionSummary(implicitSelf = false)
+
+        val read = roundTrip(withFlag)
+        val function = read.functions.single()
+        assertTrue(function.implicitSelf)
+        val param = requireNotNull(function.params.single().type) as LuaSymType.Capture
+        assertEquals("Capture(\"T\")", LuaSymRender.render(param))
+        assertEquals("f0", param.scope)
+        assertTrue(
+            LuaFileSummaryExternalizer.digestOf(withFlag).contentEquals(LuaFileSummaryExternalizer.digestOf(read)),
+        )
+        assertFalse(
+            LuaFileSummaryExternalizer
+                .digestOf(
+                    withFlag,
+                ).contentEquals(LuaFileSummaryExternalizer.digestOf(withoutFlag)),
+        )
+    }
+
+    /** Function 0 declares `T` and takes one parameter typed `` `T` ``. */
+    private fun functionSummary(implicitSelf: Boolean): LuaFileSummary {
+        val raw = LuaRawSummary()
+        val function = raw.newFunction(0)
+        raw.functions[function].generics = listOf("T")
+        raw.functions[function].params += LuaSymParam("name", LuaSymType.Capture("T", "f0"))
+        raw.functions[function].implicitSelf = implicitSelf
+        raw.export += LuaSymType.FunctionRef(function)
+        return LuaCanonicalForm.of(raw)
     }
 }

@@ -7,6 +7,7 @@ import net.internetisalie.lunar.lang.psi.types.link.LuaFileSummary
 import net.internetisalie.lunar.lang.psi.types.link.LuaPatchKeys
 import net.internetisalie.lunar.lang.psi.types.link.LuaSummarizer
 import net.internetisalie.lunar.lang.psi.types.link.LuaSummaryPatch
+import net.internetisalie.lunar.lang.psi.types.link.LuaSymFunction
 import net.internetisalie.lunar.lang.psi.types.link.LuaSymTable
 import net.internetisalie.lunar.lang.psi.types.link.LuaSymType
 
@@ -305,5 +306,117 @@ class LuaSummarizerTest : BasePlatformTestCase() {
         val elapsedMs = (System.nanoTime() - started) / 1_000_000
         assertTrue("took $elapsedMs ms", elapsedMs < 2_000)
         assertTrue(summary.globals.containsKey("Db"))
+    }
+
+    /** The term a variable chain ends in: a variable holding exactly one write stands for it. */
+    private fun LuaFileSummary.settled(term: LuaSymType): LuaSymType =
+        if (term is LuaSymType.VarRef) settled(vars[term.local].single()) else term
+
+    private fun LuaFileSummary.functionOfField(
+        table: LuaSymTable,
+        name: String,
+    ): LuaSymFunction = functions[(settled(table.fields.getValue(name)) as LuaSymType.FunctionRef).local]
+
+    fun testImplicitSelf() {
+        val summary =
+            summarize(
+                """
+                local C = {}
+                ---@generic T
+                ---@param x T
+                ---@return T
+                function C:id(x) return x end
+                ---@generic T
+                ---@param x T
+                ---@return T
+                function C.id2(self, x) return x end
+                return C
+                """.trimIndent() + "\n",
+                "c.lua",
+            )
+
+        val table = summary.tables[(summary.settled(summary.export) as LuaSymType.TableRef).local]
+        assertEquals(setOf("id", "id2"), table.fields.keys)
+        val id = summary.functionOfField(table, "id")
+        val id2 = summary.functionOfField(table, "id2")
+        assertEquals(listOf("x"), id.params.map { it.name })
+        assertTrue(id.implicitSelf)
+        assertEquals(listOf("self", "x"), id2.params.map { it.name })
+        assertFalse(id2.implicitSelf)
+    }
+
+    private fun LuaFileSummary.globalFunction(name: String): LuaSymFunction =
+        functions[(settled(globals.getValue(name)) as LuaSymType.FunctionRef).local]
+
+    fun testCaptureParameter() {
+        val summary =
+            summarize(
+                """
+                ---@class Dog
+                ---@field bark number
+                local Dog = {}
+                ---@generic T
+                ---@param name `T`
+                ---@return T
+                function new(name) end
+                ---@generic T
+                ---@param name T
+                ---@return T
+                function plain(name) end
+                return Dog
+                """.trimIndent() + "\n",
+                "f.lua",
+            )
+
+        assertEquals(
+            "Capture(\"T\")",
+            LuaSymRender.render(
+                requireNotNull(
+                    summary
+                        .globalFunction("new")
+                        .params
+                        .single()
+                        .type,
+                ),
+            ),
+        )
+        assertEquals(
+            "Generic(\"T\")",
+            LuaSymRender.render(
+                requireNotNull(
+                    summary
+                        .globalFunction("plain")
+                        .params
+                        .single()
+                        .type,
+                ),
+            ),
+        )
+    }
+
+    fun testGenericScopes() {
+        val summary =
+            summarize(
+                """
+                ---@class Box<T>
+                ---@field v T
+                local Box = {}
+                ---@generic T
+                ---@param x T
+                ---@return T
+                local function f(x) return x end
+                ---@generic T
+                ---@param x T
+                ---@return T
+                local function g(x) return x end
+                return { a = g, b = f, box = Box }
+                """.trimIndent() + "\n",
+                "s.lua",
+            )
+
+        val scopes = summary.functions.map { (it.params.single().type as LuaSymType.Generic).scope }
+        assertEquals(listOf("f0", "f1"), scopes)
+        val boxTable = summary.tables.single { it.fields.containsKey("v") }
+        assertEquals("c:Box", (boxTable.fields.getValue("v") as LuaSymType.Generic).scope)
     }
 }

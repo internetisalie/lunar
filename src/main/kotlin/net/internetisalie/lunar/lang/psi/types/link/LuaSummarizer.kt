@@ -29,7 +29,7 @@ internal class LuaSummarizer {
     }
 
     private fun walk(file: LuaFile) {
-        val top = LuaWalkScope(null, null, emptySet())
+        val top = LuaWalkScope(null, null, emptyMap())
         var child = file.firstChild
         while (child != null) {
             when {
@@ -47,12 +47,12 @@ internal class LuaSummarizer {
             if (cats !in state.hosted &&
                 cats.classTagList.isNotEmpty()
             ) {
-                state.annotations.classTable(cats, null, emptySet())
+                state.annotations.classTable(cats, null, emptyMap())
             }
             cats.aliasTagList.forEach { tag ->
                 val name = tag.argName?.text ?: return@forEach
                 state.raw.aliases[name] =
-                    state.annotations.readArg(tag.argType, state.annotations.scopeOf(emptySet(), null))
+                    state.annotations.readArg(tag.argType, state.annotations.scopeOf(emptyMap(), null))
             }
         }
     }

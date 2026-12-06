@@ -342,10 +342,12 @@ internal class LuaSummarizerStatements(
         val offset = site.element.textRange.startOffset
         val id = raw.newFunction(offset)
         val function = raw.functions[id]
+        function.implicitSelf = site.self != null
         if (site.element is LuaFuncDef) state.collectOwn(site.element)
         val cats = LuaCatsHosting.functionCats(site.element)
         function.generics = cats.flatMap { LuaCatsDeclarations.genericParameters(it).map { generic -> generic.name } }
-        val frame = Frame(site, cats, function, scope.functionBody(id, function.generics.toSet()))
+        val frame =
+            Frame(site, cats, function, scope.functionBody(id, function.generics.associateWith { functionScope(id) }))
         bindParams(frame)
         bindSelf(frame)
         declareReturns(frame)

@@ -85,8 +85,14 @@ internal object LuaCanonicalForm {
                     val recv = term(t.recv)
                     add(LuaSymType.MethodCall(recv, t.name, t.args.map(::term), t.slot))
                 }
+                is LuaSymType.Generic -> add(LuaSymType.Generic(t.name, canonicalScope(t.scope)))
+                is LuaSymType.Capture -> add(LuaSymType.Capture(t.name, canonicalScope(t.scope)))
                 else -> add(t)
             }
+
+        /** A function scope names the raw function; the summary's scope names its canonical id. */
+        private fun canonicalScope(scope: String): String =
+            functionOfScope(scope)?.let { functionScope(functionId(it)) } ?: scope
 
         /** Flattens nested unions, drops members whose entry repeats an earlier one, keeps first-occurrence order. */
         private fun internUnion(t: LuaSymType.Union): Int {
@@ -161,7 +167,15 @@ internal object LuaCanonicalForm {
             val params = source.params.map { LuaSymParam(it.name, it.type?.let(::term)) }
             val declared = source.declaredReturns?.map(::term)
             val inferred = source.inferred.map { term(unionOf(it)) }
-            return LuaSymFunction(id, source.generics, params, declared, inferred, source.declaredSignature)
+            return LuaSymFunction(
+                id,
+                source.generics,
+                params,
+                declared,
+                inferred,
+                source.declaredSignature,
+                source.implicitSelf,
+            )
         }
 
         private fun varId(rawIndex: Int): Int {

@@ -17,7 +17,7 @@ class LuaLinkReader internal constructor(
     fun call(
         value: LuaLinkValue,
         slot: Int,
-    ): LuaLinkValue = LuaLinkEval.union(value.atoms.map { eval.calls.call(it, slot) })
+    ): LuaLinkValue = LuaLinkEval.union(value.atoms.map { eval.calls.call(it, slot, LuaCallArgs.NONE) })
 
     /** Every member name of the value's table nodes and classes. */
     fun memberNames(value: LuaLinkValue): SortedSet<String> {

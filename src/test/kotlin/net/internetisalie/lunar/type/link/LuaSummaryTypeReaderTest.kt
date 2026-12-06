@@ -18,7 +18,7 @@ class LuaSummaryTypeReaderTest : BasePlatformTestCase() {
         val type = PsiTreeUtil.findChildOfType(file, LuaCatsType::class.java)
         val raw = LuaRawSummary()
 
-        val read = LuaSummaryTypeReader.read(requireNotNull(type), LuaSummaryTypeScope(setOf("T"), null, raw))
+        val read = LuaSummaryTypeReader.read(requireNotNull(type), LuaSummaryTypeScope(mapOf("T" to "f0"), null, raw))
 
         assertEquals("Union([Prim(\"string\"), TableRef(0), FunctionRef(0), TableRef(1)])", LuaSymRender.render(read))
         assertEquals("[ClassRef(\"Box\", [Generic(\"T\")])]", LuaSymRender.list(raw.tables[0].index))

@@ -14,6 +14,7 @@ object LuaSymRender {
             is LuaSymType.VarRef -> "VarRef(${term.local})"
             is LuaSymType.ClassRef -> "ClassRef(${quote(term.name)}, ${list(term.args)})"
             is LuaSymType.Generic -> "Generic(${quote(term.name)})"
+            is LuaSymType.Capture -> "Capture(${quote(term.name)})"
             is LuaSymType.Union -> "Union(${list(term.members)})"
             is LuaSymType.Require -> "Require(${quote(term.module)})"
             is LuaSymType.Global -> "Global(${quote(term.name)})"

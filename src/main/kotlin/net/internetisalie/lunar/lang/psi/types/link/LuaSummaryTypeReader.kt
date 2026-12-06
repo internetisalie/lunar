@@ -19,7 +19,7 @@ import net.internetisalie.lunar.luacats.lang.psi.LuaCatsUnionType
  * summary that receives the tables and functions a type creates.
  */
 internal class LuaSummaryTypeScope(
-    val generics: Set<String>,
+    val generics: Map<String, String>,
     val selfClass: String?,
     val raw: LuaRawSummary,
 )
@@ -84,7 +84,7 @@ internal object LuaSummaryTypeReader {
         distinct.parenthesizedType?.let { return readUnion(it.unionType, scope) }
         distinct.builtinType?.let { return LuaSymType.Prim(it.text) }
         distinct.namedType?.let { return named(it.text, scope) }
-        distinct.parameterName?.let { return generic(it.text.trim('`'), scope) }
+        distinct.parameterName?.let { return capture(it.text.trim('`'), scope) }
         distinct.parameterizedName?.let { return parameterized(it, scope) }
         distinct.tupleType?.let {
             return tableOf(scope, it.textRange.startOffset) { t ->
@@ -98,17 +98,17 @@ internal object LuaSummaryTypeReader {
         return distinct.literalType?.let { literal(it.text) } ?: opaque()
     }
 
-    private fun generic(
+    private fun capture(
         name: String,
         scope: LuaSummaryTypeScope,
-    ): LuaSymType = if (name in scope.generics) LuaSymType.Generic(name) else opaque()
+    ): LuaSymType = scope.generics[name]?.let { LuaSymType.Capture(name, it) } ?: opaque()
 
     private fun named(
         name: String,
         scope: LuaSummaryTypeScope,
     ): LuaSymType =
         when {
-            name in scope.generics -> LuaSymType.Generic(name)
+            name in scope.generics -> LuaSymType.Generic(name, scope.generics.getValue(name))
             name == "self" && scope.selfClass != null -> LuaSymType.ClassRef(scope.selfClass, emptyList())
             else -> LuaSymType.ClassRef(name, emptyList())
         }
