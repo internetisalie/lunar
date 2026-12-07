@@ -272,6 +272,7 @@ the design section it realizes; no task requires a design decision.
 | V5 | `tooling/gce-builder/gce-builder.sh run ktlintCheck` — **check only**, after formatting on the VM and rsyncing back | all |
 | V6 | `verify-in-ide` (VNC) pass — the rows a unit test cannot settle: red banner vs yellow banner, the quick-fix button, whether the wording is intelligible, *Debug 'main.lua'* on the context menu, **one** *Environment variables:* label rather than two (§2.8.1), and that the packaged plugin really ships `lua/debug.lua` | `-03`, `-13` (packaging only — its logic is TC-06-13a/b/c), `-17`, `-18`, `-20`, `-21`, `-23`; see `human-verification-checklists.md` (DR-03) |
 | V7 | Corpus sweep **not required** — this feature touches no type engine, index, resolution or inspection path. Stated so the omission is deliberate, not forgotten. | — |
+| V8 | Real-world target: once DEBUG-05's attach configuration exists, check this feature's port and attach-target checks against go-screeps, a debuggee that dials the IDE (DEBUG-05 implementation plan, *Real-world target: go-screeps*) | `-15`, `-19` |
 
 ## Task Summary
 

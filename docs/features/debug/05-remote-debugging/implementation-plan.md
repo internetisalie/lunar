@@ -393,6 +393,30 @@ section it realizes; no task requires a design decision.
       `LuaAttachSettingsEditor` is a **new** visible surface and
       `docs/engineering-contract.md:159-163` makes the screenshot pass the gate for one.
 
+### Real-world target: go-screeps
+
+go-screeps (`~/Documents/src/screeps/go-screeps`, a Go program that runs Lua bots on golua) is a MobDebug
+debuggee that **dials the IDE** at `127.0.0.1:8172` and redials every second, which only the attach
+configuration can accept. Use it as the `verify-in-ide` target from Phase 3 on, with the go-screeps repo
+open as the project. Its facts are in that repo's `docs/ui.md` (Debugger) and `internal/lua/debug.go`; its
+debugger is driven from the GUI's Debugger dialog (local simulations only), or from Go through
+`LocalRunner.ConnectDebugger(addr, bots)`. Check:
+
+1. The first stop arrives at the first line run, and its source opens. Built-in bots send paths relative
+   to the go-screeps repo (`bots/starter/main.lua`, `bots/shared/hive.lua`); folder bots send absolute
+   paths.
+2. A line breakpoint in `bots/starter/main.lua`, or a file it requires, is hit, including one set while
+   running ([[BUG-454]]).
+3. Step over, into and out land on the right lines ([[BUG-463]]).
+4. Stack frames and locals stay responsive on `Game` and `Memory` ([[BUG-450]]).
+5. Watches and Evaluate, including *Add to Watches* ([[BUG-447]]).
+6. Debugging every bot gives one thread per bot, all-stop: when one stops, the others stop at their next
+   line.
+7. Resume lets the tick finish; a disconnect from either side resumes the bots, and go-screeps redials
+   (Phase 5).
+
+Findings about go-screeps go to its maintainers; findings about Lunar are filed here as BUG reports.
+
 ## Task Summary
 
 | Phase | Status | Priority |
