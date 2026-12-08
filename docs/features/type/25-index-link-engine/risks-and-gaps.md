@@ -222,6 +222,7 @@ before that story is planned in detail, except DR-11, which is TYPE-25-06's own 
 | DR-09 | What the unions and root-only patches change against the engine | design §3.3 | TYPE-25-02 | done: pass (round 2) |
 | DR-10 | Summary index time and size, corpus plus definition libraries | design §3.1 | TYPE-25-01 | done: pass (round 3) |
 | DR-11 | Parity gate: both engines over the type corpus | TYPE-25-R-05, TYPE-25-R-09 | TYPE-25-06 | todo |
+| DR-12 | Monotone generic instantiation, and what makes the cell-level relink equal a from-scratch link | DR-08 follow-up | TYPE-25-04 | done: the equality needs a settled link and a settled relink; monotone instantiation is not needed |
 
 ### DR-01: summary-link spike (formerly TYPE-23)
 - **Question.** Would per-file export summaries, linked with a fixpoint per `require` SCC, match the
@@ -1142,6 +1143,92 @@ Owner TYPE-25-06, run as that feature's first step, with the switch on and off a
 sweep, twice each. **Pass:** every threshold of requirement TYPE-25-R-05, and TYPE-25-R-09. **Fail:** the
 switch stays off by default, nothing is deleted, and each failing bucket goes back to the story that
 owns it.
+
+### DR-12: monotone generic instantiation
+Owner TYPE-25-04. DR-08's follow-up named cause (d), a call atom that embeds the union of its arguments, and
+cause (c), atoms a from-scratch link keeps from earlier passes. **Question:** can R5 be made monotone, so that a
+from-scratch link and an incremental relink converge on one value, and what else does the equality need?
+**Pass:** DR-08's control reads 0 raw cell mismatches against the from-scratch link on all 2962 edits, 0
+exports, no edit capped, relink p99 under 25 ms in two runs; the `type.link` tests and the link sweep keep
+their results. **Fail:** generic call results recompute from empty and GROW is never allowed for them.
+
+- **Method.** Probe only; the diff is in `~/.cache/claude-scratch/type-25-dr12/prototype/` (`dr12-linker-change.diff`
+  for the two linker edits, `dr12-production-hooks.diff` for everything including the recording hooks, and the
+  probe sources). design.md is unchanged.
+  - *Monotone instantiation.* A generic call binds each name to a set of atoms. The probe evaluates the return
+    type once per combination of single atoms (one environment per combination) and unions the results, and
+    builds a class atom per combination of single argument atoms. A new argument atom then adds atoms and never
+    replaces one. An empty argument gives no class atom (as an empty argument already gives an empty call
+    result), and a product over 256 combinations would fall back to the union (never reached).
+  - *Settled link.* After the union fixpoint of an SCC, every cell is set to `compute` over the final cells
+    (not `old ∪ compute`) until stable, at most 8 rounds, restoring the union state if it does not settle.
+  - *Settled relink.* After the worklist drains, the cells of wiped groups are recomputed the same way until
+    stable (outer 4, inner 8), and a change reaches readers outside the group as RESET.
+  - *Rules compared in one pass over each edit.* Original (superset means GROW, else RESET); fixed (DR-08
+    follow-up rule: GROW only inside a wiped group, wipe the baseline SCC on RESET, wipe every new cycle, plus
+    the settle); simple (original notifications plus new-cycle wipes plus the settle, no SCC wipe).
+  - The worklist breaks ties by cell key. It used insertion order, which follows `HashSet` iteration.
+- **Controls.** Raw mismatch is any cell differing from the from-scratch link (no explained category).
+  Canonical order: the from-scratch link in URL order and in reverse order, compared cell for cell, 201,950
+  cells, with the instantiation rule on and off: 0 differing cells both ways, so the shipped link is already
+  independent of query order and the gap is history inside one canonical order. `type.link.*` and
+  `LuaLinkExportSweepTest` run with the change applied.
+- **Results.**
+  - *Tests and sweep.* All `type.link` classes and the link sweep pass (0 failures); engine-equal coverage is
+    20547 / 23040 = 0.8918, equal to the figure recorded for the shipped linker, 0 capped SCCs, 0 exports that
+    render differently in the two query orders. Sweep link time 12159 ms with monotone instantiation alone,
+    14645 ms with the settled link added (the recorded shipped figure is 12736 ms; one run each).
+  - *Cost of monotone instantiation.* 1343 of 7426 instantiations split, largest product 4. Atoms
+    245,869 to 246,194 (+0.13%); 158 of 201,950 cells differ from the shipped rule and 27 of 2026 exports render
+    differently (a split atom renders as several atoms). Not checked: that the flattened meanings are equal.
+  - *Monotone instantiation alone does not remove (c).* With it and no settle, the fixed rule left 12 raw
+    cells in 5 edits (differ x3, gitsigns, somewm; 0 sound), the original 22 in 8, simple 14 in 5. The three
+    remaining kinds are all fallback atoms that a later pass supersedes and the union keeps: an `Unknown`
+    absorbed by a known contribution (somewm `dynamic-require`), a node with no bindings from a call whose
+    generic was not yet bound (`T:25` in differ and gitsigns), and a class atom with an unbound generic as
+    an argument (fallo `Result<{any},{generic}>`). In each, the from-scratch value holds an atom that
+    `compute` over its own final inputs does not produce.
+  - *With the settle, three runs over all 2962 edits* (runs 1 and 2: instantiation monotone; run 3: not):
+
+    | | Run 1 | Run 2 | Run 3 (not monotone) |
+    |---|---|---|---|
+    | Fixed rule: raw / export / sound mismatches | **0** / 0 / 0 | **0** / 0 / 0 | **0** / 0 / 0 |
+    | Fixed rule: edits capped | 0 | 0 | 0 |
+    | Fixed rule: relink p99, digest-changed (1246) | 7.43 ms | 7.22 ms | 7.98 ms |
+    | Fixed rule: max | 29.2 ms | 10.4 ms | 11.1 ms |
+    | Fixed rule: p99 in the largest SCCs (377) | 8.94 ms | 8.69 ms | 8.46 ms |
+    | Fixed rule: evaluations p99 / wipes p99 / wiped cells p99 | 310 / 11 / 16 | 299 / 11 / 16 | 323 / 11 / 16 |
+    | Simple rule: raw cells (edits) | 2 (1) | 6 (2) | 11 (3) |
+    | Original rule: raw cells (edits) | 8 (4) | 12 (5) | 17 (6) |
+
+    The original rule's timings are not reported: it ran first in each edit and is cold (p99 24 to 28 ms).
+    The settled link changed 84 of 201,950 cells over the 35 baselines, never failed to settle, and took 1725
+    rounds in all (one extra pass per SCC at least).
+  - *The simple rule is not sound.* It leaves raw mismatches in differ `git/init.lua@95847` (all three runs),
+    blinkcmp `docs.lua@2979` (runs 2 and 3) and fallo (run 3), where the fixed rule's baseline SCC wipe
+    gives 0, so the SCC-wide wipe stays. Which of the three wipes does the work in each edit was not separated.
+  - *fallo `init.lua@15847`.* The sweep and a single-edit trace disagreed (4 raw cells against 1), so the
+    result depended on history. The worklist tie-break by insertion order follows `HashSet` iteration, and the
+    result stopped varying once ties break by key: 0 raw cells in all three runs. The cause is not proven
+    (no run with insertion order restored). In the linker no unsorted iteration reaches a value: its
+    `HashSet`s and `IdentityHashMap`s are membership tests, and atoms, owners, class names and bindings are
+    sorted.
+- **Not measured.** Production cost of the settled link beyond the one sweep figure; a second sweep of link time;
+  the unit tests with instantiation not monotone and the settle on (run 3 covered the relink control only);
+  cross-SCC edits that change a cycle through two members' files; the flattened-meaning equality of split atoms.
+- **Verdict.**
+  - **Pass for the settled link and relink; monotone instantiation is not needed.** Run 3, without it, reads 0
+    raw, 0 export and 0 sound mismatches, as runs 1 and 2 do with it. What makes a relink equal a from-scratch
+    link is that both end at a fixpoint of `compute` rather than of `old ∪ compute`: the link settles, the
+    relink settles its wiped groups, and non-wiped cells are RESET, never GROW.
+  - **TYPE-25-04 uses the fixed rule:** RESET for every change from outside a wiped group; on a RESET, wipe the
+    cell's baseline SCC; on a new read edge that closes a cycle, wipe that cycle (merging overlapping groups);
+    after the drain, settle the wiped groups. The shipped linker gains the settle (design §3.3, Linking an SCC;
+    the design change is the supervisor's). Relink p99 is 7.2 to 8.0 ms against 25 ms, and 8.5 to 8.9 ms in
+    the largest SCCs; one run had a 29.2 ms maximum.
+  - **R5 stays as shipped.** Monotone instantiation costs +0.13% atoms and changes 27 exports' renderings for
+    no gain in the control. It is the fallback to take only if a later source of non-monotone atoms makes the
+    settle fail to converge (it did not, 0 failures).
 
 ## Technical Debt & Future Work
 - **TBD: dynamic `require(expr)`.** A hole with no module name stays unknown (design §3.6). Resolving
