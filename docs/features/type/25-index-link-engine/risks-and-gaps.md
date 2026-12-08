@@ -820,6 +820,71 @@ inside Risk 1.6's SCCs instead reopens design §3.4's wants before TYPE-25-05 st
     (design §3.5), and a rerun of this control with the 8 edits fixed, before TYPE-25-05 starts. design.md is
     unchanged.
 
+- **DR-08 follow-up: why B's interior cells differed, and the rule that closes it.** Probe-only; design.md is
+  unchanged. The 8 edits were traced cell by cell (per-cell GROW/RESET log, recorded reads, and a support
+  check: is a stale atom in `compute` of B's inputs, and in `compute` of the from-scratch inputs).
+  - **Causes.** Candidate (b), a removed read not marked RESET, was not seen.
+
+    | Class | Mechanism | Edits |
+    |---|---|---|
+    | (a) self-support in a cycle | The edit makes a cell read a cell that reads it back, a cycle the baseline graph does not have. The RESET cell evaluates first, reads its partner's stale value, regains the stale atoms, and the partner re-derives them from it. The stale atoms are in `compute(B inputs)` and not in `compute(scratch inputs)` | kong `compat/init.lua`, blinkcmp `accept/init.lua` |
+    | (d) non-monotone generic instantiation | A call atom embeds the union of its argument types, so a grown argument replaces an atom instead of adding one. The "grew, so GROW" test (superset by atom key) is unsound, and `old ∪ compute` keeps the replaced atom. No cycle is needed | fallo `init.lua`, blinkcmp `docs.lua` |
+    | (c) history artifact in the shipped link | The shipped scratch value holds an atom that `compute` of its own final inputs does not produce, because `LuaSccLinker` unions across passes and keeps atoms derived transiently in an earlier pass. B's RESET derives the cleaner value | somewm `manager.lua`, differ `rev.lua` and `files.lua`, gitsigns `compat.lua`, fallo HOLE:114 |
+
+    A cell-level engine cannot reproduce the shipped linker's pass history, so (c) is not a defect in B. Join
+    order dependence shows only at the baseline (one somewm cell), as before.
+  - **Fixed rule.** (1) GROW is used only inside a wiped group; every notification from outside a group is
+    RESET (removes (d)). (2) When a cell is RESET, its baseline SCC (recorded-read graph) is wiped to empty
+    and re-derived together. (3) After a cell's reads are recorded, a new read edge to a cell of equal or
+    later rank is a back edge: the cycle it closes (forward set from the new reads that can reach the cell
+    through the readers) is wiped the same way, and the evaluation is abandoned and requeued (removes (a);
+    the baseline-SCC wipe alone does not, because the cycle is new). Wiped sets that share a cell merge into
+    one group; without the merge, telescope `linked_list.lua@5105` wiped and re-derived the same 6 cells until
+    the 64-evaluation cap.
+  - **Rerun, all 2962 edits** (one run; the earlier run-to-run spread was 25% at the large SCCs):
+
+    | | Original B | Fixed B |
+    |---|---|---|
+    | Digest-changed relink p50 / p99 / max (ms) | 0.66 / 8.39 / 15.8 | 0.62 / 8.32 / 23.3 |
+    | Evaluations p50 / p99 / max | 21 / 277 / 588 | 22 / 307 / 588 |
+    | Wipes p50 / p99 / max | n/a | 0 / 11 / 51 |
+    | Cells wiped p50 / p99 / max | n/a | 0 / 17 / 84 |
+    | Export mismatches | 0 | 0 |
+    | Edits capped at 64 evaluations | 0 | 0 |
+    | Raw cell mismatches vs scratch (edits) | 28 (8) | 16 (6) |
+    | Sound cell mismatches (edits) | 15 (4) | **3 (1)** |
+
+    p99 is unchanged on all digest-changed edits. Inside the largest SCCs the fixed rule costs more at the
+    top: telescope p99 8.99 to 23.0 ms, gitsigns 9.99 to 23.3 ms (n = 35 and 46, so p99 is the maximum), while
+    blinkcmp falls 8.64 to 7.55 and differ rises 10.07 to 13.12. The 25 ms gate holds with 1.7 ms to spare at
+    the maximum, so the margin is thin and the wipe cost on the largest SCCs needs a second run.
+  - **What the control reads.** "Raw" is B against the shipped scratch link. It cannot reach 0 because of
+    class (c). "Sound" counts a raw-mismatching cell only if B has an atom scratch lacks, or a missing
+    scratch atom is still produced by `compute` over scratch inputs with the mismatching cells replaced by
+    B's. An atom whose support runs through a mismatching input is explained, and an atom with no support
+    is (c). Sound is 0 on 5 of the 6 raw-mismatch edits and on all kong and blinkcmp edits. **One edit is
+    not closed:** fallo `init.lua@15847`, 4 raw cells and 3 sound (HOLE:28, 114, 219 listed; 8 raw cells
+    before). A 10-edit trace run of the same edit gave 1 raw and 0 sound, so the result differs between
+    the sweep and the trace; the cause is not found (iteration order of a hash set is the first suspect).
+    The "cell control reads 0" requirement is therefore **not met** under the sound definition, by 3 cells
+    on 1 of 2962 edits, and it cannot be met under the raw definition.
+  - **Journal (provenance) alternative, estimated from cell and atom counts, not built.** Over the 35
+    members: 201,950 cells, 245,954 atoms, 176,953 read edges, 220,173 derivations (an atom counted once
+    per read target that contributes it), 5,214 cells in cycles (largest cycle 15 cells). B's recorded reads
+    are about 16 bytes per edge (2.8 MB). A per-atom justification journal is about 12 bytes per atom
+    (3.0 MB); a full counting journal about 12 bytes per derivation (2.6 MB). Memory is not the cost.
+    - A plain reference count is unsound in a cycle (it is the self-support problem (a) again). The journal
+      needs a well-founded justification (a height or derivation order, as in JTMS or DRed), and it can
+      then retract exactly the atoms that lose support, with no SCC-wide reset.
+    - The evaluator builds atoms through field, index and call-site instantiation, so an atom has no 1:1
+      contributor. The evaluator would have to emit derivations: this is the real cost, not bytes.
+    - The benefit is small here: cycles are tiny (5,214 of 201,950 cells), and the fixed rule's wipes are
+      p99 17 cells. A journal mainly removes the thin top of the largest-SCC edits. It would not fix (c),
+      since replaying a recorded order does not reproduce the shipped link's pass history either, unless
+      the shipped linker's passes are also recorded.
+  - **Not measured.** A second run of the fixed rule's timings; a rerun of fallo to find the sweep versus
+    trace difference; the effect of a wipe cap on a larger SCC than 15 cells (none exists in the corpus).
+
 ### DR-09: unions and patches against the engine
 Owner TYPE-25-02. Count export paths where a rule of design §3.3 (global owners, inherited members,
 instance with `__call`, class names from a base, patches seen only through their root, and, reported
