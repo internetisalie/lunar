@@ -223,6 +223,7 @@ before that story is planned in detail, except DR-11, which is TYPE-25-06's own 
 | DR-10 | Summary index time and size, corpus plus definition libraries | design §3.1 | TYPE-25-01 | done: pass (round 3) |
 | DR-11 | Parity gate: both engines over the type corpus | TYPE-25-R-05, TYPE-25-R-09 | TYPE-25-06 | todo |
 | DR-12 | Monotone generic instantiation, and what makes the cell-level relink equal a from-scratch link | DR-08 follow-up | TYPE-25-04 | done: the equality needs a settled link and a settled relink; monotone instantiation is not needed |
+| DR-13 | The new-cycle walk: does walking from every new read edge, at any rank, make the relink equal a from-scratch link | DR-12 | TYPE-25-04 | done: the walk is needed and sufficient for the four constructed cases and costs 1.45% of relink time; the new `swap` edit shape fails in every variant, the control reads 0 only with three fixes to DR-12's rule (A, A2, B) and history-free tie order; next step is a fuzzer |
 
 ### DR-01: summary-link spike (formerly TYPE-23)
 - **Question.** Would per-file export summaries, linked with a fixpoint per `require` SCC, match the
@@ -1229,6 +1230,265 @@ their results. **Fail:** generic call results recompute from empty and GROW is n
   - **R5 stays as shipped.** Monotone instantiation costs +0.13% atoms and changes 27 exports' renderings for
     no gain in the control. It is the fallback to take only if a later source of non-monotone atoms makes the
     settle fail to converge (it did not, 0 failures).
+
+### DR-13: the new-cycle walk
+Owner TYPE-25-04. Two paper reviews disagreed about when a new read edge closes a cycle that needs a wipe.
+**Question:** does this rule make the relink equal a from-scratch link, and is each clause needed? Every read a
+cell did not have in its previous recorded set starts a walk at the read's target, at any rank; only starting
+targets inside the cell's wiped group are skipped, and the walk then crosses group members freely; if the walk
+reaches the cell, the cycle is wiped and the groups merge; a cell whose baseline rank is below the walking
+cell's rank and that holds no read recorded in this relink is not expanded; past 4096 visited cells the edit
+falls back to a from-scratch link. **Pass:** the four constructed cases read 0 raw mismatches under the rule,
+at least one goes red under the old rank-filtered check, one goes red under group exclusion along the whole
+walk, and DR-08's control (now 2962 edits plus a new swap shape) reads 0 raw, 0 export and 0 sound mismatches
+with nothing rebuilt in two runs. **Fail:** any case or control edit mismatches under the rule.
+
+- **Method.** Probe only, in `~/.cache/claude-scratch/type-25-dr13/` (the DR-12 prototype with monotone
+  instantiation off, settle and key-ordered ties on, plus the walk). design.md is unchanged.
+  - *Variants.* (i) the rule above; (ii) the old check, which walks only to targets of lower or equal rank than
+    the cell; (iii) group exclusion applied to every step of the walk, not only the start. For the control, (i)
+    ran with the prune and without it.
+  - *Cases,* each a single whole-file edit compared with a from-scratch link, in one file returning
+    `{ s = s, c = c }` (C returns `{ p, q, r }`). **A:** before `local c = 1` / `c = "b"` / `local s = "a"`,
+    after `local c = 1` / `local s = c` / `c = s`. **A':** A with `s` and `c` exchanged, so `s` sorts first.
+    **B:** before `local c = 1` / `local s = "a"` / `c = s` / `s = c`, after `local c = 1` / `local s = 2` /
+    `c, s = s, c`. **C** (the reviewer's counterexample): before `local p = 1` / `local q = p` / `local r = q` /
+    `p = q` / `p = "x"`, after the same with `p = r` for the last line; scratch value `{number}` for all three.
+  - *Control.* DR-08's 2962 edits plus 331 `swap` edits (two adjacent plain assignments, right-hand sides
+    exchanged in one write; at most 40 per member): 3293 edits, 1391 with a changed digest (145 of them swaps).
+    Each edit ran once as a discarded warm-up, then as (i) with the prune, (i) without it, and (ii).
+- **Results.**
+  - *Cases* (red means B differs from the from-scratch link):
+
+    | Case | (i) rule | (ii) rank-filtered | (iii) group exclusion along the walk |
+    |---|---|---|---|
+    | A | green | **red**: `c` and `s` keep `string` (2 cells) | green |
+    | A' | green | green | green |
+    | B | green | green | green |
+    | C | green | green | **red**: `p`, `q`, `r` keep `string` (3 cells) |
+
+    A is the needed (ii) failure: the closing read goes from a cell of higher rank to one of lower rank, and
+    the filter skips it (A evaluates twice and wipes nothing). A' is green under (ii) because the exchanged
+    names change the evaluation order, so A is the fixture that detects the filter. C needs the walk to cross
+    group members: under (iii) the walk from `r` meets `q`, inside the wiped group, and stops. B has no new
+    read edge and is covered by the baseline SCC wipe alone.
+  - *Control, two runs of (i) with the prune.*
+
+    | | Run 1 | Run 2 |
+    |---|---|---|
+    | Raw / export / sound mismatches | 13 / 0 / 13 (3 edits) | 15 / 0 / 15 (4 edits) |
+    | Rebuilt (cap drops / other drops) | 0 / 0 of 3293 | 0 / 0 of 3293 |
+    | Relink p50 / p99 / max, digest-changed (1391) | 0.64 / 8.99 / 230.7 ms | 0.67 / 8.91 / 151.7 ms |
+    | Relink p99 in the largest SCCs (417) | 10.75 ms | 10.02 ms |
+    | Walk cells per edit with a walk (969): p50 / p99 / max | 16 / 332 / 577 | 16 / 322 / 590 |
+    | Walk time, share of relink time | 1.41% | 1.44% |
+    | Evaluations p50 / p99 / max | 26 / 388 / 1794 | 26 / 378 / 1794 |
+
+    - *Without the prune* the mismatches, drops and evaluations are the same; walk cells per edit are
+      p50 21-22, p99 559-606, max 1074-1084 (the largest single walk 108-110 cells against 35-36), and the
+      time share is 1.43-1.46%. The prune halves the worst walk and saves nothing measurable in time. The cap
+      of 4096 was never reached (largest edit total 1084 without the prune).
+    - *The old rank-filtered check* reads the same mismatches as the rule in the control (13 and 15 cells),
+      with relink p99 8.76 and 9.28 ms. No control edit separates the two rules; only case A does.
+  - *Control mismatches are swap edits, in every variant.* Run 1: differ `model/stage.lua@19492` (8 cells),
+    gitsigns `git/repo.lua@18784` (2), fallo `init.lua@15847` (3, an export edit). Run 2: differ (8), fallo (3),
+    kong `compat/init.lua@11296` (2), lnko `cli.lua@4741` (2). Run on those four members alone, differ,
+    gitsigns, kong and lnko each mismatch on their swap edit and fallo reads 0, so fallo's mismatch and which
+    swaps appear in a sweep depend on history, as DR-12 saw for fallo. All are sound mismatches (B holds an
+    atom the from-scratch link lacks) and are identical under (i), (ii) and the no-prune run, so the walk does
+    not cause or cure them.
+  - *Cause of the swap mismatches (traced afterwards, probe only).* No input is missing from the recorded reads:
+    for each mismatching cell, one evaluation re-run over B's cell values and over the from-scratch values, with
+    every term, cell read and served value logged, reads only the cells the engine recorded.
+    - *differ `model/stage.lua@19492`* (and gitsigns `repo.lua@18784`): `VAR:107` and `VAR:108` form a cycle that
+      did not exist before the edit (`VAR:107 = VAR:108 | call(HOLE:328)`, `VAR:108 = boolean | VAR:107 | call(HOLE:323)`),
+      so the new-cycle walk wipes it into a group. The first evaluation of `VAR:107` reads `HOLE:328`, a new read
+      whose baseline rank (9925) is above `VAR:107`'s (312), so it has not been re-evaluated and still holds its
+      old-numbering baseline value (`field-of-unknown`). `VAR:107` and `VAR:108` take `call-of-unknown` and
+      `field-of-unknown` from it. `HOLE:328` then re-evaluates and changes, which reaches `VAR:107` as RESET, but
+      `VAR:107` recomputes over `VAR:108`, which still holds both atoms, and `VAR:108` over `VAR:107`: each
+      supports the other. Over B's cell values `compute` returns exactly the stored value (a fixpoint); over the
+      from-scratch values it returns three atoms fewer. The settle cannot remove atoms a cycle supports, and the
+      RESET path wipes only the baseline SCC of the cell (`Dr08Engine.kt:577`), which is not this group.
+    - *lnko `cli.lua@4741`* (and kong `compat/init.lua@11296`): `VAR:18` is evaluated while `HOLE:101` still
+      holds its baseline value, then `HOLE:101` is wiped and recomputes to empty. A wipe sets the value to empty
+      without telling its readers, and the recompute compares with the wiped value, so no change is signalled and
+      `VAR:18` keeps the atom (final trace in the third round, below: the wipe came from a RESET evaluation that
+      ended in a cycle wipe). Over B's values `compute(VAR:18)` is empty,
+      while the stored value is `lnko.version`'s table: a stale value, not a fixpoint.
+    - *Why a sweep varies.* The worklist ties and the group merge order depend on cell keys, which embed file
+      ids; file ids shift with what ran earlier in the JVM. The same edit gave a mismatch in one run and none in
+      the next (lnko traced with 2 cells, then 0).
+  - *Probe fixes, in the order found* (all in `~/.cache/claude-scratch/type-25-dr13/`, `Dr08Engine.kt`):
+    - **Fix A, wipe notifies readers** (`wipeValue`, line 643): when a wipe empties a non-empty cell, its readers
+      outside the wiped set are enqueued as RESET.
+    - **Fix A2, a RESET that ends in a cycle wipe notifies readers** (`notifyOutside`, line 656, called at
+      line 594): a RESET evaluation empties its own value first, then the new-cycle walk wipes and returns
+      before the change is signalled, and fix A sees an already empty value. With A and B on, lnko's swap still
+      read 2 cells in the full sweep and, with history-free ties, alone; the trace showed `VAR:18` reading
+      `HOLE:101`'s baseline value, and `HOLE:101`'s RESET evaluation ending in a wipe. Found after the four-member
+      run below, so that run does not include A2.
+    - **Fix B, an outside RESET re-derives the wiped group** (`wipeGroup`, line 663, called at line 578): a
+      RESET that reaches a cell of a wiped group from outside empties every member of the group again.
+    - Raw mismatches on the swap edits of the four members (one run each, A and B only):
+
+    | | none | A only | B only | A and B |
+    |---|---|---|---|---|
+    | lnko / kong | 2 / 2 | 0 / 0 | 0 / 0 | 0 / 0 |
+    | differ / gitsigns | 8 / 2 | 8 / 2 | 0 / 0 | 0 / 0 |
+
+  - *History-free tie order* (`Dr08.compareKeys`, `Dr08Hooks.kt:81`; used by the worklist, the settle order and
+    the baseline Tarjan order, `Dr08Engine.kt:1070`): file URL, then cell kind, then index, or name text for
+    globals and entries. It replaces the key order, which embeds file ids and the order names were first seen.
+  - *Cases with A, A2 and B on, each in key order and in history-free order:*
+
+    | Case | (i) rule | (ii) rank-filtered | (iii) group exclusion along the walk |
+    |---|---|---|---|
+    | A | green, green | green, green | green, green |
+    | A' | green, green | green, **red** (history-free order) | green, green |
+    | B | green, green | green, green | green, green |
+    | C | green, green | green, green | **red, red** |
+
+    The (ii) failure moved between A and A' as file ids changed (A red and A' green in the first run, the
+    reverse in the second, neither in key order in the last), so the pair is one fixture whose half that fails
+    depends on cell order. Under the history-free order it is A', every run. A is not red under (ii) there.
+  - *Final control, 3293 edits (2962 plus 331 swaps; 1391 change the digest), A, A2 and B on.* Run 1 ties by cell
+    key (file ids); run 2 ties by the history-free order; nothing else differs.
+
+    | | Run 1, key ties | Run 2, history-free ties |
+    |---|---|---|
+    | Raw / export / sound mismatches, new rule | **0** / 0 / 0 | **0** / 0 / 0 |
+    | Same, old rank-filtered check | 0 / 0 / 0 | 0 / 0 / 0 |
+    | Same, new rule without fix B | 10 / 0 / 10 (2 edits) | 13 / 0 / 13 (3 edits) |
+    | Rebuilt edits (cap drops and other drops) | 0 of 3293 | 0 of 3293 |
+    | Relink p50 / p99 / max, digest-changed | 0.65 / 9.17 / 154.4 ms | 0.64 / 8.42 / 145.6 ms |
+    | Same without fix B | 0.62 / 9.20 / 170.5 ms | 0.59 / 8.41 / 147.1 ms |
+    | Walk cells per edit with a walk (969): p50 / p99 / max | 16 / 346 / 619 | 16 / 315 / 663 |
+    | Walk time, share of relink time | 1.45% | 1.45% |
+    | Edits invoking fix B / group wipes / cells re-derived | 448 / 1390 / 1347 | 448 / 1399 / 1391 |
+    | `wipeGroup` time, share of relink time | 0.11% | 0.17% |
+    | Evaluations p50 / p99 / max | 26 / 396 / 1794 | 26 / 372 / 1794 |
+
+    - fallo `init.lua@15847` reads 0 raw in both runs (it mismatched in both full sweeps before the fixes).
+    - Fix B is invoked by 448 of the 1391 digest-changed edits (32%). Its own bookkeeping is under 0.2% of relink
+      time; the evaluations it causes are not separable from noise: evaluations p99 is 396 with and 388 without it in
+      run 1, 372 with and 377 without in run 2, and relink time differs by less than the runs' spread.
+    - Without fix B the control reads 10 and 13 sound cells; with it, 0.
+- **Not measured.**
+  - The unit tests and the link sweep with the fixes (the linker is unchanged from DR-12; the fixes are in the
+    relink only).
+  - Fix A2's and fix B's single contributions to the final control: A2 was never run without B or without A,
+    and A alone and B alone were run only on the four swap members.
+  - Whether the three fixes are necessary together on every edit shape or only sufficient on these 3293 edits.
+  - Edit shapes outside the corpus sweep and the swap: multi-statement edits, deletions and insertions that
+    create several new cycles, edits that span files, and cross-file new cycles (every case is one file).
+  - The history-free order in production: file URLs are compared as strings on every worklist comparison here,
+    and the link has not been timed with that cost.
+  - Why the key-order sweeps differed from run to run beyond file ids (lnko was 0 alone in key order and 2 in a
+    full key-order sweep); the history-free order removes the variation on these edits and was not shown to
+    remove all of it.
+  - The prune and the walk cap under fixes A, A2 and B (the walk ran with the prune only in the final runs).
+- **Verdict.**
+  - **The walk rule holds for its four cases and each clause matters.** (i) is green on A, A', B and C;
+    (ii) fails A (the rank filter loses a closing read that goes to a lower rank) and (iii) fails C (group
+    exclusion must stop at the start). The prune is optional: it halves the worst walk and does not change
+    time. Walk cost is 1.4% of relink time and no edit came near the cap, so the cap is a safety valve only.
+  - **With fixes A, A2 and B the control reads 0 raw, 0 export and 0 sound mismatches, 0 rebuilt, in both
+    orderings.** Without them the swap edits fail in every variant, so the failure was in DR-12's rule, not
+    the walk: an outside RESET into a new-cycle group did not re-derive the group (B), and a wipe, or a RESET
+    that ended in a wipe, dropped values without telling readers (A, A2). Relink p99 is 8.4 to 9.2 ms and
+    the walk is 1.45% of relink time; fix B's bookkeeping is under 0.2%.
+  - **The rule TYPE-25-04 should plan:**
+    1. the new-cycle walk of this record (every new read starts a walk at any rank; only starting targets in
+       the cell's own wiped group are skipped; a hit wipes the cycle and merges groups; the prune is optional;
+       the 4096-cell cap falls back to a from-scratch link);
+    2. RESET for every change from outside a wiped group, with the baseline SCC wiped on a RESET (DR-12);
+    3. **fix A:** a wipe notifies the wiped cell's readers outside the group (RESET);
+    4. **fix A2:** a RESET evaluation that ends in a cycle wipe notifies its readers outside the group;
+    5. **fix B:** a RESET reaching a cell of a wiped group from outside re-derives the whole group from empty;
+    6. the settle of DR-12 after the drain;
+    7. worklist ties, Tarjan order and settle order by file URL, then kind, then index (name for globals),
+       never by file id or first-seen order.
+  - **Counterexamples found on the way:** differ `model/stage.lua@19492` (8 cells), gitsigns `repo.lua@18784`
+    (2), kong `compat/init.lua@11296` (2) and lnko `cli.lua@4741` (2), each a swap of two adjacent plain
+    assignments, all under DR-12's rule with the walk. They are the regression tests for the three fixes.
+  - **Next step: a small-fixture fuzzer, not more corpus runs.** Random tiny files (a handful of locals,
+    assignments, calls and one table return) with random single and multi-statement edits, each relinked and
+    compared with a from-scratch link, in both orderings. The corpus runs have now found each hole one at a
+    time at 40 minutes a run; a fuzzer finds the next one in seconds and can be a unit test.
+
+- **Fuzzer.** Probe only, like the rest of DR-13: `Dr13FuzzTest` (light fixture) on the final DR-13 prototype
+  (the walk with the prune, fixes A, A2 and B, the settle, key-ordered ties), with the relink extended to
+  several edited files in one step (`Dr08B.refreshMany`). Sources, the extended hooks diff and raw output are
+  in `~/.cache/claude-scratch/type-25-dr13/fuzz/`; TYPE-25-04 turns it into a permanent test.
+  - *Programs.* One seed gives one program and one edit. 1 to 3 files (`m1` to `m3` in one directory), each
+    with: a `require` of each other file with probability 0.6, so require cycles are common; an optional
+    `---@generic T` identity function `id`; an optional `local t = {}`; 3 to 10 statements; a final
+    `return { k = .., j = .. }`. Statements: `local x = E`, `x = E`, a global assignment, `x, y = E, E`,
+    `t.f = E` (bases `t`, `g1` to `g3`, `a`, `b`, the required modules), `local function p() return E end`.
+    Names come from `a` to `e`, `g1` to `g3`, fields `f` and `h`, export keys `k` and `j`, so each name is read
+    and written in several places, often in several files. `E` is a literal (number, string, boolean, `nil`,
+    `{}`), a name, `E or E`, a field read, a call (`p()`, `id(E)`, `m2.k()`) or `{ f = E }`, at most two deep.
+  - *Edits* (one per case, uniform over eight kinds): replace one right-hand side; swap two right-hand sides
+    in one write; change 2 to 4 sites in one write; insert a statement; delete a statement (`require`s
+    included); create a cycle (two existing writers made to read each other, two inserted writes, two files'
+    exports made to read each other's `k` with the `require`s added, or two globals written in two files from
+    each other) or break one (a statement's reads replaced with a literal); an edit in a file another file
+    requires (its return, or one of the single-file shapes); two files edited in one step.
+  - *Each case.* Baseline link of the "before" files, both tie orders (cell key, and history-free); the edit;
+    the relink in each order; every cell of a from-scratch link (`LuaLinkSession`) compared with the relink,
+    with raw, export and sound as DR-08 defines them. The from-scratch link is also run in reverse root order:
+    it differed on 0 cases. A failure is shrunk greedily (drop a file, drop a statement from both sides, undo
+    one statement's edit, drop a return field, simplify an expression to `1` or a sub-expression) while it
+    still fails in the order that failed first. Run count and first seed come from `-Ddr13.runs` and
+    `-Ddr13.seed`, passed to the test JVM by a probe line in `build.gradle.kts`.
+  - *Cost.* 9853 cases (seeds 1 to 9853) in 10 minutes on the libvirt builder: 61 ms per case for both tie
+    orders, the from-scratch link twice and the fixture files (103 ms per case over the first 200, cold).
+  - *The fuzzer can fail.* With DR-12's original rule (`Dr08B.mode = 0`) it fails 11 of the first 300 cases in
+    each order. Shrunk example: `local b = a` / `g2 = b` edited to `local b = g2` / `g2 = b` leaves
+    `global-external` in 3 cells.
+  - *Counterexamples under the DR-13 rule,* seeds 1 to 9853: 21 failing seeds; key order 19 cases (169 raw
+    cells, 114 sound), history-free order 21 (193 raw, 138 sound). 0 exports, 0 crashes. Two causes:
+
+    | | Minimal case | Cause | Fix |
+    |---|---|---|---|
+    | **C: renumbered hole** (5 seeds) | One file. Before `local function q() return d end` / `a.f = q()` / `b = 1` / `g2.h = b` / `return { k = 1 }`; after, `q` returns `b`. `PATCH:0` keeps `global-external`; scratch `number`. | A hole cell is keyed by its entry number (`LuaLinkFiles.kt:25`, read by `LuaLinkEval.holeValue`, line 86), but a cell's definition renders a hole term structurally, without the number (`Dr08Shows.t`, `final/Dr08Shows.kt:35` for a call). The relink resets only cells whose definition text changed (`Dr08Engine.kt:987`). The edit adds the hole `b` before the call, so the hole entries after it are renumbered. `PATCH:0`'s text is unchanged, and it is not reset. Its recorded read, `HOLE:7`, now means `g2`. That hole is reset and gets the same value as before (`global-external`), so the cutoff tells no reader. | **Fix C:** a hole term renders with its entry number (`#n`), so a renumbered hole changes every definition that holds it. |
+    | **J: two fixpoints of the R2 join** (16 seeds) | Before `m1`: `c = 1`, `m2`: `g1 = d` / `g1 = 1`, `m3`: `g1 = b`; after, `m1` `c = g1` and `m2` `g1 = c`. Six cells on the new cycle (`m1` `c`, `m2` `g1`, their holes and globals) relink to `{number}`; scratch has `{number, global-external}`. | `LuaLinkJoin.join` (`LuaLinkJoin.kt:9-13`, used by R2 at `LuaLinkEval.kt:154` and by members and `__call`) drops a contribution that is all `Unknown` when another is known. `m3`'s `g1` is only `global-external`. If the cycle carries `global-external`, `m2`'s `g1` is not all `Unknown`, and the atom survives. If it does not, the atom is absorbed. Both are fixpoints of `compute`: over each side's own final inputs, `compute` returns that side's value. The from-scratch link reads `g1` while `m2`'s cell is still empty, so it takes the first one. The relink reads it after `m2` holds `number`, so it takes the second. The settle cannot choose between two fixpoints. Raw and sound mismatches both occur, as extra or missing `Unknown`/`field-of-*` atoms. | None in the relink. With a probe flag that makes `join` a plain union, the same 9853 seeds read **0** in both orders, so J is the whole remainder. |
+
+    - Fix C removed seeds 458, 1528, 2476, 6427 and 9739. Rerun from the same seeds with fix C: 16 failing
+      seeds, key 13 cases (153 raw, 102 sound), history-free 16 (184, 133), all of class J. Rerun with fix C
+      and the union join: 0 raw, 0 export, 0 sound in both orders over all 9853 seeds.
+    - Why the corpus missed both. Corpus export edits do renumber holes, as the cost below shows. But a reader
+      goes stale only when the hole now at its old entry number has the same value as before, so that the
+      cutoff hides the change. Small programs, where `global-external` is everywhere, make that coincidence
+      common. A J case needs a new cycle through a global with an owner whose value is all `Unknown`.
+    - *DR-13's five members with fix C* (differ, gitsigns, kong, lnko, fallo; 608 edits, 271 digest-changed):
+      0 raw, 0 export, 0 sound, 0 drops. Fix C costs time: 4 export edits (differ `health.lua@7305`,
+      `merge/init.lua@71668`, gitsigns `gitsigns.lua@7262`, `repeat.lua@592`) now take 150 to 158 ms with
+      1641 to 1956 evaluations, where an earlier DR-13 run of the same edits had them under 25 ms. The added
+      `name.__t23 = 0` renumbers each later hole, so all their readers are reset. Differ's p99 goes from 9 ms to
+      150 ms (79 edits). Gitsigns' p99 goes from 9 to 152 ms; its 162 ms `util.lua@2802` swap is unchanged.
+    - *Evaluation cap.* 25 to 28 cases in key order and 22 in history-free order (0.2% to 0.3%) hit the
+      64-evaluation cap of DR-08, and one hit a settle that did not converge. Each falls back to a from-scratch
+      link, so they are not mismatches. The corpus never hit the cap. An example: seed 2911, one file whose
+      global `g1` is written from its own field (`g1, g3 = g1.f or {}, e`), edited by inserting
+      `local d = { h = {} }`. Not traced.
+  - *Not generated:* files added or removed; `---@class`, methods and `:` calls, `t[k]`, aliases, varargs,
+    multiple returns, parameters other than `id`'s, control flow, library (non-content) owners, string-keyed
+    tables.
+  - *Reading.*
+    - Fix C is a real relink defect: a hole is read by entry number, so a definition must change when the
+      number does. As a full reset of renumbered holes it costs 150 ms on export edits in large files.
+      TYPE-25-04 needs stable hole identity, or a map from old to new entry numbers applied to recorded reads,
+      instead.
+    - J is not a relink defect. R2's "known absorbs `Unknown`" join is not monotone, so a cycle through it
+      can have two fixpoints, and a link from empty and a relink find different ones. DR-08's baseline somewm
+      cell is the same thing. Equality with a from-scratch link needs either a monotone join in the cells,
+      with the absorption moved to rendering (a design change to R2, not made here, like DR-12's monotone
+      instantiation), or a control that accepts any fixpoint.
+    - With fix C and a union join the fuzzer reads 0 over 9853 cases in each order. Under the shipped join
+      it reads 16 failing cases out of 9853. The DR-13 rule's 0 on the corpus does not hold for these
+      programs.
 
 ## Technical Debt & Future Work
 - **TBD: dynamic `require(expr)`.** A hole with no module name stays unknown (design §3.6). Resolving
