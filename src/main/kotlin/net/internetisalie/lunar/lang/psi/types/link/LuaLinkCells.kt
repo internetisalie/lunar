@@ -64,6 +64,47 @@ internal class LuaLinkCells(
         }
     }
 
+    /** A copy whose values can be written without touching this one (design §3.5 State, copy-on-write). */
+    fun copy(): LuaLinkCells {
+        val copied = LuaLinkCells(file)
+        vars.copyInto(copied.vars)
+        holes.copyInto(copied.holes)
+        globals.copyInto(copied.globals)
+        patches.copyInto(copied.patches)
+        copied.export = export
+        return copied
+    }
+
+    /** The cell [key] names in this summary, or null when the summary no longer has it. */
+    fun cellOf(
+        key: Long,
+        names: LuaLinkNames,
+    ): LuaLinkCell? {
+        val kind = LuaLinkCellKind.entries.getOrNull(LuaLinkKeys.kindOf(key)) ?: return null
+        val index = LuaLinkKeys.indexOf(key)
+        val position =
+            when (kind) {
+                LuaLinkCellKind.VAR -> index.takeIf { it < vars.size }
+                LuaLinkCellKind.EXPORT -> index.takeIf { it == 0 }
+                LuaLinkCellKind.GLOBAL -> globalNames.binarySearch(names.name(index)).takeIf { it >= 0 }
+                LuaLinkCellKind.HOLE -> file.entryOfHole(index, names)
+                LuaLinkCellKind.PATCH -> index.takeIf { it < patches.size }
+            }
+        return position?.let { LuaLinkCell(this, kind, it) }
+    }
+
+    /** Copies from [from] the value of each key in [kept] that both summaries have. */
+    fun carry(
+        from: LuaLinkCells,
+        kept: Set<Long>,
+        names: LuaLinkNames,
+    ) {
+        kept.forEach { key ->
+            val source = from.cellOf(key, names) ?: return@forEach
+            cellOf(key, names)?.let { write(it, from.read(source)) }
+        }
+    }
+
     companion object {
         /** [cell]'s key (design §3.5 Keys): a GLOBAL by its name's id, a HOLE by its hole text's id. */
         fun keyOf(
@@ -106,6 +147,11 @@ internal class LuaLinkCellStore(
         private set
 
     fun isLinked(fileId: Int): Boolean = fileId in linked
+
+    /** Makes [adopted], a state's cells, readable as linked; they are never written through this store. */
+    fun adopt(adopted: Collection<LuaLinkCells>) {
+        adopted.forEach { linked[it.file.fileId] = it }
+    }
 
     /** Starts linking [members]: fresh, empty working cells for each. */
     fun begin(members: List<LuaLinkFile>): List<LuaLinkCells> {

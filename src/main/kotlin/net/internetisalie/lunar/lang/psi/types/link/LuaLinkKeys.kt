@@ -52,17 +52,28 @@ internal object LuaLinkKeys {
         fileId: Int,
         index: Int,
     ): Long {
-        require(index in 0 until INDEX_LIMIT) { "TYPE-25 link: key index $index does not fit 28 bits" }
+        require(index >= 0) { "TYPE-25 link: negative key index $index" }
+        if (index >= INDEX_LIMIT) throw LuaLinkKeyOverflow("TYPE-25 link: key index $index does not fit 28 bits")
         require(fileId >= 0) { "TYPE-25 link: negative file id $fileId" }
         return (kind.toLong() shl KIND_SHIFT) or (fileId.toLong() shl FILE_SHIFT) or index.toLong()
     }
 }
 
-/** An append-only table of names, each with a stable id (design §3.5 Keys). */
-internal class LuaLinkNames {
+/** A key index past 28 bits (design §3.5 Keys): the link or relink that meets it drops, as INDEX_OVERFLOW. */
+internal class LuaLinkKeyOverflow(
+    message: String,
+) : IllegalArgumentException(message)
+
+/**
+ * An append-only table of names, each with a stable id (design §3.5 Keys). Shared by every attempt on one
+ * state, so concurrent: ids are assigned by `computeIfAbsent`. Ids start at [firstId], 0 outside tests.
+ */
+internal class LuaLinkNames(
+    firstId: Int = 0,
+) {
     private val ids = ConcurrentHashMap<String, Int>()
     private val byId = ConcurrentHashMap<Int, String>()
-    private val next = AtomicInteger()
+    private val next = AtomicInteger(firstId)
 
     fun id(name: String): Int =
         ids.computeIfAbsent(name) {

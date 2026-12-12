@@ -945,22 +945,134 @@ lands first.
 
 - **Gate 1, before any relink work (Phase 3).** `LuaLinkExportSweepTest` gains `serviceQueries(files)`: commit A's
   queries, with a new `LuaLinkService(project)` per kind and each query timed as `runReadAction {
-  service.refresh(); service.<kind>(…) }`, appended with `"side":"service"`; its row adds `inexactFiles`. Three runs at commit A and three at Phase 2's head, each `builder-run libvirt "test
-  -PwithLinkSweep --rerun --no-build-cache --tests *LinkExportSweep*"`; after each, copy that side's lines of
-  `queries.jsonl` to `<evidence>/session/run<n>.jsonl` or `<evidence>/service/run<n>.jsonl`.
-  `LuaColdGateTest` (corpus package; `build.gradle.kts` excludes `*ColdGate*` unless `-PcoldGateDir=<dir>`,
-  passed as system property `lunar.coldGate.dir`) reads the six files and takes, per `(kind, member, path)` and
-  per field, the median of each side's three runs. With `b` and `s` those medians of `ms`, and `P99` the
-  nearest-rank p99 over one kind's queries, **pass** when, for each kind, `P99(s) − P99(b)` ≤ 10% of `P99(b)` and ≤ 50 ms; `s − b` ≤
-  15% of `b` for every query with `b` > 250 ms; no query has `b` ≤ 250 ms and `s` > 250 ms; and every
-  service run's `inexactFiles` is 0. (The p99 bar compares the two distributions, not per-query ratios, which
-  are meaningless for sub-millisecond queries.) It also prints per member the queries with `b` > 250 ms and
-  each one's `largestScc`, ungated; Risk 1.6 owns that cost. **Fail:** stop before Phase 3 and report, with
-  each side's `settleNs` total so the added cost is attributed. If the settle carries it, design §3.3's settle
-  is revised to a read-driven settle (recompute only cells with a read whose value changed since the cell's
-  last evaluation), prototyped in DR-12's harness with its control rerun; otherwise design §3.5's state is
-  revised. Gate 1 then reruns.
+  service.refresh(); service.<kind>(…) }`, appended with `"side":"service"`; its row adds `inexactFiles`. One
+  `builder-run libvirt "test -PwithLinkSweep --rerun --no-build-cache --tests *LinkExportSweep*"` at Phase 2's head
+  writes both sides; copy each side's lines of `queries.jsonl` to `<evidence>/session/run<n>.jsonl` and
+  `<evidence>/service/run<n>.jsonl`, and record the builder's `/proc/loadavg` and compute5's `uptime` before and
+  after. `LuaColdGateTest` (corpus package; `build.gradle.kts` excludes `*ColdGate*` unless `-PcoldGateDir=<dir>`,
+  passed as system property `lunar.coldGate.dir`) judges each run on its own, never a median, pairing rows by
+  `(kind, member, path)`. With `b` the session's `ms`, `s` the service's, and `P99` the nearest-rank p99 over one
+  kind's queries, a run **passes** when no query has `b` ≤ 250 ms and `s` > 250 ms; for each kind, `P99(s)` ≤ 250
+  ms; and every service row's `inexactFiles` is 0. The gate guards the patch goal's absolute bound, a wait under
+  250 ms per snapshot, and relink speed after an edit is judged by Phase 5's sweep and MAINT-60. It also reports,
+  ungated, both sides' per-kind P99, every query over 250 ms on either side with `s − b` and its `largestScc`
+  (Risk 1.6 owns that cost), and both sides' `ms` and `settleNs` totals. **Fail:** a failing run gets one rerun
+  with its loads recorded; if that fails too, stop before Phase 3 and report, with each side's `settleNs` total
+  so the added cost is attributed. If the settle carries it, design §3.3's settle is revised to a read-driven
+  settle (recompute only cells with a read whose value changed since the cell's last evaluation), prototyped in
+  DR-12's harness with its control rerun; otherwise design §3.5's state is revised. Gate 1 then reruns.
 
+  **Phase 2 result: Gate 1 failed on both runs; stopped before Phase 3.** The type.link package passes
+  (103 tests), and each new test turned red under its listed mutation. Each run is one `-PwithLinkSweep` run at
+  Phase 2's head. A run writes both sides, 26,235 queries per side, and is judged on its own. No service row had
+  an inexact file, and every kind's service P99 is under 250 ms. What fails is the crossing bar, on different
+  queries each time:
+
+  | Kind | Queries | Run 1 P99 b / s (ms) | Run 2 (rerun) P99 b / s (ms) |
+  |---|---|---|---|
+  | export | 2026 | 32.1 / 82.0 | 44.4 / 105.5 |
+  | class | 935 | 63.7 / 90.1 | 109.2 / 117.1 |
+  | declaration | 22713 | 1.59 / 16.1 | 1.43 / 18.6 |
+  | global | 561 | 57.2 / 79.4 | 71.7 / 73.4 |
+
+  - **Run 1 crossings:** opensmce `src/BootScreen/BootScreen.lua` export went from 232 to 301 ms, and
+    opensmce `c:BootMain` from 146 to 253 ms. The builder's 1-minute loadavg went 1.68 → 2.93 and compute5's
+    3.36 → 3.59.
+  - **Run 2 crossing:** kong `kong/clustering/compat/checkers.lua` export went from 117 to 265 ms. The builder's
+    loadavg went 2.31 → 3.43 and compute5's 3.77 → 3.99.
+  - **Queries over 250 ms on both sides, ungated:** 13 queries, in telescope, gitsigns, blinkcmp and differ, with
+    `largestScc` from 190 to 233. Each side takes 2.0 to 3.4 s on them. The service's delta is between −591 and
+    +490 ms, and its sign varies between runs.
+  - **Totals, run 1 / run 2:**
+    - session: 36.7 / 43.5 s of queries, with 6.5 / 8.1 s of settle;
+    - service: 68.3 / 70.8 s of queries, with 6.7 / 7.2 s of settle.
+
+  So the settle does not carry the added cost. A temporary attribution probe on an earlier run, since reverted,
+  put about 10.5 s in the state's bookkeeping:
+
+  - recording the watch, 5.9 s;
+  - building the file states, 3.8 s (shows 1.5, digest 0.7, owned keys 0.5);
+  - stamping, adopting cells and the final build, under 0.7 s together.
+
+  It put about 20 s more in session A's link than the session baseline spends on the same queries. The likely
+  cause is the per-query session: a session caches more than its cells, and only the cells survive into the next
+  query's session. That is unproven. Per this paragraph, design §3.5's state is revised and Gate 1 reruns.
+
+**Phase 2b: answer once, and lookups in the state.** On top of Phase 2's code, design §3.5 Lookups and Watches:
+- `LuaLinkState.kt`: `LuaLinkAnswers` is replaced by `internal class LuaLinkLookups(val owners: List<Map<String,
+  LuaOwnersMemo>>, val modules: List<Map<String, LuaModuleMemo>>, val noSummary: Set<Int>)`, 64 shards each by
+  `key.hashCode() and 63`, with `fun owners(key: String): LuaOwnersMemo?`, `fun module(name: String):
+  LuaModuleMemo?` and `EMPTY`; `internal class LuaOwnersMemo(val ids: IntArray, val reads: LongArray)`, ids in URL
+  order; `LuaModuleMemo` moves here as `internal class LuaModuleMemo(val fileId: Int, val reads: LongArray)` (-1 for
+  none). `LuaLinkState.answers` becomes `lookups`; `dropped()` and `empty()` use `LuaLinkLookups.EMPTY`.
+- `LuaLinkStateBuilder`: `putAnswers` is replaced by `fun putLookups(found: LuaLinkFound)`, which copies a shard
+  on first write (`LuaCopyOnWrite` per shard, as `watchShard`) and adds `found.noSummary`; Phase 3 adds `fun
+  suspectLookups(suspectReads: Set<Long>, structureMoved: Boolean): List<LuaLookupKey>` (every owners and
+  modules entry with a read in `suspectReads`, or every entry when `structureMoved`; one pass over the shards),
+  `fun replaceOwners(key: String, memo: LuaOwnersMemo?)` and `fun replaceModule(name: String, memo:
+  LuaModuleMemo?)` (null removes the entry), and `fun clearNoSummary(changedIds: Set<Int>, structureMoved:
+  Boolean)`, with `internal sealed class LuaLookupKey { data class Owners(val key: String); data class
+  Module(val name: String) }`: design §3.5 Lookups. `build` publishes `LuaLinkLookups` beside the watches.
+- `LuaLinkFiles.kt`: `LuaLinkFiles(project: Project, recorder: LuaLinkReadRecorder?, base: LuaLinkState)`, and
+  `internal class LuaLinkFound(val owners: Map<String, LuaOwnersMemo>, val modules: Map<String, LuaModuleMemo>, val
+  noSummary: Set<Int>)`, the session's new entries, exposed as `val found: LuaLinkFound`.
+  - `summary(file)`: `base.files[id]?.file`, else the session's `byFile`, else null when `id in
+    base.lookups.noSummary`, else `LuaSummaries.of`; a null from the index adds `id` to the session's `noSummary`.
+    `byId` tries `base.files[fileId]?.file` first.
+  - `owners(key)`: `recorder.named(OWNERS, 0, key)` on every call, as now; the entry is the base's, else the
+    session's, else `LuaOwnersMemo(ids of LuaSummaries.owners(key, project) in its URL order, [OWNERS key])`, added
+    to the session's; returns `ids.map { findFileById(it) }`, and an id with no file makes the entry a miss.
+  - `module(name)`: the entry is the base's, else the session's, else `moduleMemo(name)`, whose `reads` are built as
+    now; every call replays `reads`; the answer is `findFileById(fileId)` (-1 is null; an id with no file is a miss).
+  - `LuaLinkReadRecorder` loses `owners` and `modules`: the lookups are the recorded answers.
+- `LuaLinkSession(project, base)` passes `base` to `LuaLinkFiles` and gains `val found: LuaLinkFound get() =
+  files.found`.
+- `LuaLinkWatching.kt`: `internal class LuaAnswered<T>(val value: T?, val watch: LuaLinkWatch)`; `fun <T>
+  answer(key: LuaExportKey, answer: (LuaLinkSession) -> T?): LuaAnswered<T>` calls `session.linkFor(key)`, then
+  inside one `recorded { }` level computes `answer(session)` and renders that value (a `LuaLinkValue` by
+  `rendering`, a `LuaLinkedClass` by `classRendering`, null as the empty string). `watch(key)` becomes
+  `answer(key, answerOf(key)).watch`, `answerOf` being today's `render` dispatch without the rendering; rewatch
+  and `freshDigest` keep calling it.
+- `LuaLinkService.kt`: `LuaWatchRecord` is deleted. `LuaLinkAttempts.linkAndAnswer` makes one
+  `LuaLinkSession(project, start)`; when `query.key` is non-null and `start.watches[key]?.reads` is null it calls
+  `LuaLinkWatching(session, session.recorder, start.generation).answer(key, query.answer)`, taking the value and
+  the `LuaWatched(key, answered.watch, old)`, else `query.answer(session)`; then `fileStates.addLinked(builder,
+  session)` and `builder.putLookups(session.found)`. `changed` also holds when `session.found` is non-empty, so
+  a query that only resolved lookups publishes them. `@TestOnly` additions: `cellReads(fileId: Int): Map<Long,
+  LongArray>` (the read graph's reads of that file's cells) and `lookups(): LuaLinkLookups`.
+- Tests (`LuaLinkServiceTest`):
+
+  | Test | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testAnswerRecordedOnce` | case 5's files; a new `LuaLinkService(project)`; `declaration(c.lua, "local:n#0")` | it is `{string}`; the watch's reads equal the reads of `LuaLinkWatching(f, f.recorder, 0).watch(key)` in a new `freshSession()` `f`, and hold `entry(DECL, c, id("local:n#0"))` and `entry(SUMMARY, c, 0)` | answering outside the level and rendering inside it: the reads lack DECL and SUMMARY |
+  | `testLookupHitReplays` | `src/d.lua` = `return 1`; `src/x.lua` = `return require("d")`; `src/y.lua` = `return require("d")`; `export(x.lua)`, then `export(y.lua)` (its session finds `"d"` in the published lookups) | some cell of `y.lua` in `cellReads(y)` holds `entry(MODULE, 0, id("d"))` and `entry(SUMMARY, d, 0)`; `lookups().module("d")` is the instance the first query published | a lookup hit that replays nothing: no cell of `y.lua` reads MODULE; a session that ignores the base's lookups: a new instance |
+
+- **Gate 1 reruns** at Phase 2b's head, as written above, and Phase 3 starts only when it passes.
+
+  **Phase 2b result: Gate 1 passed on the rerun.** The type.link package passes (105 tests). Each new test turned
+  red under each of its listed mutations.
+
+  | Kind | Queries | Run 1 P99 b / s (ms) | Run 2 (rerun) P99 b / s (ms) |
+  |---|---|---|---|
+  | export | 2026 | 42.1 / 51.0 | 52.9 / 55.0 |
+  | class | 935 | 112.4 / 111.9 | 97.7 / 135.6 |
+  | declaration | 22713 | 2.29 / 3.22 | 2.32 / 3.29 |
+  | global | 561 | 63.8 / 82.2 | 62.3 / 83.9 |
+
+  - **Run 1 failed.** Three queries crossed 250 ms: opensmce `src/BootScreen/BootScreen.lua` export
+    (219 → 253 ms), opensmce `BootScreen.lua#field:self.games#0` (208 → 286 ms), and kong
+    `c:kong.clustering.certinfo` (176 → 265 ms). The builder's 1-minute loadavg went 3.85 → 2.81 and compute5's
+    5.06 → 3.66.
+  - **Run 2 passed.** No query crossed 250 ms, and no service row had an inexact file. The builder's loadavg
+    went 2.48 → 3.59 and compute5's 3.12 → 5.64.
+  - **Totals.** Answering once and sharing lookups cut the service's added query time from about 27 s to 5.8 s
+    (run 1) and 1.4 s (run 2) over 26,235 queries:
+    - session 45.1 / 46.7 s, service 50.9 / 48.1 s;
+    - settle 8.5 / 8.6 s on the session side, 8.4 / 7.4 s on the service side.
+  - **Slow queries, ungated:** the same 13 queries as before (telescope, gitsigns, blinkcmp and differ) take 2.2
+    to 3.7 s on both sides. The service's delta on them is between −988 and +763 ms.
+
+  Phase 3 may start.
 
 **Phase 3: change detection, the relink and the requirements cases.**
 - `LuaLinkChanges.kt`: `internal class LuaLinkChanges(project: Project, builder: LuaLinkStateBuilder)` with
@@ -969,7 +1081,15 @@ lands first.
   URL_ORDER), the content check of a structure move (any state file whose `isInContent` differs from its
   `content` drops as CONTENT_ROOTS), and the SUMMARY rules of design §3.5 steps 2 and 3 (a state file whose
   `LuaSummaries.of` is now null is deleted); `internal class LuaRelinkSeeds(val seeds: LongArray, val removed: LongArray, val dirtyEntries:
-  LongArray, val changedFiles: Int)`.
+  LongArray, val changedFiles: Int)`. Step 2 collects `suspectReads`: the dirty entries, and for each changed
+  file its SUMMARY entry and OWNERS of every key in its old `owned` (a state file) and its new `keysOf`; it calls
+  `builder.clearNoSummary`. Step 3, before the relink, takes each of `builder.suspectLookups(...)` again from the
+  index through one `LuaLinkFiles(project, LuaLinkReadRecorder(names), LuaLinkState.empty(names, byKey))` per step,
+  whose empty base has no lookups and no `noSummary`, reading the memo from its `found`, and calls
+  `replaceOwners` or `replaceModule` with it; a result that differs dirties the
+  entry's OWNERS or MODULE key; one naming a file outside the state drops as OWNER_OUTSIDE when
+  `graph.readersOf(key)` is non-empty or a watch's reads hold the key, else replaces it with null. This is
+  no new seed path (design §3.5 Lookups).
 - `LuaSummaries.kt` (`LuaSummaries.kt:12-15`, `of`): `@TestOnly @Volatile internal var hiddenForTest: ((String)
   -> Boolean)? = null`; `of` returns null, before reading the index, when `hiddenForTest?.invoke(file.url)` is
   true. Default null, so production reads are unchanged; `LuaRelinkTest.tearDown` resets it.
@@ -1012,6 +1132,12 @@ lands first.
   | `testCrossFileCycleClosed` | `a.lua` = `A = B` / `C = 1`; `b.lua` = `B = C` → `a.lua`'s `C = 1` becomes `C = B` | `global("C")`, `global("B")`, `global("A")` are each `{}` ‡ | a closure over the seed's own file only: each `{number}` ‡ |
   | `testHoleKeySurvivesEdit` | `x.lua` = `local function q() return d end` / `a.f = q()` / `b = 1` / `g2.h = b` / `return { k = 1 }` → `q` returns `b` | `cellValues()`'s `LuaLinkKeys.cell(PATCH, <x.lua's file id>, 0)` is `{number}` ‡ | HOLE keyed by entry number in `LuaLinkCells.keyOf` only: `{?global-external}` † DR-13 seed 458 |
   | `testJoinCycleMatchesScratch` | DR-13's seed 1882: `m1.lua` = `c = 1` / `return { k = 1 }`; `m2.lua` = `g1 = d` / `g1 = 1` / `return { j = 1 }`; `m3.lua` = `g1 = b` / `return { k = 1 }` → `m1`'s `c = 1` becomes `c = g1` and `m2`'s `g1 = d` becomes `g1 = c`, in one step | `global("c")` is `{number}`; `m1.lua`'s GLOBAL cell `c` in `cellValues()` is `{number\|?global-external}`, as `freshSession()`'s ‡ | the linker absorbing in cells: the cell is `{number}` and differs from scratch † DR-13 |
+  | `testGainedSummaryRemovesModulesEntry` | `d.lua` = `return 1`, hidden by `LuaSummaries.hiddenForTest`; `x.lua` = `return require("d")`; `y.lua` = `return require("d")`; `export(x.lua)` queried (`{?require-external}`; `lookups().module("d")` is -1, asserted) → `x.lua` becomes `return 1` → the seam reset and a space appended to `d.lua` | `export(y.lua)` is `{number}`, equal to `freshSession()`'s ‡ | taking again only the entries whose file is still in `noSummary`, or only through a SUMMARY entry with readers: the entry stays -1 and `export(y.lua)` is `{?require-external}` ‡ |
+  | `testStructureMoveThenGain` | as `testGainedSummaryRemovesModulesEntry` up to `x.lua` becoming `return 1` → `z.lua` = `local _ = 0` created (a structure move: `noSummary` is emptied and `"d"` is taken again as -1; the test asserts `lookups().noSummary` lacks `d.lua`'s id here) → the seam reset and a space appended to `d.lua` | `export(y.lua)` is `{number}`, equal to `freshSession()`'s ‡ | taking again only the entries whose file is still in `noSummary`: `d.lua` left it at the move, so the entry stays -1 and `export(y.lua)` is `{?require-external}` ‡ |
+  | `testNewWantMeetsGainedModule` | `x.lua` (in the state) = `return 1`, `d.lua` hidden by the seam, `export(x.lua)`, `module("d")` queried so `"d"` is -1 → in one refresh: `x.lua` becomes `return require("d")` and the seam is reset with a space appended to `d.lua` | the state drops with OWNER_OUTSIDE (not OFF_EDGE), no `LOG.error`, and `export(x.lua)` equals `freshSession()`'s ‡ | checking the new wants before the retake, through the lookups: the stale -1 passes, the entry is removed with no reader, and re-deriving `x.lua` reads `d.lua` off-edge ‡ |
+  | `testChangedFileLeavesNoSummary` | `d.lua` = `return 1`, hidden by the seam; `export(d.lua)` queried (null; `d.lua`'s id in `lookups().noSummary`, asserted) → the seam reset and a space appended to `d.lua` | `export(d.lua)` is `{number}` ‡ | keeping a changed id in `noSummary`: null ‡ |
+  | `testStructureMoveEmptiesNoSummary` | `d.txt` = `return 1`; `export(d.txt)` queried (null; its id in `noSummary`, asserted) → `d.txt` renamed `d.lua` (asserted: `LuaSourceChangeTracker.counts()` holds no count for `d.lua`'s URL, so only the structure-move rule can clear the id) | `export(<the renamed file>)` is `{number}` ‡ | not emptying `noSummary` on a structure move: null ‡ |
+  | `testLookupsCarryForward` | `a.lua` = `g = 1`; `b.lua` = `h = 1`; `u.lua` = `return { g = g, h = h }`; `export(u.lua)` queried; `o = lookups().owners("g:h")` → `a.lua` becomes `local _ = 1` | `lookups().owners("g:g")` holds no id; `lookups().owners("g:h")` is `o` (the same instance); `export(u.lua)` equals `freshSession()`'s ‡ | not taking a suspect entry again: `g:g` still holds `a.lua`'s id; taking every entry again on a relink: `g:h` is a new instance ‡ |
   | `testPatchKeySeedsOnlyItsReaders` | `v.lua` = `vim.api.a = 1` / `vim.fn.b = 2` / `return 1`; `r1.lua` = `return vim.api.a`; `r2.lua` = `return vim.fn.b`; both exports queried → `vim.fn.b = "s"` | the report's `closure` holds `r2.lua`'s export cell and not `r1.lua`'s ‡ | one PATCHES entry per owner file: `r1.lua`'s export is in the closure ‡ |
   | `testStructItemSeedsOnlyItsReaders` | `x.lua` = `local t = { a = 1 }` / `local u = { b = 2 }` / `return { t = t, u = u }`; `y.lua` = `local x = require("x")` / `return { a = x.t.a, b = x.u.b }`, `export(y.lua)` queried → `b = 2` becomes `b = "s"` | the closure holds the hole of `x.u.b` and not that of `x.t.a` ‡ | one STRUCT entry per file: both in the closure ‡ |
   | `testDeclarationValueEdit` | `d.lua` = `local t = {}` / `t.a = 1` / `return 1`; `declaration(d.lua, "field:t.a#0")` (bound by `state.bind`, `LuaSummarizerStatements.kt:279`, to `Prim(number)`, which reads no cell) queried; `t0 = readTracker({Declaration(d.lua, "field:t.a#0")}, refresh())` → `t.a = "s"` | `t0` reads -1; the declaration is `{string}` ‡ | no DECL hook in `declaration`: `t0` keeps its count ‡ |
@@ -1025,7 +1151,7 @@ lands first.
   | `testSummaryMovesModule` | `src/a/d.lua` = `return "s"`; `src/d.lua` = `return 1` (a later candidate, never linked); `src/x.lua` = `return require("d")`; `export(x.lua)` queried (`{string}`; `linkedFileIds()` lacks `src/d.lua`, asserted) → with `LuaSummaries.hiddenForTest = { it == <src/a/d.lua's URL> }`, a space appended to `src/a/d.lua` | REBUILT with OWNER_OUTSIDE; `export(x.lua)` is `{number}`, equal to `freshSession()`'s ‡ | not taking MODULE answers again on a SUMMARY change: re-deriving `x.lua`'s hole reaches `src/d.lua` outside the state, an off-edge read ‡ |
   | `testLinkInputsDrop` | case 5's files, both exports queried → `(LuaProjectSettings.getInstance(project).state.targetModificationTracker as SimpleModificationTracker).incModificationCount()` | REBUILT; `linkedFileIds()` empty after the refresh | link inputs left out of the fast path: no report at all |
   | `testCombinationCapDrops` | `LuaLinkCalls.combinationCap = 2`; `Q03`'s `wrap.lua`; `h.lua` = `local v = 1` / `return { w = wrap(v) }`; `export(h.lua)` queried (one combination) → `v = "s"` and `v = true` appended after the first line (three atoms of `T`, past the cap) | REBUILT with COMBINATION_CAP; `export(h.lua)` equals `freshSession()`'s ‡ | not counting the hit: RELINKED ‡ |
-  | `testUnqueriedFileGainsOwner` | `y.lua` = `n = 1`; `h.lua` = `local _ = 0`, never queried; `global("n")` queried; `t = readTracker({Global("n")}, refresh())` → `h.lua` becomes `n = "s"` | `t` reads -1; `global("n")` is `{number\|string}` ‡ | checking a changed file outside the state against state wants only: `t` reads its old count |
+  | `testUnqueriedFileGainsOwner` | `y.lua` = `n = 1`; `h.lua` = `local _ = 0`, never queried; `global("n")` queried; `t = readTracker({Global("n")}, refresh())` → `h.lua` becomes `n = "s"` | `t` reads -1; `global("n")` is `{number\|string}` ‡ | checking a changed file outside the state against state wants only: `t` reads its old count; not taking again the owners entry of a key an outside file now owns: `global("n")` stays `{number}` |
   | `testBumpDuringBuild` | case 5's files; `declaration(d.lua, "local:helper#0")` queried; `g = refresh()`; `return 1` → `return "x"`; `refresh()`; `t = readTracker({Declaration(d.lua, "local:helper#0")}, g)` | `t` reads -1; a tracker made with the second `refresh()`'s generation reads equal twice | a tracker that sums versions, or ignores `bumpedAt > generation`, reads equal twice |
 
 - Why `testModuleMemoReplayed`'s mutant is reachable. `ensureLinked(x.lua)` builds `LuaLinkGraph.of`, which

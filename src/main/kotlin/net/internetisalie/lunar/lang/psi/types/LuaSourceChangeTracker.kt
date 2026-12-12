@@ -44,9 +44,11 @@ class LuaSourceChangeTracker(
     private val structureEpoch = SimpleModificationTracker()
     private val stampTotal = LuaStampTotal()
     private val answerMemo = AtomicReference(LuaAnswerMemo(Long.MIN_VALUE))
+    private val total = AtomicLong()
 
     fun fileChanged(url: String) {
         fileCounters.computeIfAbsent(url) { AtomicLong() }.incrementAndGet()
+        total.incrementAndGet()
     }
 
     fun structureChanged() {
@@ -54,6 +56,12 @@ class LuaSourceChangeTracker(
     }
 
     fun countOf(url: String): Long = fileCounters[url]?.get() ?: 0L
+
+    /** Every [fileChanged] call so far: TYPE-25 design §3.5 step 1's fast path compares it. */
+    fun totalCount(): Long = total.get()
+
+    /** A copy of every URL's count (TYPE-25 design §3.5 step 2). */
+    fun counts(): Map<String, Long> = fileCounters.mapValues { it.value.get() }
 
     /** File-less PSI events, file creation, deletion and rename (MAINT-63 design §3.3). */
     fun structureCount(): Long = structureEpoch.modificationCount

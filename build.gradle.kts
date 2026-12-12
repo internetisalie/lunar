@@ -478,6 +478,16 @@ tasks {
             val linkSweepDir = layout.buildDirectory.dir("link-sweep").get().asFile
             doFirst { linkSweepDir.deleteRecursively() }
         }
+        // TYPE-25-04 Gate 1: the cold path's timing gate over the link sweep's query rows. Opt-in:
+        // `./gradlew test -PcoldGateDir=<dir> --tests '*ColdGate*'`, <dir> holding session/run*.jsonl and service/run*.jsonl.
+        if (!project.hasProperty("coldGateDir")) {
+            filter {
+                excludeTestsMatching("*ColdGate*")
+                isFailOnNoMatchingTests = false
+            }
+        } else {
+            systemProperty("lunar.coldGate.dir", project.findProperty("coldGateDir")?.toString() ?: "")
+        }
         // MAINT-65: alone-read findings digests (MAINT-65-02). Opt-in:
         // `./gradlew test -PwithAloneDigest -PaloneDigestBase=<sweep.jsonl> -PaloneDigestChange=<sweep.jsonl> --tests '*LuaAloneDigestTest*'`.
         if (!project.hasProperty("withAloneDigest")) {

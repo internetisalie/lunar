@@ -1,9 +1,9 @@
 package net.internetisalie.lunar.lang.psi.types.link
 
 /**
- * Collects what one cell's computation, or one query, reads (design §3.5 Recorded reads): cell and entry keys,
- * plus the OWNERS and MODULE answers. One level only, so a query links its missing closure before its own
- * [begin]; with none open every call is a no-op and [since] is empty.
+ * Collects what one cell's computation, or one query, reads (design §3.5 Recorded reads): cell and entry keys;
+ * the OWNERS and MODULE answers are the state's lookups. One level only, so a query links its missing closure
+ * before its own [begin]; with none open every call is a no-op and [since] is empty.
  */
 internal class LuaLinkReadRecorder(
     val names: LuaLinkNames,
@@ -14,12 +14,6 @@ internal class LuaLinkReadRecorder(
     /** Whether a level is open, so a caller can skip building a key nobody records. */
     var isOpen: Boolean = false
         private set
-
-    /** Each OWNERS answer: the owners' file ids, sorted. */
-    val owners: MutableMap<String, IntArray> = HashMap()
-
-    /** Each MODULE answer: the module's file id, or -1 for none. */
-    val modules: MutableMap<String, Int> = HashMap()
 
     fun begin() {
         check(!isOpen) { "TYPE-25 link: a read level is already open" }

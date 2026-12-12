@@ -58,75 +58,120 @@ internal fun linkFileId(file: VirtualFile): Int? {
     return FileBasedIndex.getFileId(file)
 }
 
-/** R1's memoized answer for one module name, and the MODULE and SUMMARY reads that answer rests on. */
-internal class LuaModuleMemo(
-    val file: VirtualFile?,
-    val reads: LongArray,
-)
+/** A session's new lookup entries (design §3.5 Lookups), which its attempt adds to the state it publishes. */
+internal class LuaLinkFound(
+    val owners: Map<String, LuaOwnersMemo>,
+    val modules: Map<String, LuaModuleMemo>,
+    val noSummary: Set<Int>,
+) {
+    fun isEmpty(): Boolean = owners.isEmpty() && modules.isEmpty() && noSummary.isEmpty()
+}
 
 /**
- * The summaries, owners and modules one link session reads, each memoized for the session (TYPE-25-02
- * plan, phase 1). Holds files only for the life of the session, which is one query.
+ * The summaries, owners and modules one link session reads (TYPE-25-02 plan, phase 1), answered from [base]'s
+ * files and lookups first, then from the session's own new entries, then from the index (design §3.5
+ * Lookups). Holds files only for the life of the session, which is one query.
  */
 internal class LuaLinkFiles(
     private val project: Project,
     val recorder: LuaLinkReadRecorder? = null,
+    private val base: LuaLinkState = LuaLinkState.empty(),
 ) {
     private val byFile = HashMap<VirtualFile, LuaLinkFile?>()
     private val byFileId = HashMap<Int, LuaLinkFile>()
-    private val ownersByKey = HashMap<String, List<VirtualFile>>()
-    private val modules = HashMap<String, LuaModuleMemo>()
+    private val ownersFound = HashMap<String, LuaOwnersMemo>()
+    private val modulesFound = HashMap<String, LuaModuleMemo>()
+    private val noSummaryFound = HashSet<Int>()
 
     val targetProject: Project get() = project
 
-    /** [file]'s summary, or null when it has none. */
-    fun summary(file: VirtualFile): LuaLinkFile? =
-        byFile.getOrPut(file) {
-            LuaSummaries.of(file, project)?.let { summary ->
-                LuaLinkFile(FileBasedIndex.getFileId(file), file.url, summary).also { byFileId[it.fileId] = it }
-            }
-        }
+    /** The session's new lookup entries. */
+    val found: LuaLinkFound get() = LuaLinkFound(ownersFound, modulesFound, noSummaryFound)
 
-    /** The owners of [key], sorted by URL; records the OWNERS read on every call, and its answer. */
+    /** [file]'s summary, or null when it has none. */
+    fun summary(file: VirtualFile): LuaLinkFile? {
+        val id = linkFileId(file)
+        id?.let { base.files[it]?.file }?.let { return it }
+        return byFile.getOrPut(file) { indexed(file, id) }
+    }
+
+    /** [file]'s summary from the index, unless the base knows it has none; a null adds [id] to `noSummary`. */
+    private fun indexed(
+        file: VirtualFile,
+        id: Int?,
+    ): LuaLinkFile? {
+        if (id != null && id in base.lookups.noSummary) return null
+        val summary = LuaSummaries.of(file, project)
+        if (summary == null) {
+            id?.let { noSummaryFound += it }
+            return null
+        }
+        return LuaLinkFile(FileBasedIndex.getFileId(file), file.url, summary).also { byFileId[it.fileId] = it }
+    }
+
+    /** The owners of [key], sorted by URL; records the OWNERS read on every call. */
     fun owners(key: String): List<VirtualFile> {
         recorder?.named(LuaLinkEntryKind.OWNERS, 0, key)
-        return ownersByKey.getOrPut(key) {
-            LuaSummaries.owners(key, project).also { owners ->
-                recorder?.owners?.put(key, owners.mapNotNull { linkFileId(it) }.sorted().toIntArray())
-            }
-        }
+        return filesOf(base.lookups.owners(key)) ?: filesOf(ownersFound[key]) ?: indexedOwners(key)
+    }
+
+    private fun indexedOwners(key: String): List<VirtualFile> {
+        val owners = LuaSummaries.owners(key, project)
+        val reads = recorder?.names?.let { longArrayOf(LuaLinkKeys.entry(LuaLinkEntryKind.OWNERS, 0, it.id(key))) }
+        ownersFound[key] = LuaOwnersMemo(owners.mapNotNull { linkFileId(it) }.toIntArray(), reads ?: NO_READS)
+        return owners
+    }
+
+    /** [memo]'s owners, or null for no entry or one with an id that has no file (a miss). */
+    private fun filesOf(memo: LuaOwnersMemo?): List<VirtualFile>? {
+        val ids = memo?.ids ?: return null
+        val owners = ids.asList().mapNotNull { fileOf(it) }
+        return owners.takeIf { it.size == ids.size }
     }
 
     /** The file with id [fileId], with its summary. */
     fun byId(fileId: Int): LuaLinkFile? =
-        byFileId[fileId] ?: VirtualFileManager.getInstance().findFileById(fileId)?.let { summary(it) }
+        base.files[fileId]?.file ?: byFileId[fileId] ?: fileOf(fileId)?.let { summary(it) }
 
     /**
      * R1: the first module candidate with a summary; source-path pattern hits first, the rest by URL. Every call,
-     * hit or miss, replays the answer's reads and records the answer (design §3.5 Recorded reads).
+     * hit or miss, replays the answer's reads (design §3.5 Recorded reads).
      */
     fun module(name: String): VirtualFile? {
-        val memo = modules.getOrPut(name) { moduleMemo(name) }
-        recorder?.let { reads ->
-            reads.replay(memo.reads)
-            reads.modules[name] = memo.file?.let { linkFileId(it) } ?: -1
-        }
-        return memo.file
+        val answer = moduleOf(base.lookups.module(name)) ?: moduleOf(modulesFound[name]) ?: indexedModule(name)
+        recorder?.replay(answer.memo.reads)
+        return answer.file
+    }
+
+    /** [memo]'s answer, or null for no entry or one whose id has no file (a miss). */
+    private fun moduleOf(memo: LuaModuleMemo?): LuaModuleAnswer? {
+        if (memo == null) return null
+        if (memo.fileId < 0) return LuaModuleAnswer(memo, null)
+        return fileOf(memo.fileId)?.let { LuaModuleAnswer(memo, it) }
     }
 
     /** The answer, with its MODULE read and the SUMMARY read of each candidate examined, built with no level open. */
-    private fun moduleMemo(name: String): LuaModuleMemo {
+    private fun indexedModule(name: String): LuaModuleAnswer {
         val examined = mutableListOf<VirtualFile>()
         val found =
             orderedCandidates(name).firstOrNull { candidate ->
                 examined.add(candidate) &&
                     summary(candidate) != null
             }
-        val names = recorder?.names ?: return LuaModuleMemo(found, LongArray(0))
+        val memo = LuaModuleMemo(found?.let { linkFileId(it) } ?: -1, moduleReads(name, examined))
+        modulesFound[name] = memo
+        return LuaModuleAnswer(memo, found)
+    }
+
+    private fun moduleReads(
+        name: String,
+        examined: List<VirtualFile>,
+    ): LongArray {
+        val names = recorder?.names ?: return NO_READS
         val moduleRead = LuaLinkKeys.entry(LuaLinkEntryKind.MODULE, 0, names.id(name))
         val summaryReads =
             examined.mapNotNull { file -> linkFileId(file)?.let { LuaLinkKeys.entry(LuaLinkEntryKind.SUMMARY, it, 0) } }
-        return LuaModuleMemo(found, (listOf(moduleRead) + summaryReads).toLongArray())
+        return (listOf(moduleRead) + summaryReads).toLongArray()
     }
 
     private fun orderedCandidates(name: String): List<VirtualFile> {
@@ -138,4 +183,16 @@ internal class LuaLinkFiles(
         val rest = all.filter { it !in patternHits }.sortedBy { it.url }
         return patternHits.filter { it in all } + rest
     }
+
+    private fun fileOf(fileId: Int): VirtualFile? = VirtualFileManager.getInstance().findFileById(fileId)
+
+    private companion object {
+        val NO_READS = LongArray(0)
+    }
 }
+
+/** One module lookup's entry and the file it resolves to now. */
+private class LuaModuleAnswer(
+    val memo: LuaModuleMemo,
+    val file: VirtualFile?,
+)

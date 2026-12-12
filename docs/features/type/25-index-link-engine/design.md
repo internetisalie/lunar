@@ -112,7 +112,7 @@ summarizer's statement and expression halves) are defined in its detailed plan.
 
 Fields-only holders seen only in these signatures (`LuaSummaryTypeScope`, `NodeKind`, `LuaLinkScc`,
 `LuaLinkInputs`, `LuaLinkedScc`, `LuaLinkedClass`, `LuaLinkPass`, `LuaSettle`, `LuaLinkEntryKind`, `LuaLinkWatch`, `LuaRelinkSeeds`,
-`LuaRelinkOutcome`, `LuaRelinkReport`, `LuaRelinkKind`, `LuaDropCause`, `LuaHoleMemo`, `LuaModuleMemo`, `LuaLinkSemantics`) are defined by the owning story's detailed plan.
+`LuaRelinkOutcome`, `LuaRelinkReport`, `LuaRelinkKind`, `LuaDropCause`, `LuaHoleMemo`, `LuaModuleMemo`, `LuaOwnersMemo`, `LuaLinkLookups`, `LuaLinkSemantics`) are defined by the owning story's detailed plan.
 
 Apart from `LuaLinkService`, which is constructed with its `Project` as `LuaSourceChangeTracker` is, no
 class holds a `Project`, `PsiFile` or `VirtualFile` in a field that outlives a call. Files are
@@ -621,14 +621,14 @@ parameter table `LuaGenericBinder.matchTable` matches and STRUCT_FUNCTION of eac
 hook); GLOBAL_DECL of each
 owner R2 reads; ALIAS of each owner of `c:n` that `classRef` reads; PATCH_KEY of each owner and chain
 `LuaLinkPatches.matching` reads; OWNERS for `LuaLinkFiles.owners(key)` and MODULE for `LuaLinkFiles.module(name)`,
-each of the last two with its answer (owner file ids sorted, or the module's file id, -1 for none); and DECL of
+each of the last two answered from a lookup entry (State, Lookups); and DECL of
 `(file, path)` for each `LuaLinkSession.declaration(file, path)`, recorded before the path is looked up, so an
 absent path is a read too; and SUMMARY of each file whose summary's existence an answer depended on:
 each candidate `LuaLinkFiles.module` examines, and the file of `LuaLinkSession.export` and `declaration`,
-recorded before their early return on a missing summary (`LuaLinkSession.kt:36`, `:60`). `owners` records its
-read on every call. `module`'s memo stores, with its answer, its MODULE read and the SUMMARY read of each
-candidate it examined, and every call, hit or miss, replays them: the session's link graph fills that memo
-before any cell is computed (`LuaLinkGraph.kt:69`), so without the replay no cell would record a MODULE read. A
+recorded before their early return on a missing summary (`LuaLinkSession.kt:36`, `:60`). An owners or module
+lookup entry stores its reads, and every call, hit or miss, replays them: the session's link graph resolves
+modules before any cell is computed (`LuaLinkGraph.kt:69`), and an entry may come from an earlier query, so
+without the replay no cell would record a MODULE read. A
 re-evaluation's record (§3.3 Cells) stores, with its value, the reads made while computing it, and a hit
 replays them, as the mention cache does. Each watched answer has a session of its own (Watches), and a link's evaluator
 clears its records per cell, so a record hit only repeats reads already made in the same scope; the stored
@@ -638,13 +638,48 @@ reads keep a record's value and reads together. A cell keeps the reads of its la
 file (`LuaLinkFileState`) its `LuaLinkFile`, digest, the `countOf(url)` it saw, owned keys (`keysOf`),
 wants (`LuaLinkWants.of`), its definition renderings (`LuaLinkShows`) and its cells; the read graph
 (each cell's reads and each key's readers, sharded by the key's file id, shard 0 for OWNERS and MODULE);
-the recorded OWNERS and MODULE answers; ranks; the watches; the wanted counts and the named map (step 2); the
+the lookups (below); ranks; the watches; the wanted counts and the named map (step 2); the
 seen stamp (`totalCount()`, `structureCount()`, every URL count it compared, the link inputs); a generation;
 its `LuaLinkNames`; per file its `isInContent`; and per file `exact`, false when the file's SCC did not settle in its last from-scratch
 link. A drop discards every flag; a file is inexact again only if its next link fails to settle too. The
 state is **closed**: every want of a state file resolves only to state files. A query whose closure is
 outside the state links the missing SCCs with `LuaSccLinker` against the state's cells (upstream SCCs are
 in the state or in the same link) and adds them.
+
+**Lookups.** `LuaLinkLookups` holds the index answers a session would otherwise resolve for itself, so each
+query reuses what earlier queries resolved:
+- `owners`: per index key (`g:<name>`, `c:<name>`, …) a `LuaOwnersMemo`: the owner file ids in URL order and its
+  reads, the OWNERS entry of the key;
+- `modules`: per module name a `LuaModuleMemo`: R1's file id (-1 for none) and its reads, the MODULE entry of the
+  name and the SUMMARY entry of each candidate examined;
+- `noSummary`: the ids of files whose summary is null. A state file's summary is its `LuaLinkFileState.file`.
+
+Entries hold file ids, never a `VirtualFile`; a hit resolves them with `findFileById`, and an id with no file
+makes the entry a miss. A session answers from the base state's lookups, then from its own new entries, then
+from the index; the attempt adds the new entries to the state it publishes, through the same `compareAndSet`.
+`owners` and `modules` are sharded into 64 maps by key hash and copied on first write, as the watches are.
+These entries are the recorded OWNERS and MODULE answers that step 3 takes again. An entry is **suspect**
+when one of its reads is a dirty entry, or is the SUMMARY entry of a changed file, or OWNERS of a key a changed
+file owns now or owned at its last link (step 2 collects these for every changed file, in the state or not,
+whatever its summary did); on a structure move every entry is suspect. Step 3 takes every suspect entry again
+before the relink: it resolves from the index (`LuaSummaries.owners`, or R1's candidates with `LuaSummaries.of`
+each), never through the lookups or `noSummary`, which would return the entry itself, and the result, with the
+reads of that resolution, **replaces** the entry. A result that differs makes the entry's OWNERS or MODULE entry
+dirty. A result naming a file outside the state drops (OWNER_OUTSIDE) when that OWNERS or MODULE entry has a
+reader (a cell or a watch), and otherwise removes the entry, which constrains nothing. Other entries carry
+forward. `noSummary` only answers `summary`: step 2 removes every changed file's id from it and empties it on
+a structure move. A drop empties all three. Taking an entry again is not a seed: its readers are seeded through
+the dirty entry, or are watches step 2 bumps.
+
+No entry outlives a change to what it read. An owners answer is a function of which files own its key; a
+modules answer, of the candidate list and whether each examined candidate has a summary. A file's owned keys
+and its summary change only with its content, which moves its count and makes it a changed file, so every
+entry that read its SUMMARY or the OWNERS of a key it owns or owned is suspect. The candidate list, a file's
+name or type, and a file appearing or going change only with the structure count, which makes every entry
+suspect. Source-path patterns and content roots are link inputs or CONTENT_ROOTS, which drop. An entry a
+session filled while an edit landed carries the attempt's stamp, taken before the session ran, so the next
+`refresh()` sees that file as changed. Taking every suspect entry again therefore leaves no entry resting on a
+read that changed, whether or not any cell still reads it.
 
 **Ranks.** Tarjan's algorithm over every state cell's cell reads, roots and neighbours in key order (a
 new iterative Tarjan over `Long` keys: `LuaLinkTarjan` is private to `LuaLinkGraph.kt`, works on file ids
@@ -689,9 +724,11 @@ term, a patch's root, path and value.
    rendering differs or that was added or removed, each PATCH_KEY whose patch set differs, each DECL whose
    rendering differs or whose path was added or removed, CLASS or ALIAS per name whose rendering differs or that
    is present on one side only,
-   GLOBAL_DECL per global added or removed, OWNERS per key added to or removed from the owned set. If the new wants name a key with an owner outside the state, or a module outside it,
-   drop (OWNER_OUTSIDE). On a structure move, every recorded OWNERS and MODULE answer is taken again; one that
-   differs is a dirty entry, and one naming a file outside the state drops (OWNER_OUTSIDE). When any SUMMARY
+   GLOBAL_DECL per global added or removed, OWNERS per key added to or removed from the owned set. Every suspect lookup entry is taken again (Lookups: on a structure move, all of them); one that differs
+   is a dirty entry, and one naming a file outside the state drops (OWNER_OUTSIDE) or is removed, as Lookups says.
+   A key "has a reader" when a cell's reads, a watch's reads in the builder after step 2's bumps, or a changed file's
+   new wants hold it. Only then are the new wants checked, each resolved from the index, never through the lookups or
+   `noSummary`: if one names a key with an owner outside the state, or a module outside it, drop (OWNER_OUTSIDE). When any SUMMARY
    entry is dirty (here or in step 2), every recorded MODULE answer is taken again by the same rule, since R1's
    first candidate with a summary is what a gain or loss moves: re-deriving a reader of that entry would
    otherwise call `LuaLinkFiles.module` and could reach a file outside the state, an off-edge read. (Every recorded answer, not
@@ -714,6 +751,8 @@ closure from scratch. A watch with cleared reads is never recomputed: every trac
 created before the drop and is already stale, and the next query of the key records it again.
 The causes are `LuaDropCause`: INPUTS, OWNER_OUTSIDE, URL_ORDER, CONTENT_ROOTS, INDEX_OVERFLOW, EVAL_CAP,
 COMBINATION_CAP, SETTLE, OFF_EDGE, INEXACT.
+An INDEX_OVERFLOW drop retries the query once on the dropped state; a second overflow in that retry is
+rethrown.
 
 **The relink** (`LuaRelinker`, DR-14's rule):
 1. **Closure.** The transitive reader closure of the seeds over the read graph's cell readers (a reader of a
@@ -730,12 +769,13 @@ COMBINATION_CAP, SETTLE, OFF_EDGE, INEXACT.
    if none of those rounds changed a cell, the closure is settled. Four times with a change drops (SETTLE).
    Settling evaluations do not count towards the cap. The reasons are §3.3's Settling an SCC.
 
-**Watches.** A `LuaExportKey` is tracked only once a query answered it. The query first links any
-missing closure, then records its reads while answering and rendering the answer (one recorder level:
-the linker's per-cell `begin`/`end` would otherwise overwrite the query's set), and adds a **watch** (the
-SHA-256 of the answer's digest rendering, those reads, and `bumpedAt`, the current generation). A query
-records the watch again when it has none, its reads are cleared, or one of its reads is dirty in this
-attempt; the digest decides, as below, whether that is a bump. **The generation rises only on a drop or
+**Watches.** A `LuaExportKey` is tracked only once a query answered it. A query is answered once, in a
+session of its own over the published state. It links the key's missing closure first. When the key needs a
+watch, it then answers and renders that answer inside one recorder level (the linker's per-cell
+`begin`/`end` would otherwise overwrite the query's set): the answer is the value the query returns, and its
+**watch** is the SHA-256 of the answer's digest rendering, those reads, and `bumpedAt`, the current
+generation. A key whose watch stands is answered with no level. A query records the watch when it has none,
+its reads are cleared, or one of its reads is dirty in this attempt; the digest decides, as below, whether that is a bump. **The generation rises only on a drop or
 a bump**, so a watch added during a snapshot's first build has `bumpedAt` no greater than the generation
 the build started from. An answer is rendered by
 `LuaLinkRendering`; a class is its member names and renderings, `name=rendering;` in name order; no

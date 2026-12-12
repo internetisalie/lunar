@@ -15,6 +15,13 @@ internal object LuaLinkTermText {
         entryOf: (LuaSymType) -> Int?,
     ): String = StringBuilder().also { LuaTermTextWriter(holeIds, entryOf, it).own(term) }.toString()
 
+    /** [term] as its parent writes it: `h<id>` for a hole entry, else its own text (design §3.5 Definition renderings). */
+    fun refOf(
+        term: LuaSymType,
+        holeIds: IntArray,
+        entryOf: (LuaSymType) -> Int?,
+    ): String = StringBuilder().also { LuaTermTextWriter(holeIds, entryOf, it).asChild(term) }.toString()
+
     /** Per entry of [summary]'s term table, -1 unless it is a hole, else the name id of `#` and its text. */
     fun holeIds(
         summary: LuaFileSummary,
@@ -74,6 +81,10 @@ private class LuaTermTextWriter(
                     .slot(term.slot)
             else -> Unit
         }
+    }
+
+    fun asChild(term: LuaSymType) {
+        child(term)
     }
 
     /** A child: `h<id>` for a hole entry already named, else its own text. */

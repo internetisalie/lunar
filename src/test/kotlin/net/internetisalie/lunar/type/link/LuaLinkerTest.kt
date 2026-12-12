@@ -8,6 +8,7 @@ import com.intellij.util.indexing.FileBasedIndex
 import net.internetisalie.lunar.lang.LuaFileType
 import net.internetisalie.lunar.lang.psi.types.link.LuaFileSummary
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkCellKind
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkCells
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkEntryKind
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkKeys
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkNames
@@ -445,6 +446,50 @@ class LuaLinkerTest : BasePlatformTestCase() {
         inSession { session ->
             assertNull(session.export(light))
             assertNull(session.declaration(light, "local:x#0"))
+        }
+    }
+
+    /**
+     * Phase 1 advisory: the binder's mention cache replays the STRUCT reads of its walk on a hit, so the second
+     * call of one generic function, a cell of its own, still records the returned table's STRUCT_TABLE entry.
+     */
+    fun testMentionCacheReplaysReads() {
+        val w =
+            add(
+                "w.lua",
+                lua(
+                    "---@generic T",
+                    "---@param x T",
+                    "---@return T[]",
+                    "local function wrap(x) end",
+                    "local a = wrap(1)",
+                    "local b = wrap(\"s\")",
+                    "return { a = a, b = b }",
+                ),
+            )
+
+        runReadAction {
+            val names = LuaLinkNames()
+            val session = LuaLinkSession(project, names)
+            session.export(w.virtualFile)
+            val returned =
+                summaryOf(w)
+                    .functions
+                    .single()
+                    .declaredReturns
+                    ?.single() as LuaSymType.TableRef
+            val wId = FileBasedIndex.getFileId(w.virtualFile)
+            val struct = LuaLinkKeys.entry(LuaLinkEntryKind.STRUCT_TABLE, wId, returned.local)
+            val scc = session.linkedSccs.single { linked -> linked.cells.any { it.file.fileId == wId } }
+            val calls =
+                scc.cells.single().cellsOf().filter {
+                    it.kind == LuaLinkCellKind.HOLE && it.cells.file.summary.terms[it.index] is LuaSymType.Call
+                }
+            assertEquals(2, calls.size)
+            calls.forEach { call ->
+                val reads = scc.reads[LuaLinkCells.keyOf(call, names)]?.toList().orEmpty()
+                assertTrue("call hole ${call.index} records the returned table: $reads", struct in reads)
+            }
         }
     }
 
