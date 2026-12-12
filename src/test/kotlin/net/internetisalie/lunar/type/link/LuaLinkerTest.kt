@@ -3,6 +3,7 @@ package net.internetisalie.lunar.type.link
 import com.intellij.openapi.application.runReadAction
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkCellKind
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkRendering
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkSession
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkValue
@@ -143,7 +144,26 @@ class LuaLinkerTest : BasePlatformTestCase() {
         )
 
         inSession { session ->
-            assertEquals("{T0{}B[]|?field-of-unknown}", session.render(session.linkedClass("L")?.members?.get("items")))
+            assertEquals("{T0{}B[]}", session.render(session.linkedClass("L")?.members?.get("items")))
+        }
+    }
+
+    /**
+     * TYPE-25-04 Phase 0: the cells join by plain union, so `a.lua`'s export cell keeps `c.lua`'s
+     * `Unknown`; only the read-out at `export` drops it beside the known atom.
+     */
+    fun testJoinAtReadOut() {
+        val a = add("a.lua", "local r = g\nreturn r\n")
+        add("b.lua", "g = 1\n")
+        add("c.lua", "g = require(\"nosuch\")\n")
+
+        inSession { session ->
+            assertEquals("{number}", session.exportOf(a))
+            val exportCell =
+                session.cellValues().entries.single { (cell, _) ->
+                    cell.kind == LuaLinkCellKind.EXPORT && cell.cells.file.url == a.virtualFile.url
+                }
+            assertEquals("{number|?require-external}", session.render(exportCell.value))
         }
     }
 
@@ -252,7 +272,7 @@ class LuaLinkerTest : BasePlatformTestCase() {
                     if (it < 6) {
                         "{}"
                     } else if (it == 6) {
-                        "{number|?link-cap}"
+                        "{number}"
                     } else {
                         "{number}"
                     }

@@ -71,8 +71,18 @@ internal class LuaLinkCalls(
         if (result === LuaBindResult.NONE) return eval.eval(file, returned, atom.env)
         val mentioned = eval.binder.mentioned(file, returned)
         if (result.pending.any { it in mentioned }) return LuaLinkValue.EMPTY
-        return eval.eval(file, returned, atom.env.shadowedBy(result.bound.filterKeys { it in mentioned }))
+        return instantiated(LuaLinkSite(file, atom.env), returned, result.bound.filterKeys { it in mentioned })
     }
+
+    /** [returned] under [site]'s env shadowed by [bound]: once per combination of single atoms (R5, Monotone instantiation). */
+    private fun instantiated(
+        site: LuaLinkSite,
+        returned: LuaSymType,
+        bound: Map<String, LuaLinkValue>,
+    ): LuaLinkValue =
+        LuaLinkEval.union(
+            LuaLinkInstantiation.combinations(bound).map { eval.eval(site.file, returned, site.env.shadowedBy(it)) },
+        )
 
     private fun callTable(
         atom: LuaLinkAtom.Node,
@@ -85,6 +95,6 @@ internal class LuaLinkCalls(
                 .member(atom, "__call")
                 .atoms
                 .map { call(it, slot, args.withLeading(LuaLinkValue.of(atom))) }
-        return LuaLinkJoin.join(listOf(instance) + viaCall)
+        return eval.join(listOf(instance) + viaCall)
     }
 }

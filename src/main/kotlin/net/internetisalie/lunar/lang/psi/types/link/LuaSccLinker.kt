@@ -20,7 +20,7 @@ internal class LuaLinkedScc(
     val capped: Boolean,
 )
 
-/** Links one SCC from scratch to its fixpoint (design §3.3, Linking an SCC). */
+/** Links one SCC from scratch to its fixpoint (design §3.3, Linking an SCC); cells hold raw values, never read out. */
 internal class LuaSccLinker {
     fun link(
         scc: LuaLinkScc,
@@ -28,7 +28,7 @@ internal class LuaSccLinker {
     ): LuaLinkedScc {
         val working = inputs.cells.begin(scc.files)
         val order = working.flatMap { it.cellsOf() }
-        val eval = LuaLinkEval(inputs)
+        val eval = LuaLinkEval(inputs, readOut = false)
         var passes = 0
         var changed: List<LuaLinkCell>
         do {

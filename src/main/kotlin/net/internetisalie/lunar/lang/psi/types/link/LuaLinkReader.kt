@@ -3,7 +3,10 @@ package net.internetisalie.lunar.lang.psi.types.link
 import java.util.SortedMap
 import java.util.SortedSet
 
-/** Reads a session's linked cells: members, calls and member names of a linked value. */
+/**
+ * Reads a session's linked cells: members, calls and member names of a linked value. [member], [call],
+ * [classMembers] and [evalAt] are read-out sites (design §3.3, Read-out absorption).
+ */
 class LuaLinkReader internal constructor(
     private val eval: LuaLinkEval,
 ) {
@@ -11,13 +14,14 @@ class LuaLinkReader internal constructor(
     fun member(
         value: LuaLinkValue,
         name: String,
-    ): LuaLinkValue = LuaLinkEval.union(value.atoms.filter { isTableLike(it) }.map { eval.members.member(it, name) })
+    ): LuaLinkValue =
+        readOut(LuaLinkEval.union(value.atoms.filter { isTableLike(it) }.map { eval.members.member(it, name) }))
 
     /** The union of R4 over every atom of [value], with no arguments; empty past a function's returns. */
     fun call(
         value: LuaLinkValue,
         slot: Int,
-    ): LuaLinkValue = LuaLinkEval.union(value.atoms.map { eval.calls.call(it, slot, LuaCallArgs.NONE) })
+    ): LuaLinkValue = readOut(LuaLinkEval.union(value.atoms.map { eval.calls.call(it, slot, LuaCallArgs.NONE) }))
 
     /** Every member name of the value's table nodes and classes. */
     fun memberNames(value: LuaLinkValue): SortedSet<String> {
@@ -37,7 +41,7 @@ class LuaLinkReader internal constructor(
             .memberNames(
                 atom,
                 HashSet(),
-            ).associateWithTo(sortedMapOf()) { eval.members.member(atom, it) }
+            ).associateWithTo(sortedMapOf()) { readOut(eval.members.member(atom, it)) }
     }
 
     internal fun evalTerm(
@@ -51,7 +55,10 @@ class LuaLinkReader internal constructor(
     internal fun evalAt(
         node: LuaLinkAtom.Node,
         term: LuaSymType,
-    ): LuaLinkValue = eval.fileOf(node.ref)?.let { eval.eval(it, term, node.env) } ?: LuaLinkValue.EMPTY
+    ): LuaLinkValue = eval.fileOf(node.ref)?.let { readOut(eval.eval(it, term, node.env)) } ?: LuaLinkValue.EMPTY
+
+    /** [value] as it leaves the linker (design §3.3, Read-out absorption). */
+    internal fun readOut(value: LuaLinkValue): LuaLinkValue = eval.readOutOf(value)
 
     private fun isTableLike(atom: LuaLinkAtom): Boolean =
         (atom is LuaLinkAtom.Node && atom.ref.kind == NodeKind.TABLE) || atom is LuaLinkAtom.Class

@@ -6,6 +6,7 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkAtom
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkRendering
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkSession
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkValue
@@ -124,7 +125,7 @@ class LuaLinkGenericsTest : BasePlatformTestCase() {
             )
 
         assertEquals(
-            listOf("{C:Dog}", "{?generic}", "{string}", "{number}"),
+            listOf("{C:Dog}", "{}", "{string}", "{number}"),
             members(h, "a", "b", "c", "d"),
         )
     }
@@ -298,9 +299,61 @@ class LuaLinkGenericsTest : BasePlatformTestCase() {
         val h = add("h.lua", "return { c = copy({}), i = item({}), k = keys({}), f = first({}) }")
 
         assertEquals(
-            listOf("{T0{}B[]I{?generic}}", "{?generic}", "{T0{}B[]I{?generic}}", "{?generic}"),
+            listOf("{T0{}B[]I{?generic}}", "{}", "{T0{}B[]I{?generic}}", "{}"),
             members(h, "c", "i", "k", "f"),
         )
+    }
+
+    /** TYPE-25-04 Phase 0: an unbound generic is the empty value in a link and `Unknown("generic")` in the reader. */
+    fun testUnboundGenericEmptyInLink() {
+        val m =
+            add(
+                "m.lua",
+                "---@generic T",
+                "---@return T[]",
+                "local function mk() end",
+                "local e = mk()[1]",
+                "return { e = e, l = mk() }",
+            )
+
+        inSession { session ->
+            val export = session.export(m.virtualFile)
+            assertEquals("{}", session.memberOf(export, "e"))
+            assertTrue(session.memberOf(export, "l").contains("I{?generic}"))
+        }
+    }
+
+    /** TYPE-25-04 Phase 0: the returned term is evaluated once per single atom of `T`, not under the union. */
+    fun testMonotoneInstantiation() {
+        add("wrap.lua", *wrap)
+        val h = add("h.lua", "local v = 1", "v = \"s\"", "return { w = wrap(v) }")
+
+        inSession { session ->
+            val w = session.reader.member(requireNotNull(session.export(h.virtualFile)), "w")
+            assertEquals(
+                listOf("{T0{}B[]I{number}}", "{T0{}B[]I{string}}"),
+                w.atoms.map { session.render(LuaLinkValue.of(it)) },
+            )
+        }
+    }
+
+    /** TYPE-25-04 Phase 0: a zero-argument call to a function returning a generic class keeps the bare class. */
+    fun testZeroArgGenericClassKept() {
+        val r =
+            add(
+                "r.lua",
+                "---@class Result<T>",
+                "local R = {}",
+                "---@generic T",
+                "---@return Result<T>",
+                "function R.ok() end",
+                "return R.ok()",
+            )
+
+        inSession { session ->
+            val export = requireNotNull(session.export(r.virtualFile))
+            assertTrue(export.toString(), export.atoms.any { it is LuaLinkAtom.Class && it.name == "Result" })
+        }
     }
 
     /** The export of [file], linked under an indicator that [cancelAfterMs] cancels; a cancelled link throws. */
@@ -391,7 +444,7 @@ class LuaLinkGenericsTest : BasePlatformTestCase() {
                     .key
                     .contains("["),
             )
-            listOf("fv", "gv", "bv").forEach { assertEquals("{?generic}", s.memberOf(export, it)) }
+            listOf("fv", "gv", "bv").forEach { assertEquals("{}", s.memberOf(export, it)) }
         }
     }
 

@@ -3,6 +3,7 @@ package net.internetisalie.lunar.lang.psi.types.link
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import org.jetbrains.annotations.TestOnly
 import java.util.SortedMap
 
 /** A class's linked members, by name. */
@@ -13,7 +14,8 @@ class LuaLinkedClass(
 
 /**
  * One query's link (TYPE-25-02 plan, phase 2): the caches of [LuaLinkFiles] and the cells of every SCC
- * it links. Nothing survives the session, so no query can publish a partly linked state.
+ * it links. Nothing survives the session, so no query can publish a partly linked state. Every value it
+ * returns is read out (design §3.3, Read-out absorption); the cells stay raw.
  */
 internal class LuaLinkSession(
     project: Project,
@@ -23,7 +25,7 @@ internal class LuaLinkSession(
     private val inputs = LuaLinkInputs(files, cells)
     private val linked = mutableListOf<LuaLinkedScc>()
 
-    val reader: LuaLinkReader = LuaLinkReader(LuaLinkEval(inputs))
+    val reader: LuaLinkReader = LuaLinkReader(LuaLinkEval(inputs, readOut = true))
 
     /** Every SCC this session linked, in link order. */
     val linkedSccs: List<LuaLinkedScc> get() = linked
@@ -35,13 +37,13 @@ internal class LuaLinkSession(
     fun export(file: VirtualFile): LuaLinkValue? {
         val linkFile = files.summary(file) ?: return null
         ensureLinked(file)
-        return cells.export(linkFile)
+        return reader.readOut(cells.export(linkFile))
     }
 
     /** R2's value for global [name], after linking the closure of every owner of `g:<name>`. */
     fun global(name: String): LuaLinkValue {
         files.owners("g:$name").forEach { ensureLinked(it) }
-        return reader.global(name)
+        return reader.readOut(reader.global(name))
     }
 
     /** Class [name]'s members, after linking the closure of every owner of `c:<name>`; null when it has none. */
@@ -60,8 +62,16 @@ internal class LuaLinkSession(
         val linkFile = files.summary(file) ?: return null
         val term = linkFile.summary.declarations[path] ?: return null
         ensureLinked(file)
-        return reader.evalTerm(linkFile, term)
+        return reader.readOut(reader.evalTerm(linkFile, term))
     }
+
+    /** Every linked cell's raw value, not read out. */
+    @TestOnly
+    fun cellValues(): Map<LuaLinkCell, LuaLinkValue> =
+        linked
+            .flatMap { it.cells }
+            .flatMap { fileCells -> fileCells.cellsOf().map { it to fileCells.read(it) } }
+            .toMap()
 
     /** Links every SCC of [file]'s closure not yet linked, dependencies first, telling [LuaLinkMeter] of each. */
     fun ensureLinked(file: VirtualFile) {

@@ -8,10 +8,12 @@ internal const val HOLE_DEPTH = 48
 
 /**
  * Design §3.3, Evaluation: maps a summary term to a linked value over the current cells, with rules R1,
- * R2, R6 and the hole table here, R3 in [members], R4 in [calls] and R7 in [patches].
+ * R2, R6 and the hole table here, R3 in [members], R4 in [calls] and R7 in [patches]. A link evaluates
+ * with [readOut] false and the reader with it true (design §3.3, Read-out absorption).
  */
 internal class LuaLinkEval(
     val inputs: LuaLinkInputs,
+    val readOut: Boolean,
 ) {
     val members = LuaLinkMembers(this)
     val calls = LuaLinkCalls(this)
@@ -20,6 +22,7 @@ internal class LuaLinkEval(
     private val aliasStack = HashSet<String>()
     private var holeDepth = 0
     private val holeMemo = HashMap<LuaHoleKey, LuaLinkValue>()
+    private val unboundGeneric = if (readOut) UNKNOWN_GENERIC else LuaLinkValue.EMPTY
 
     val cells: LuaLinkCellStore get() = inputs.cells
 
@@ -58,8 +61,8 @@ internal class LuaLinkEval(
             is LuaSymType.FunctionRef -> node(LuaNodeRef(file.fileId, NodeKind.FUNCTION, term.local), env)
             is LuaSymType.VarRef -> variable(file, term, env)
             is LuaSymType.ClassRef -> classRef(file, term, env)
-            is LuaSymType.Generic -> env[term.key] ?: LuaLinkValue.of(LuaLinkAtom.Unknown("generic"))
-            is LuaSymType.Capture -> env[term.key] ?: LuaLinkValue.of(LuaLinkAtom.Unknown("generic"))
+            is LuaSymType.Generic -> env[term.key] ?: unboundGeneric
+            is LuaSymType.Capture -> env[term.key] ?: unboundGeneric
             is LuaSymType.Union -> union(term.members.map { eval(file, it, env) })
             else -> holeValue(file, term, env)
         }
@@ -151,8 +154,14 @@ internal class LuaLinkEval(
         if (owners.isEmpty()) return GLOBAL_EXTERNAL
         val fileIndex = ProjectFileIndex.getInstance(inputs.files.targetProject)
         val chosen = owners.filter { fileIndex.isInContent(it.first) }.ifEmpty { owners }
-        return LuaLinkJoin.join(chosen.map { cells.global(it.second, name) })
+        return join(chosen.map { cells.global(it.second, name) })
     }
+
+    /** The join of alternative contributions (design §3.3, Joining contributors). */
+    fun join(contributions: List<LuaLinkValue>): LuaLinkValue = LuaLinkJoin.join(contributions)
+
+    /** [value] as it leaves the linker: read out by the reader, else as it is. */
+    fun readOutOf(value: LuaLinkValue): LuaLinkValue = if (readOut) LuaLinkReadOut.of(value) else value
 
     /** A table node's `indexValue`; `Unknown("dynamic-index")` for any other atom. */
     fun index(atom: LuaLinkAtom): LuaLinkValue {
@@ -181,9 +190,7 @@ internal class LuaLinkEval(
                 term.name in
                     it.summary.aliases
             }
-        if (aliasOwners.isEmpty()) {
-            return LuaLinkValue.of(bounded(LuaLinkAtom.Class(term.name, term.args.map { eval(file, it, env) })))
-        }
+        if (aliasOwners.isEmpty()) return classValue(file, term, env)
         if (!aliasStack.add(term.name)) return LuaLinkValue.of(LuaLinkAtom.Unknown("alias-cycle"))
         try {
             return union(
@@ -194,6 +201,16 @@ internal class LuaLinkEval(
         } finally {
             aliasStack -= term.name
         }
+    }
+
+    /** The bare class and one atom per combination of single argument atoms (R5, Monotone instantiation). */
+    private fun classValue(
+        file: LuaLinkFile,
+        term: LuaSymType.ClassRef,
+        env: LuaGenericEnv,
+    ): LuaLinkValue {
+        val args = term.args.map { eval(file, it, env) }
+        return LuaLinkValue.of(LuaLinkInstantiation.classAtoms(term.name, args).map { bounded(it) })
     }
 
     private fun node(
@@ -207,6 +224,7 @@ internal class LuaLinkEval(
     companion object {
         private val REQUIRE_EXTERNAL = LuaLinkValue.of(LuaLinkAtom.Unknown("require-external"))
         private val GLOBAL_EXTERNAL = LuaLinkValue.of(LuaLinkAtom.Unknown("global-external"))
+        private val UNKNOWN_GENERIC = LuaLinkValue.of(LuaLinkAtom.Unknown("generic"))
 
         fun union(values: List<LuaLinkValue>): LuaLinkValue =
             values.fold(LuaLinkValue.EMPTY) { joined, value -> joined.union(value) }

@@ -61,7 +61,7 @@ internal class LuaLinkMembers(
         bases: List<LuaSymType>,
         name: String,
     ): LuaLinkValue =
-        LuaLinkJoin.join(
+        eval.join(
             bases.map { base ->
                 LuaLinkEval.union(eval.eval(site.file, base, site.env).atoms.map { member(it, name) })
             },
@@ -75,13 +75,13 @@ internal class LuaLinkMembers(
         val parts = classParts(atom.name)
         val own = parts.filter { (_, table) -> name in table.fields }
         if (own.isNotEmpty()) {
-            return LuaLinkJoin.join(
+            return eval.join(
                 own.mapNotNull { (file, table) ->
                     table.fields[name]?.let { eval.eval(file, it, classEnv(file, atom)) }
                 },
             )
         }
-        return LuaLinkJoin.join(
+        return eval.join(
             parts.map { (file, table) ->
                 viaBases(LuaLinkSite(file, classEnv(file, atom)), table.bases, name)
             },

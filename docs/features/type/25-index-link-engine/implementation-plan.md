@@ -779,6 +779,17 @@ lands first.
   bare-class emission to zero-argument calls to a function returning a generic class; one remaining after it
   stops the story with those paths reported.
 
+  **Gate 0 result: passed** on `cce9b174`. `type.link` green with only the table's expectations changed; each new
+  test turned red under its listed mutation, with the predicted rendering. Full suite (`test --rerun
+  --no-build-cache`): 4086 passed, 0 failed. Link sweep (`-PwithLinkSweep -PlinkSemanticsDiff`): 35 members, 0
+  differ, 0 capped, 0 off-edge, max passes 9; engine-equal coverage, read out, 21147 / 23040 (0.9178). Export
+  diff: 49970 same, 0 gained, 4 generic-lost (telescope 3, prism 1), 2345 unknown-lost, 0 known-lost. The
+  legacy side is not read out, so `unknown-lost` counts the read-out itself: on every such path the new
+  value still holds a known atom. A path whose lost identities are all `Unknown` but not all
+  `Unknown("generic")` is `unknown-lost`. Corpus (`-PwithCorpus --rerun --no-build-cache`): green, and its findings
+  match those of `main`'s nearest code-identical record (`45cabada`). With the findings and the baselines
+  both unchanged, its five `IMPROVED` lines predate this change; nothing outside the linker reads it.
+
 **Phase 1: the settled link and recorded reads.**
 - **Commit A**, after Gate 0, changes only `LuaLinkExportSweepTest`: a new `sessionQueries(files)` that, for each
   kind in order `export`, `global`, `class`, `declaration`, makes a new `LuaLinkSession(project)` and times each
