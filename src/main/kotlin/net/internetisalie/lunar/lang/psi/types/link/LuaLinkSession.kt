@@ -17,11 +17,12 @@ class LuaLinkedClass(
  * One query's link (TYPE-25-02 plan, phase 2): the caches of [LuaLinkFiles] and the cells of every SCC
  * it links, over [base]'s cells, which it reads as linked and never writes (design §3.5 State). Nothing
  * survives the session, so no query can publish a partly linked state. Every value it returns is read out
- * (design §3.3, Read-out absorption); the cells stay raw.
+ * (design §3.3, Read-out absorption); the cells stay raw. [settle] false skips every SCC's settle (tests only).
  */
 internal class LuaLinkSession(
     project: Project,
     base: LuaLinkState,
+    private val settle: Boolean = true,
 ) {
     /** A from-scratch session: an empty state around [names]. */
     constructor(
@@ -88,6 +89,10 @@ internal class LuaLinkSession(
         linkFileId(file)?.let { recorder.entry(LuaLinkEntryKind.SUMMARY, it, 0) }
     }
 
+    /** R1's answer for module [name]: its file id, or -1 for none. */
+    @TestOnly
+    fun moduleFileId(name: String): Int = files.module(name)?.let { linkFileId(it) } ?: -1
+
     /** Every linked cell's raw value, not read out. */
     @TestOnly
     fun cellValues(): Map<LuaLinkCell, LuaLinkValue> =
@@ -135,7 +140,7 @@ internal class LuaLinkSession(
 
     private fun link(members: IntArray) {
         val scc = LuaLinkScc(members.toList().mapNotNull { files.byId(it) })
-        val result = LuaSccLinker().link(scc, inputs)
+        val result = LuaSccLinker(settle).link(scc, inputs)
         linked += result
         LuaLinkMeter.sink?.invoke(members)
         LuaLinkMeter.linkedSink?.invoke(result)

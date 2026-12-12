@@ -97,7 +97,7 @@ what covers each:
 | A read a stored watch depends on that no hook records (no DR compared a stored watch with a fresh answer) | the watch-freshness check in the fuzzer and the relink sweep (TYPE-25-04 Phases 4 and 5) |
 | The cost of the settle, the read recording, the fine entries and the history-free order on a cold link | Gate 1, over export, global, class and declaration queries |
 | Edits accumulating in one state, and rank maintenance | the relink sweep keeps one live service per member across every edit and its revert |
-| Taking every recorded MODULE answer again on a SUMMARY change (design §3.5 step 3), which DR-14's prototype did not do | `testSummaryLost` and `testSummaryMovesModule` fix the rule, and the relink sweep's timing gate bounds its cost |
+| Taking a module answer again when the SUMMARY of a candidate it examined changes (design §3.5 step 3, through the suspect reads), which DR-14's prototype did not do | `testSummaryLost` and `testSummaryMovesModule` fix the rule, and the relink sweep's timing gate bounds its cost |
 | A relink whose re-derivation crosses `MAX_COMBINATIONS` drops (COMBINATION_CAP), costing one cold link of the closure's SCCs | DR-12: the corpus never reaches the cap; the relink sweep's REBUILT bar (at most 1% of edits) and Gate 1 bound it; `testCombinationCapDrops` fixes the rule |
 | Ranks computed lazily on a state's first use (`LuaLinkState.ranks`), up to 87 ms per state on the corpus (`LuaLinkService.rankNanos`), outside Gate 1's query times | Phase 5's relink sweep, whose timed `refresh()` orders the relink by rank |
 | Lookups carried across queries and relinks (design §3.5 Lookups; no DR prototyped them) | `testLookupHitReplays`, `testLookupsCarryForward`, `testGainedSummaryRemovesModulesEntry`, `testStructureMoveThenGain`, `testChangedFileLeavesNoSummary` and `testStructureMoveEmptiesNoSummary`; the fuzzer and the relink sweep compare every answer and stored watch with a fresh session, which starts with no lookups |
@@ -232,6 +232,46 @@ defects, and each needs a bug filed against the LuaCATS reading the summarizer a
 - **Resolved by**: BUG-137 (`@field package`) and BUG-138 (block after a `--` line), filed from these reproductions. TYPE-25-01 has shipped, and the defects
   are not in its code alone. They must be fixed before TYPE-25-06's parity gate (DR-11), because they
   change both engines' answers.
+
+### Gap 2.9: A declaration path added to a file outside the state bumps nothing
+- **Blocked**: TYPE-25-04 Phase 3, `testDeclarationAdded`.
+- **The case**: `d.lua` = `local a = 1` / `return 1`; `declaration(d.lua, "local:c#0")` queried (null);
+  `t0 = readTracker({Declaration(d.lua, "local:c#0")}, refresh())`; then `local c = true` is inserted after
+  the first line and `refresh()` runs. The plan expects `t0` to read -1. Run on the Phase 3 branch, it
+  reads 577 (the structure count plus the dumb count). The watch is never bumped.
+- **Why the design cannot deliver it**: the query records DECL(`d.lua`, `local:c#0`) and SUMMARY(`d.lua`),
+  as design §3.5 Recorded reads says ("recorded before the path is looked up, so an absent path is a read
+  too"). But `LuaLinkSession.declaration` links the file only after it finds the path, and `linkFor` does
+  the same (Phase 2's `holds` check). So `d.lua` is not a state file. In step 2 a changed file outside the
+  state bumps a watch only through `wanted` (wants of state files) or `named` (a watch's OWNERS reads). It
+  also makes SUMMARY dirty when the summary was gained or lost. None of these applies: `d.lua` owns no key,
+  and its summary exists before and after. Step 3 makes DECL entries dirty only for changed *state* files.
+  So nothing dirties the watch's DECL read, and step 2 records the file's count only.
+- **What the plan's mutation assumes**: "recording DECL only after the path is found: `t0` keeps its count".
+  This implies a DECL entry of `d.lua` can be dirty, which needs `d.lua` in the state.
+- **Resolved by**: design §3.5 step 2's `filed` rule. A reader of a changed read is invalidated whether or not
+  its file is in the state: every watch with a read keyed to a changed file outside the state is bumped. On
+  a structure move, every watch with a SUMMARY read of a file outside the state is bumped too, which also
+  covers a rename that gains a summary without moving a count. `testDeclarationAdded` and
+  `testRenameGainsSummary` fix the rule.
+
+### Gap 2.10: An edit to a file whose PSI is unloaded is a structure move
+- **The case**: `y.lua` = `n = 1` and `h.lua` = `local _ = 0`, with `global("n")` queried, and then `h.lua`'s
+  document set to `n = "s"` and committed. Whether `h.lua`'s PSI is still loaded at the commit depends on the
+  garbage collector. When it is not, `PsiDocumentManagerBase.handleCommitWithoutPsi` fires a file-less
+  `PROPERTY_CHANGED` (`propUnloadedPsi`) instead of a tree event of `h.lua`. `LuaSourceChangePreprocessor` counts
+  that as `structureChanged()`, and `h.lua`'s URL count does not move. Run on the Phase 3 branch, the structure
+  count rose by one in some runs and not in others. A deletion of such a file fires the same event.
+- **Effect**: the relink is correct either way, because a structure move rechecks every state file and retakes
+  every lookup. What depends on the collector is the path taken and its cost. On a structure move the edit
+  reran step 2's URL-order and content checks for every state file, retook every lookup, and dropped
+  (OWNER_OUTSIDE). Otherwise it was a NONE relink. Every tracker's count also moves, since a count includes the
+  structure count. In tests this flips mutation results and moved requirements case 10's unchanged count.
+  `LuaRelinkTestCase` now holds every file it adds until tearDown.
+- **Not decided**: whether the live IDE should map `propUnloadedPsi` to its file's URL. The event carries no
+  file, so this would need the document's file from the commit. That belongs to the change tracker, not
+  TYPE-25-04. The relink sweep (Phase 5) measures how often an edit takes this path.
+- **Status**: open.
 
 ## Pre-Implementation De-risking Tasks
 DR-01 and DR-02 are the prototype spikes that motivated this item. DR-03 was run for a design

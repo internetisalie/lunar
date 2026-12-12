@@ -638,7 +638,7 @@ reads keep a record's value and reads together. A cell keeps the reads of its la
 file (`LuaLinkFileState`) its `LuaLinkFile`, digest, the `countOf(url)` it saw, owned keys (`keysOf`),
 wants (`LuaLinkWants.of`), its definition renderings (`LuaLinkShows`) and its cells; the read graph
 (each cell's reads and each key's readers, sharded by the key's file id, shard 0 for OWNERS and MODULE);
-the lookups (below); ranks; the watches; the wanted counts and the named map (step 2); the
+the lookups (below); ranks; the watches; the wanted counts and the named and filed maps (step 2); the
 seen stamp (`totalCount()`, `structureCount()`, every URL count it compared, the link inputs); a generation;
 its `LuaLinkNames`; per file its `isInContent`; and per file `exact`, false when the file's SCC did not settle in its last from-scratch
 link. A drop discards every flag; a file is inexact again only if its next link fails to settle too. The
@@ -713,10 +713,17 @@ term, a patch's root, path and value.
    of the state files whose wants name it, and **named**, a map from index key to the watches whose recorded
    OWNERS reads name it. If the file now owns a key with a non-zero wanted count, drop; else, if it owns a key
    in named, bump those watches, clear their reads and remove them from named (the next query of each links
-   the new owner and records it again). A drop empties both: the new state has no files and every watch's
-   reads are cleared. A changed file outside the state whose summary's existence changed (gained or lost) and
-   that has readers of its SUMMARY entry makes that entry dirty. Any other changed file only has its count
-   recorded (a module it may now answer is step 3's).
+   the new owner and records it again). A reader of a changed read is invalidated whether or not its file is
+   in the state: **filed**, a third structure kept the same way, maps a file id to the watches with a read
+   keyed to that file (any read but OWNERS and MODULE, which carry no file), and every watch filed under a
+   changed file outside the state is bumped too. This is how a declaration path added to an unlinked file
+   reaches the watch that read it as absent. On a structure move, every watch with a SUMMARY read of a file
+   outside the state is also bumped, since a rename can gain or lose a summary without moving any count. A cell
+   can read a file outside the state only through the SUMMARY entry of an absent module candidate, which a
+   module answer's replay records; that SUMMARY entry is suspect (Lookups), so step 3 takes the answer again and
+   the cell is a reader of the MODULE entry if the answer moves. A drop empties all three: the new state has no
+   files and every watch's reads are cleared. Any other changed file only has its count recorded (a module it
+   may now answer is step 3's).
 3. **Seeds.** A changed state file whose summary is now null (on a content edit as on a structure move) is
    deleted, as below, and its SUMMARY entry is dirty. For each other changed state file, new `LuaLinkFileState`
    and cells; a cell whose key and
@@ -728,12 +735,11 @@ term, a patch's root, path and value.
    is a dirty entry, and one naming a file outside the state drops (OWNER_OUTSIDE) or is removed, as Lookups says.
    A key "has a reader" when a cell's reads, a watch's reads in the builder after step 2's bumps, or a changed file's
    new wants hold it. Only then are the new wants checked, each resolved from the index, never through the lookups or
-   `noSummary`: if one names a key with an owner outside the state, or a module outside it, drop (OWNER_OUTSIDE). When any SUMMARY
-   entry is dirty (here or in step 2), every recorded MODULE answer is taken again by the same rule, since R1's
-   first candidate with a summary is what a gain or loss moves: re-deriving a reader of that entry would
-   otherwise call `LuaLinkFiles.module` and could reach a file outside the state, an off-edge read. (Every recorded answer, not
-   only those naming the file as a candidate: candidacy is the resolver's to decide, and taking an answer again
-   is one resolution.) A deleted file's cells are removed, and every entry of its last
+   `noSummary`: if one names a key with an owner outside the state, or a module outside it, drop (OWNER_OUTSIDE). A
+   gain or loss of a summary moves R1's first candidate with one, and every module answer records the SUMMARY
+   entry of each candidate it examined; a changed file's SUMMARY entry is suspect and a deleted one's dirty, so
+   each answer the change can move is taken again before any reader is re-derived, and no re-derivation reaches
+   a file outside the state through `LuaLinkFiles.module`. A deleted file's cells are removed, and every entry of its last
    renderings is dirty: each STRUCT item, PATCH_KEY, DECL, CLASS, ALIAS and GLOBAL_DECL, OWNERS for each
    key it owned, and its SUMMARY. The **seeds** are every cell whose definition changed or that was added, every reader of a removed cell and
    every reader of a dirty entry.

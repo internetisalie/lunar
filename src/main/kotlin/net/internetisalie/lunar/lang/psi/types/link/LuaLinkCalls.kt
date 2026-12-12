@@ -1,5 +1,7 @@
 package net.internetisalie.lunar.lang.psi.types.link
 
+import org.jetbrains.annotations.TestOnly
+
 /**
  * A call's arguments, self-inclusive (design §3.3 R4, Receiver alignment): [leading] values already
  * evaluated (a method call's receiver, a `__call` table), then the argument [terms] of [file] under [env].
@@ -79,10 +81,12 @@ internal class LuaLinkCalls(
         site: LuaLinkSite,
         returned: LuaSymType,
         bound: Map<String, LuaLinkValue>,
-    ): LuaLinkValue =
-        LuaLinkEval.union(
+    ): LuaLinkValue {
+        if (LuaLinkInstantiation.bindingCapped(bound)) eval.combinationCapHits++
+        return LuaLinkEval.union(
             LuaLinkInstantiation.combinations(bound).map { eval.eval(site.file, returned, site.env.shadowedBy(it)) },
         )
+    }
 
     private fun callTable(
         atom: LuaLinkAtom.Node,
@@ -96,5 +100,12 @@ internal class LuaLinkCalls(
                 .atoms
                 .map { call(it, slot, args.withLeading(LuaLinkValue.of(atom))) }
         return eval.join(listOf(instance) + viaCall)
+    }
+
+    companion object {
+        /** The combination cap of R5 (design §3.3, Monotone instantiation); lowered only by tests. */
+        @TestOnly
+        @Volatile
+        internal var combinationCap: Int = LuaLinkInstantiation.MAX_COMBINATIONS
     }
 }

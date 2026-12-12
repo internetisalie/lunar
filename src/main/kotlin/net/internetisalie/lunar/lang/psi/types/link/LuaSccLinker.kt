@@ -75,8 +75,13 @@ private class LuaSccRun(
     }
 }
 
-/** Links one SCC from scratch to its fixpoint (design §3.3, Linking an SCC); cells hold raw values, never read out. */
-internal class LuaSccLinker {
+/**
+ * Links one SCC from scratch to its fixpoint (design §3.3, Linking an SCC); cells hold raw values, never read out.
+ * [withSettle] is false only in tests that search for the settle's falsifier (TYPE-25-04 Phase 3).
+ */
+internal class LuaSccLinker(
+    private val withSettle: Boolean = true,
+) {
     fun link(
         scc: LuaLinkScc,
         inputs: LuaLinkInputs,
@@ -85,7 +90,7 @@ internal class LuaSccLinker {
         val run = LuaSccRun(working.flatMap { it.cellsOf() }, LuaLinkEval(inputs, readOut = false))
         val (last, passes) = fixpoint(run, 0)
         val capped = last.changed.isNotEmpty()
-        val settle = if (capped || last.exact) LuaSettle.SKIPPED else settle(run, scc)
+        val settle = if (capped || last.exact || !withSettle) LuaSettle.SKIPPED else settle(run, scc)
         last.changed.forEach { it.cells.write(it, it.cells.read(it).union(LINK_CAP)) }
         inputs.cells.publish()
         return LuaLinkedScc(working, LuaLinkFixpoint(passes, capped, run.reads), settle)

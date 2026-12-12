@@ -15,6 +15,13 @@ internal class LuaAnswered<T>(
     val watch: LuaLinkWatch,
 )
 
+/** What a rewatch reads and writes: the service's run, the builder of the next state, the generation a bump moves to. */
+internal class LuaRewatchScope(
+    val run: LuaLinkRun,
+    val builder: LuaLinkStateBuilder,
+    val generation: Long,
+)
+
 /**
  * Records watches (design §3.5 Watches) in [session], which answers one key only, so no memo filled for one
  * watch answers another. A new watch is bumped at [generation].
@@ -74,4 +81,74 @@ internal class LuaLinkWatching(
     private fun rendering(value: LuaLinkValue): String = LuaLinkRendering.render(value, session.reader)
 
     private fun fileOf(fileId: Int): VirtualFile? = VirtualFileManager.getInstance().findFileById(fileId)
+
+    companion object {
+        /**
+         * Design §3.5 Watches, after a relink: answers again every watch whose reads hold a cell whose value
+         * changed, a removed cell or a dirty entry, each in a session of its own over the state being built, in
+         * watch order; a watch whose digest moved is bumped to the scope's generation. Whether any was bumped.
+         */
+        fun rewatch(
+            scope: LuaRewatchScope,
+            outcome: LuaRelinkOutcome,
+            seeds: LuaRelinkSeeds,
+        ): Boolean {
+            val moved = HashSet<Long>()
+            listOf(outcome.changed, seeds.removed, seeds.dirtyEntries).forEach { keys -> keys.forEach { moved += it } }
+            if (moved.isEmpty()) return false
+            val stale = scope.builder.watches().filterValues { watch -> watch.reads?.any { it in moved } == true }
+            return LuaWatchOrder.sorted(stale.keys).fold(false) { bumped, key ->
+                rewatchOne(scope, key, stale.getValue(key)) || bumped
+            }
+        }
+
+        /** [key] answered again over the scope's state; its new watch recorded, bumped when its digest moved. */
+        private fun rewatchOne(
+            scope: LuaRewatchScope,
+            key: LuaExportKey,
+            old: LuaLinkWatch,
+        ): Boolean {
+            val builder = scope.builder
+            val session = scope.run.session(builder.build(scope.generation))
+            val fresh = LuaLinkWatching(session, session.recorder, scope.generation).watch(key)
+            LuaLinkFileStates(scope.run.project, builder.base.names).addLinked(builder, session)
+            val bumped = !fresh.digest.contentEquals(old.digest)
+            builder.putWatch(
+                key,
+                LuaLinkWatch(fresh.digest, fresh.reads, if (bumped) scope.generation else old.bumpedAt),
+            )
+            return bumped
+        }
+    }
+}
+
+/** Design §3.5's watch order: kind (`Module`, `Global`, `Class`, `Declaration`), then file URL or name, then path. */
+private object LuaWatchOrder {
+    fun sorted(keys: Collection<LuaExportKey>): List<LuaExportKey> =
+        keys.sortedWith(compareBy<LuaExportKey> { kindOf(it) }.thenBy { nameOf(it) }.thenBy { pathOf(it) })
+
+    private fun kindOf(key: LuaExportKey): Int =
+        when (key) {
+            is LuaExportKey.Module -> 0
+            is LuaExportKey.Global -> 1
+            is LuaExportKey.Class -> 2
+            is LuaExportKey.Declaration -> 3
+        }
+
+    private fun nameOf(key: LuaExportKey): String =
+        when (key) {
+            is LuaExportKey.Module -> urlOf(key.fileId)
+            is LuaExportKey.Global -> key.name
+            is LuaExportKey.Class -> key.name
+            is LuaExportKey.Declaration -> urlOf(key.fileId)
+        }
+
+    private fun pathOf(key: LuaExportKey): String = (key as? LuaExportKey.Declaration)?.path.orEmpty()
+
+    private fun urlOf(fileId: Int): String =
+        VirtualFileManager
+            .getInstance()
+            .findFileById(fileId)
+            ?.url
+            .orEmpty()
 }

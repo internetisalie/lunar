@@ -27,6 +27,9 @@ internal class LuaLinkEval(
 
     val cells: LuaLinkCellStore get() = inputs.cells
 
+    /** How often a combination count passed the cap, in `classRef` or R5's call evaluation (design §3.5 step 4). */
+    var combinationCapHits: Int = 0
+
     /** Where this evaluation's reads are recorded (design §3.5 Recorded reads); none records nothing. */
     val recorder: LuaLinkReadRecorder? get() = inputs.files.recorder
 
@@ -235,6 +238,7 @@ internal class LuaLinkEval(
         env: LuaGenericEnv,
     ): LuaLinkValue {
         val args = term.args.map { eval(file, it, env) }
+        if (LuaLinkInstantiation.classCapped(args)) combinationCapHits++
         return LuaLinkValue.of(LuaLinkInstantiation.classAtoms(term.name, args).map { bounded(it) })
     }
 

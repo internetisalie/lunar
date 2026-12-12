@@ -1,13 +1,14 @@
 package net.internetisalie.lunar.type.link
 
+import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.progress.EmptyProgressIndicator
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.DumbModeTestUtils
 import com.intellij.testFramework.LightVirtualFile
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.indexing.FileBasedIndex
 import net.internetisalie.lunar.lang.LuaFileType
 import net.internetisalie.lunar.lang.psi.types.link.LuaExportKey
@@ -21,10 +22,15 @@ import net.internetisalie.lunar.lang.psi.types.link.LuaLinkSession
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkState
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkValue
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkWatching
+import net.internetisalie.lunar.lang.psi.types.link.LuaRelinkKind
 
-/** TYPE-25-02 phase 3: [LuaLinkService]'s no-answer gates, its meter and its cancellation (design §3.8). */
-class LuaLinkServiceTest : BasePlatformTestCase() {
-    private val service: LuaLinkService get() = LuaLinkService.getInstance(project)
+/**
+ * TYPE-25-02 phase 3: [LuaLinkService]'s no-answer gates, its meter and its cancellation (design §3.8); TYPE-25-04
+ * Phase 3: requirements cases 9, 10 and 10b. The project's service answers the first, a live service per test
+ * ([LuaRelinkTestCase.service]) the relink cases.
+ */
+class LuaLinkServiceTest : LuaRelinkTestCase() {
+    private val projectService: LuaLinkService get() = LuaLinkService.getInstance(project)
 
     override fun tearDown() {
         try {
@@ -37,7 +43,7 @@ class LuaLinkServiceTest : BasePlatformTestCase() {
     private fun add(
         path: String,
         text: String,
-    ): PsiFile = myFixture.addFileToProject(path, text)
+    ): PsiFile = hold(myFixture.addFileToProject(path, text))
 
     private fun idOf(file: PsiFile): List<Int> = listOf(FileBasedIndex.getFileId(file.virtualFile))
 
@@ -46,9 +52,12 @@ class LuaLinkServiceTest : BasePlatformTestCase() {
         val m = add("m.lua", "local a = 1\n")
 
         runReadAction {
-            assertNull(service.export(text.virtualFile))
-            assertNull(service.declaration(m.virtualFile, "local:zz#0"))
-            assertEquals(LuaLinkValue.of(LuaLinkAtom.Prim("number")), service.declaration(m.virtualFile, "local:a#0"))
+            assertNull(projectService.export(text.virtualFile))
+            assertNull(projectService.declaration(m.virtualFile, "local:zz#0"))
+            assertEquals(
+                LuaLinkValue.of(LuaLinkAtom.Prim("number")),
+                projectService.declaration(m.virtualFile, "local:a#0"),
+            )
         }
     }
 
@@ -56,8 +65,8 @@ class LuaLinkServiceTest : BasePlatformTestCase() {
         add("m.lua", "---@class Here\nlocal Here = {}\n")
 
         runReadAction {
-            assertNull(service.linkedClass("Nope"))
-            assertEquals(emptyList<String>(), requireNotNull(service.linkedClass("Here")).members.keys.toList())
+            assertNull(projectService.linkedClass("Nope"))
+            assertEquals(emptyList<String>(), requireNotNull(projectService.linkedClass("Here")).members.keys.toList())
         }
     }
 
@@ -65,9 +74,9 @@ class LuaLinkServiceTest : BasePlatformTestCase() {
         val m = add("m.lua", "return 1\n")
 
         DumbModeTestUtils.runInDumbModeSynchronously(project) {
-            runReadAction { assertNull(service.export(m.virtualFile)) }
+            runReadAction { assertNull(projectService.export(m.virtualFile)) }
         }
-        runReadAction { assertNotNull(service.export(m.virtualFile)) }
+        runReadAction { assertNotNull(projectService.export(m.virtualFile)) }
     }
 
     fun testMeterAndCancellation() {
@@ -76,7 +85,7 @@ class LuaLinkServiceTest : BasePlatformTestCase() {
         val recorded = mutableListOf<List<Int>>()
         LuaLinkMeter.sink = { recorded += it.toList() }
 
-        runReadAction { service.export(c.virtualFile) }
+        runReadAction { projectService.export(c.virtualFile) }
 
         assertTrue(recorded.toString(), recorded.indexOf(idOf(d)) in 0 until recorded.indexOf(idOf(c)))
         recorded.clear()
@@ -200,4 +209,120 @@ class LuaLinkServiceTest : BasePlatformTestCase() {
     private fun addCaseFive(): Pair<PsiFile, PsiFile> =
         add("c.lua", "local d = require(\"d\"); local n = d.name\n") to
             add("d.lua", "local function helper() return 1 end; return { name = \"s\" }\n")
+
+    /** Requirements case 9: an edit that keeps `d.lua`'s digest relinks nothing, and the export's tracker stands. */
+    fun testCase9DigestCutoff() {
+        val (c, d) = addCaseFive().let { it.first.virtualFile to it.second.virtualFile }
+        exportOf(c)
+        exportOf(d)
+        val tracker = runReadAction { service.readTracker(setOf(LuaExportKey.Module(idOf(d))), service.refresh()) }
+        val count = tracker.modificationCount
+
+        refreshEdit(d, textOf(d).replace("helper() return 1", "helper() local _ = 0; return 1"))
+
+        assertEquals(LuaRelinkKind.NONE, lastReport().outcome)
+        assertEquals(count, tracker.modificationCount)
+        assertMatchesScratch(c, d)
+    }
+
+    /**
+     * Requirements case 10: the export's watch is recomputed (its table's STRUCT_TABLE entry is dirty) but its
+     * digest stands, so its count holds; `helper`'s declaration moves.
+     */
+    fun testCase10RecomputedWatchKeepsCount() {
+        val d = addCaseFive().second.virtualFile
+        val path = "local:helper#0"
+        exportOf(d)
+        runReadAction { service.declaration(d, path) }
+        val generation = runReadAction { service.refresh() }
+        val module = service.readTracker(setOf(LuaExportKey.Module(idOf(d))), generation)
+        val declaration = service.readTracker(setOf(LuaExportKey.Declaration(idOf(d), path)), generation)
+        val counts = listOf(module.modificationCount, declaration.modificationCount)
+
+        refreshEdit(d, textOf(d).replace("return 1", "return \"x\"").replace("name = \"s\"", "name = helper()"))
+
+        assertEquals(LuaRelinkKind.RELINKED, lastReport().outcome)
+        assertEquals(counts[0], module.modificationCount)
+        assertFalse(counts[1] == declaration.modificationCount)
+        assertMatchesScratch(d)
+    }
+
+    /** Requirements case 10b: one live service across owner, module, content, delete and rename changes. */
+    fun testCase10bEqualsScratch() {
+        val files = addCaseTenB()
+        val x = files.getValue("x")
+        files.values.forEach { exportOf(it) }
+        globalOf("g")
+
+        refreshEdit(files.getValue("w"), lua("g = true"))
+        assertTrue(exportOf(x), exportOf(x).contains("boolean"))
+        assertMatchesScratch(*files.values.toTypedArray())
+
+        val before = runReadAction { service.refresh() }
+        val tracker = service.readTracker(setOf(LuaExportKey.Global("g")), before)
+        val count = tracker.modificationCount
+        refreshEdit(files.getValue("w"), lua("local _ = 1"))
+        assertFalse(exportOf(x), exportOf(x).contains("boolean"))
+        assertFalse(count == tracker.modificationCount)
+        assertMatchesScratch(*files.values.toTypedArray())
+
+        caseTenBModules(files)
+        caseTenBRenames(files)
+    }
+
+    /** Case 10b (b) to (d): `u.lua` created, `v.lua`'s bytes changed on disk, `z.lua` deleted. */
+    private fun caseTenBModules(files: MutableMap<String, VirtualFile>) {
+        files["u"] = add("u.lua", "return 1").virtualFile
+        refreshNow()
+        assertEquals("{number}", exportOf(files.getValue("q")))
+        assertMatchesScratch(*files.values.toTypedArray())
+
+        WriteAction.runAndWait<Throwable> { files.getValue("v").setBinaryContent("return \"s\"\n".toByteArray()) }
+        refreshNow()
+        exportOf(files.getValue("x"))
+        assertEquals("{string}", exportOf(files.getValue("o")))
+        assertMatchesScratch(*files.values.toTypedArray())
+
+        val z = files.getValue("z")
+        files.remove("z")
+        WriteAction.runAndWait<Throwable> { z.delete(this) }
+        refreshNow()
+        assertFalse(exportOf(files.getValue("x")).contains("string"))
+        assertMatchesScratch(*files.values.toTypedArray())
+    }
+
+    /** Case 10b (e): a rename keeping the URL order, one changing it, then an edit to the renamed file. */
+    private fun caseTenBRenames(files: Map<String, VirtualFile>) {
+        rename(files.getValue("gb"), "gc.lua")
+        refreshNow()
+        assertEquals(LuaRelinkKind.NONE, lastReport().outcome)
+
+        rename(files.getValue("ga"), "gz.lua")
+        refreshNow()
+        assertEquals(LuaRelinkKind.REBUILT, lastReport().outcome)
+
+        refreshEdit(files.getValue("gb"), textOf(files.getValue("gb")).replace("name = \"b\"", "name = 2"))
+        assertEquals("{T0{}B[]I{number}}", memberOf(runReadAction { service.global("A") }, "w"))
+        assertMatchesScratch(*files.values.toTypedArray())
+    }
+
+    /** Case 4's files, `w`, `q`, `o`, `v` (created on disk, never loaded as PSI) and `Q03`'s global cycle. */
+    private fun addCaseTenB(): MutableMap<String, VirtualFile> {
+        val files = LinkedHashMap<String, VirtualFile>()
+        val texts =
+            listOf(
+                "x" to "return g",
+                "y" to "local _ = require(\"x\"); g = 1",
+                "z" to "g = \"s\"",
+                "w" to "local _ = 1",
+                "q" to "return require(\"u\")",
+                "o" to "return require(\"v\")",
+                "wrap" to lua("---@generic T", "---@param x T", "---@return T[]", "function wrap(x) return { x } end"),
+                "ga" to "A = { name = \"a\", w = wrap(B.name) }",
+                "gb" to "B = { name = \"b\", w = wrap(A.name) }",
+            )
+        texts.forEach { (name, text) -> files[name] = add("$name.lua", text).virtualFile }
+        files["v"] = myFixture.tempDirFixture.createFile("v.lua", "return 1\n")
+        return files
+    }
 }

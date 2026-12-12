@@ -1,6 +1,6 @@
 package net.internetisalie.lunar.lang.psi.types.link
 
-/** Why a state was dropped (design §3.5 Drop); Phase 2's cold path meets only INPUTS and INDEX_OVERFLOW. */
+/** Why a state was dropped (design §3.5 Drop). */
 internal enum class LuaDropCause {
     INPUTS,
     OWNER_OUTSIDE,
@@ -29,7 +29,14 @@ internal class LuaLinkFileState(
     val cells: LuaLinkCells,
     val content: Boolean,
     val exact: Boolean,
-)
+) {
+    /** This state with [file], [cells] and [count] in place of its own; everything else kept. */
+    fun with(
+        file: LuaLinkFile = this.file,
+        cells: LuaLinkCells = this.cells,
+        count: Long = this.count,
+    ): LuaLinkFileState = LuaLinkFileState(file, digest, count, owned, wants, shows, cells, content, exact)
+}
 
 /** Each cell's reads and each key's readers, sharded by [LuaLinkKeys.fileOf] of the key (shard 0: OWNERS, MODULE). */
 internal class LuaLinkReadGraph(
@@ -43,6 +50,17 @@ internal class LuaLinkReadGraph(
     companion object {
         val EMPTY = LuaLinkReadGraph(emptyMap(), emptyMap())
     }
+}
+
+/** A lookup entry's name (design §3.5 Lookups): an owners entry by index key, a modules entry by module name. */
+internal sealed class LuaLookupKey {
+    data class Owners(
+        val key: String,
+    ) : LuaLookupKey()
+
+    data class Module(
+        val name: String,
+    ) : LuaLookupKey()
 }
 
 /** An OWNERS lookup (design §3.5 Lookups): the owner file ids in URL order, and its reads, the key's OWNERS entry. */
@@ -108,14 +126,28 @@ internal class LuaLinkWatch(
 )
 
 /**
+ * The watches' recorded reads, indexed for design §3.5 step 2: [named] maps an index key to the watches whose
+ * OWNERS reads name it, and [filed] a file id to the watches with a read keyed to that file (any read but
+ * OWNERS and MODULE, which carry no file).
+ */
+internal class LuaWatchIndex(
+    val named: Map<String, Set<LuaExportKey>>,
+    val filed: Map<Int, Set<LuaExportKey>>,
+) {
+    companion object {
+        val EMPTY = LuaWatchIndex(emptyMap(), emptyMap())
+    }
+}
+
+/**
  * The watches in [SHARDS] maps by `key.hashCode() and 63`, so a publish copies only the shards it touched;
- * [wanted] counts the state files whose wants name each index key, and [named] maps an index key to the
- * watches whose recorded OWNERS reads name it (design §3.5 step 2).
+ * [wanted] counts the state files whose wants name each index key, and [index] indexes the watches' reads
+ * (design §3.5 step 2).
  */
 internal class LuaLinkWatches(
     val shards: List<Map<LuaExportKey, LuaLinkWatch>>,
     val wanted: Map<String, Int>,
-    val named: Map<String, Set<LuaExportKey>>,
+    val index: LuaWatchIndex,
 ) {
     operator fun get(key: LuaExportKey): LuaLinkWatch? = shards[shardOf(key)][key]
 
@@ -124,7 +156,7 @@ internal class LuaLinkWatches(
     companion object {
         const val SHARDS = 64
 
-        val EMPTY = LuaLinkWatches(List(SHARDS) { emptyMap() }, emptyMap(), emptyMap())
+        val EMPTY = LuaLinkWatches(List(SHARDS) { emptyMap() }, emptyMap(), LuaWatchIndex.EMPTY)
 
         fun shardOf(key: LuaExportKey): Int = key.hashCode() and (SHARDS - 1)
     }
@@ -154,12 +186,12 @@ internal class LuaLinkState(
 
     /**
      * Design §3.5 Drop: an empty state one generation on, with a new name table, every watch bumped to that
-     * generation with its reads cleared, and no wanted or named entries.
+     * generation with its reads cleared, and no wanted, named or filed entries.
      */
     fun dropped(): LuaLinkState {
         val next = generation + 1
         val bumped = watches.shards.map { shard -> shard.mapValues { LuaLinkWatch(it.value.digest, null, next) } }
-        val emptied = LuaLinkWatches(bumped, emptyMap(), emptyMap())
+        val emptied = LuaLinkWatches(bumped, emptyMap(), LuaWatchIndex.EMPTY)
         return LuaLinkState(
             next,
             LuaLinkNames(),

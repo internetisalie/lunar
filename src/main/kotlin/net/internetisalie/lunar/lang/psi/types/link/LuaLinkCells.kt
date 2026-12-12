@@ -64,8 +64,12 @@ internal class LuaLinkCells(
         }
     }
 
-    /** A copy whose values can be written without touching this one (design §3.5 State, copy-on-write). */
-    fun copy(): LuaLinkCells {
+    /**
+     * A copy whose values can be written without touching this one (design §3.5 State, copy-on-write), over
+     * [file], which must hold this summary: a renamed file keeps its cells under its new URL.
+     */
+    fun copy(file: LuaLinkFile = this.file): LuaLinkCells {
+        check(file.summary === this.file.summary) { "TYPE-25 link: cells copied onto another summary" }
         val copied = LuaLinkCells(file)
         vars.copyInto(copied.vars)
         holes.copyInto(copied.holes)

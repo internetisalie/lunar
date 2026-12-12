@@ -6,15 +6,11 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.roots.ProjectFileIndex
-import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.util.ModificationTracker
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.util.concurrency.ThreadingAssertions
-import net.internetisalie.lunar.lang.path.PathConfiguration
 import net.internetisalie.lunar.lang.psi.types.LuaSourceChangeTracker
-import net.internetisalie.lunar.settings.LuaProjectSettings
 import org.jetbrains.annotations.TestOnly
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicReference
@@ -25,12 +21,19 @@ private class LuaLinkQuery<T>(
     val answer: (LuaLinkSession) -> T?,
 )
 
-/** One attempt's answer and the state to publish (null: publish nothing); [retry] repeats the query once published. */
+/**
+ * One attempt's answer and the state to publish (null: publish nothing); [retry] repeats the query once
+ * published; [report] is the refresh's, told to [LuaLinkMeter.relinkSink] once the state is published.
+ */
 private class LuaLinkAttempt<T>(
     val value: T?,
     val state: LuaLinkState?,
     val retry: Boolean,
-)
+    val report: LuaRelinkReport? = null,
+) {
+    /** This attempt with [report], the refresh's that preceded it. */
+    fun reported(report: LuaRelinkReport?): LuaLinkAttempt<T> = LuaLinkAttempt(value, state, retry, report)
+}
 
 /**
  * The linker's queries (design §2, §3.5, §3.8). Each runs in the caller's read action as one attempt over the
@@ -38,22 +41,27 @@ private class LuaLinkAttempt<T>(
  * (recording the key's watch in the same level), add the new SCCs and lookups to a [LuaLinkStateBuilder], and
  * publish by `compareAndSet`; the loser retries on the winner's state. The state is immutable once built and
  * reached only through [published], so the `compareAndSet` is its only publication and guard. Null is no answer: dumb mode, a file with no
- * summary, a path its summary does not hold, or a class with no owner. Phase 3 adds change detection.
+ * summary, a path its summary does not hold, or a class with no owner. Every query and [refresh] first runs
+ * design §3.5's change steps ([LuaLinkRefresh]), published with the query's own additions.
  */
-class LuaLinkService(
+class LuaLinkService internal constructor(
     private val project: Project,
+    initial: LuaLinkState,
+    settle: Boolean,
 ) {
-    private val published = AtomicReference(LuaLinkState.empty())
+    private val published = AtomicReference(initial)
+    private val run = LuaLinkRun(project, settle)
 
-    /** A service ordering its ranks by plain key value (the fuzzer's second order). */
+    constructor(project: Project) : this(project, LuaLinkState.empty(), settle = true)
+
+    /** A service ordering its ranks by plain key value when [byKey] (the fuzzer's second order); [settle] false skips every settle. */
     @TestOnly
-    internal constructor(project: Project, byKey: Boolean) : this(project, LuaLinkState.empty(LuaLinkNames(), byKey))
+    internal constructor(project: Project, byKey: Boolean, settle: Boolean = true) :
+        this(project, LuaLinkState.empty(LuaLinkNames(), byKey), settle)
 
     /** A service starting from [initial]. */
     @TestOnly
-    internal constructor(project: Project, initial: LuaLinkState) : this(project) {
-        published.set(initial)
-    }
+    internal constructor(project: Project, initial: LuaLinkState) : this(project, initial, settle = true)
 
     fun export(file: VirtualFile): LuaLinkValue? {
         val key = linkFileId(file)?.let { LuaExportKey.Module(it) }
@@ -73,10 +81,31 @@ class LuaLinkService(
         return query(LuaLinkQuery(key) { it.declaration(file, path) })
     }
 
-    /** The published generation; Phase 3 adds design §3.5's change steps. */
+    /**
+     * Design §3.5 steps 1 to 6, published by `compareAndSet`; the published generation. Dumb mode, or an index
+     * not ready, publishes nothing and returns the published generation.
+     */
     fun refresh(): Long {
         ThreadingAssertions.assertReadAccess()
-        return published.get().generation
+        if (DumbService.isDumb(project)) return published.get().generation
+        return try {
+            refreshAttempts()
+        } catch (_: IndexNotReadyException) {
+            published.get().generation
+        }
+    }
+
+    /** Refreshes until a publish wins or nothing changed; a lost `compareAndSet` retries after `checkCanceled()`. */
+    private tailrec fun refreshAttempts(): Long {
+        val base = published.get()
+        val refreshed = LuaLinkRefresh(run, base).refreshed(run.stamp())
+        if (refreshed.state === base) return base.generation
+        if (published.compareAndSet(base, refreshed.state)) {
+            refreshed.report?.let { LuaLinkMeter.relinkSink?.invoke(it) }
+            return refreshed.state.generation
+        }
+        ProgressManager.checkCanceled()
+        return refreshAttempts()
     }
 
     /** A snapshot's dependency on [keys], made with the generation [refresh] returned before its build. */
@@ -118,9 +147,10 @@ class LuaLinkService(
         overflowed: Boolean,
     ): T? {
         val base = published.get()
-        val attempt = LuaLinkAttempts(project, base, overflowed).run(query)
+        val attempt = LuaLinkAttempts(run, base, overflowed).run(query)
         val state = attempt.state ?: return attempt.value
         val won = published.compareAndSet(base, state)
+        if (won) attempt.report?.let { LuaLinkMeter.relinkSink?.invoke(it) }
         if (won && !attempt.retry) return attempt.value
         ProgressManager.checkCanceled()
         return attempts(query, overflowed || (won && attempt.retry))
@@ -154,7 +184,7 @@ class LuaLinkService(
     @TestOnly
     internal fun freshSession(): LuaLinkSession {
         val state = published.get()
-        return LuaLinkSession(project, LuaLinkState.empty(state.names, state.byKey))
+        return run.session(LuaLinkState.empty(state.names, state.byKey))
     }
 
     /** The time to rank the published state's cells (design §3.5 Ranks), which Phase 2 computes only on use. */
@@ -177,6 +207,14 @@ class LuaLinkService(
     @TestOnly
     internal fun lookups(): LuaLinkLookups = published.get().lookups
 
+    /** R1's answer for module [name] (its file id, -1 for none), resolved by a query that publishes the lookup. */
+    @TestOnly
+    internal fun module(name: String): Int? = query(LuaLinkQuery(null) { it.moduleFileId(name) })
+
+    /** A reader over the published state, to render the service's answers. */
+    @TestOnly
+    internal fun publishedReader(): LuaLinkReader = run.session(published.get()).reader
+
     @TestOnly
     internal fun watches(): Map<LuaExportKey, LuaLinkWatch> = published.get().watches.all()
 
@@ -196,48 +234,40 @@ class LuaLinkService(
 }
 
 /**
- * One attempt over [base] (design §3.5, the cold path): drop when the link inputs moved, link the query's
- * missing closure, add it to a builder, record the key's watch, and build the state to publish.
+ * One attempt over [base] (design §3.5): the change steps ([LuaLinkRefresh]), then the query's missing closure
+ * linked and added to a builder, the key's watch recorded, and the state to publish built.
  */
 private class LuaLinkAttempts(
-    private val project: Project,
+    private val run: LuaLinkRun,
     private val base: LuaLinkState,
     private val overflowed: Boolean,
 ) {
-    private val stamp = stampNow()
-
     fun <T> run(query: LuaLinkQuery<T>): LuaLinkAttempt<T> {
-        val start = startState()
-        return try {
-            linkAndAnswer(start, query)
-        } catch (overflow: LuaLinkKeyOverflow) {
-            if (overflowed) throw overflow
-            LOG.info("TYPE-25 link: dropped (${LuaDropCause.INDEX_OVERFLOW}): ${overflow.message}")
-            LuaLinkAttempt(null, start.dropped().restamped(stamp), retry = true)
-        }
-    }
-
-    /** [base], or design §3.5 Drop when the link inputs moved; a blank state needs no drop, only the new stamp. */
-    private fun startState(): LuaLinkState {
-        if (base.seen.inputs == stamp.inputs || base.isBlank()) return base
-        LOG.info("TYPE-25 link: dropped (${LuaDropCause.INPUTS})")
-        return base.dropped()
+        val refreshed = LuaLinkRefresh(run, base).refreshed(run.stamp())
+        val start = refreshed.state
+        val attempt: LuaLinkAttempt<T> =
+            try {
+                linkAndAnswer(start, query)
+            } catch (overflow: LuaLinkKeyOverflow) {
+                if (overflowed) throw overflow
+                LOG.info("TYPE-25 link: dropped (${LuaDropCause.INDEX_OVERFLOW}): ${overflow.message}")
+                LuaLinkAttempt(null, start.dropped(), retry = true)
+            }
+        return attempt.reported(refreshed.report)
     }
 
     private fun <T> linkAndAnswer(
         start: LuaLinkState,
         query: LuaLinkQuery<T>,
     ): LuaLinkAttempt<T> {
-        val session = LuaLinkSession(project, start)
+        val session = run.session(start)
         val (value, watched) = answered(session, start, query)
         val builder = LuaLinkStateBuilder(start)
-        LuaLinkFileStates(project, start.names).addLinked(builder, session)
-        val moved = start !== base || base.seen.inputs != stamp.inputs
-        val changed = moved || session.linkedSccs.isNotEmpty() || !session.found.isEmpty() || watched != null
+        LuaLinkFileStates(run.project, start.names).addLinked(builder, session)
+        val changed = start !== base || session.linkedSccs.isNotEmpty() || !session.found.isEmpty() || watched != null
         if (!changed) return LuaLinkAttempt(value, null, retry = false)
         val generation = start.generation + if (watched?.bumped == true) 1 else 0
         watched?.let { builder.putWatch(it.key, it.at(generation)) }
-        builder.seen = LuaLinkSeen(stamp.total, stamp.structure, start.seen.counts, stamp.inputs)
         return LuaLinkAttempt(value, builder.build(generation), retry = false)
     }
 
@@ -255,19 +285,6 @@ private class LuaLinkAttempts(
         if (key == null || old?.reads != null) return query.answer(session) to null
         val answered = LuaLinkWatching(session, session.recorder, start.generation).answer(key, query.answer)
         return answered.value to LuaWatched(key, answered.watch, old)
-    }
-
-    private fun stampNow(): LuaLinkSeen {
-        val tracker = LuaSourceChangeTracker.getInstance(project)
-        val inputs =
-            listOf(
-                PathConfiguration.getProjectSourcePathPatterns(project).map { it.spec },
-                ProjectRootManager.getInstance(project).modificationCount,
-                LuaProjectSettings
-                    .getInstance(project)
-                    .state.targetModificationTracker.modificationCount,
-            )
-        return LuaLinkSeen(tracker.totalCount(), tracker.structureCount(), emptyMap(), inputs)
     }
 
     private companion object {
@@ -289,51 +306,5 @@ private class LuaWatched(
     fun at(generation: Long): LuaLinkWatch {
         val bumpedAt = if (old != null && !bumped) old.bumpedAt else generation
         return LuaLinkWatch(fresh.digest, fresh.reads, bumpedAt)
-    }
-}
-
-/** [this] with [stamp]'s totals and link inputs, keeping its compared counts. */
-private fun LuaLinkState.restamped(stamp: LuaLinkSeen): LuaLinkState =
-    LuaLinkStateBuilder(this)
-        .also { it.seen = LuaLinkSeen(stamp.total, stamp.structure, seen.counts, stamp.inputs) }
-        .build(generation)
-
-/** Builds the [LuaLinkFileState] of each file a session linked (design §3.5 State). */
-private class LuaLinkFileStates(
-    private val project: Project,
-    private val names: LuaLinkNames,
-) {
-    private val tracker = LuaSourceChangeTracker.getInstance(project)
-    private val fileIndex = ProjectFileIndex.getInstance(project)
-
-    /** Adds every SCC [session] linked: its files and their cells' reads; then the session's new lookups. */
-    fun addLinked(
-        builder: LuaLinkStateBuilder,
-        session: LuaLinkSession,
-    ) {
-        session.linkedSccs.forEach { scc ->
-            scc.cells.forEach { builder.putFile(of(it, scc.settled)) }
-            scc.reads.forEach { (cell, reads) -> builder.putReads(cell, reads) }
-        }
-        builder.putLookups(session.found)
-    }
-
-    private fun of(
-        cells: LuaLinkCells,
-        exact: Boolean,
-    ): LuaLinkFileState {
-        val file = cells.file
-        val virtualFile = VirtualFileManager.getInstance().findFileById(file.fileId)
-        return LuaLinkFileState(
-            file = file,
-            digest = LuaFileSummaryExternalizer.digestOf(file.summary),
-            count = tracker.countOf(file.url),
-            owned = virtualFile?.let { LuaSummaries.keysOf(it, project) }.orEmpty(),
-            wants = LuaLinkWants.of(file.summary),
-            shows = LuaLinkShows(file.fileId, file.summary, names),
-            cells = cells,
-            content = virtualFile != null && fileIndex.isInContent(virtualFile),
-            exact = exact,
-        )
     }
 }
