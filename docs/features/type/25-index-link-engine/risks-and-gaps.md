@@ -17,7 +17,7 @@ Each premise the design treats as fixed, and whether it is fixed.
 | Lua modules form `require` cycles, and globals and class names cross files | yes | The language and the corpus. factoryplanner's largest SCC is 65 files (DR-01) |
 | A file's checker (`LuaTypesVisitor`) stays per file | chosen | The checker's within-file inference is not what fails. Only its cross-file reads do (MAINT-65 DR-02, MAINT-71) |
 | Summaries live in a `FileBasedIndex` | chosen | Design §9 compares this with stubs and `CachedValue` |
-| Each SCC is linked from scratch in one canonical order | chosen | This makes every answer deterministic without claiming the rules monotone, which value-carrying atoms prevent (design §3.3). The engine's first-wins choices become unions in which a known value absorbs `Unknown` (design §3.3, revised after DR-09 round 1), and DR-09 measures what that changes |
+| Each SCC is linked from scratch in one canonical order | chosen | The link's rules are monotone (design §3.3: a plain-union join, monotone instantiation, an unbound generic empty; below `MAX_COMBINATIONS`, and a relink whose re-derivation crosses it drops (design §3.5)), but the in-cell cuts depend on evaluation order, so the order fixes them and makes every answer deterministic. The engine's first-wins choices become unions; a value with a known atom loses its `Unknown`s only at read-out (design §3.3, Read-out absorption), and DR-14's Gate 0 premises addendum measured that read-out at value level |
 | A name's owners and a patch's readers are found by key, project-wide | chosen | This makes the file graph independent of which file is queried first (design §3.4). It costs index lookups per wanted key, which DR-04 and DR-08 report |
 | A summary's digest covers no source offset | chosen | Offsets move on every edit above them; the digest must move only when a summary's structure does (design §3.1). DR-07 checks the consequence |
 | The engine is the parity oracle | chosen, with a known error rate | DR-02 estimates the engine's error rate among mismatches. Parity is therefore measured where the engine is right, by sample (design §4.2) |
@@ -48,37 +48,62 @@ Each premise the design treats as fixed, and whether it is fixed.
   rule I7). DR-06 measures the coverage this costs.
 
 ### Risk 1.4: The relink after an edit costs more than it saves
-- **Impact**: if a common edit changes a summary that many files read, relinking and rebuilding them
-  costs more than today's cascade.
-- **Likelihood**: low for edits inside function bodies if DR-01's edit stability carries over to the real
-  summary, which holds declarations and locations that DR-01's did not (DR-07). Export edits did
-  change other files' summaries in DR-01, without class edges in the graph.
-- **Mitigation**: canonical, offset-free summaries and the summary-digest and export-digest cutoffs
-  (design §3.1, §3.5). DR-07 and DR-08 measure stability and relink cost with classes.
+- **Impact**: DRed wipes and re-derives the whole reader closure of an edit's seeds, ignoring values (design
+  §3.5), so an edit read by many cells costs a relink of all of them, even where nothing they compute changes.
+- **Likelihood**: moderate where one entry has many readers. A per-file STRUCT or PATCHES entry put relink p99
+  in differ and gitsigns far above the gate, driven by `pg:vim` patch keys (DR-14, Coarse entries); fine
+  entries brought it inside the gate (DR-14, setting (i)).
+- **Mitigation**: canonical, offset-free summaries and cutoff 1 (design §3.1, §3.5 step 2), so a body edit that
+  moves no digest seeds nothing; fine STRUCT, PATCH_KEY and DECL entries, so an edit seeds only the readers of
+  what it changed. Gated by TYPE-25-04's relink sweep: p99 at most 25 ms pooled, in differ and in gitsigns, in
+  two runs; and by the closure tests that turn red on a coarse entry (`testPatchKeySeedsOnlyItsReaders`,
+  `testStructItemSeedsOnlyItsReaders`).
 
 ### Risk 1.5: An index answer lags the editor
-- **Impact**: a reader would check against a summary older than the PSI it checks.
+- **Impact**: a reader would check against a summary older than the PSI it checks, and the relink would seed
+  from the wrong digest.
 - **Likelihood**: low. `getFileData` answers for the committed document, saved or not, and PSI is built
   from the same committed document (DR-03). Measured for one index on a light fixture.
-- **Mitigation**: design §3.5 step 1 reads summaries only through `getFileData`, and every link query
-  runs inside a read action, after the caller's commit.
+- **Mitigation**: design §3.5 steps 2 and 3 read summaries only through `LuaSummaries.of` (`getFileData`), and
+  every link query and `refresh()` run inside a read action, after the caller's commit. A summary that goes
+  missing is a SUMMARY entry change (design §3.5 step 3), not a stale read.
 
 ### Risk 1.6: SCCs of about 200 files in Neovim projects
-- **Impact**: the v0.21.23 goal is the MAINT-60 sweep's after-edit time. DR-04 found largest SCCs of
-  190 to 233 files in telescope, gitsigns, blinkcmp and differ, whose fresh link takes 1.2 to 2.2 s
-  (25% to 42% of their cold build). If an edit inside one relinks the whole SCC, a single keystroke
-  costs about that much, far over MAINT-60-06's 100 ms after-edit p99.
-- **Likelihood**: likely for those projects. The SCCs are built by the `pg:` wants of design §3.4,
-  mostly `pg:vim`, where definition-library files and project files all write into `vim` (telescope:
-  2242 library-to-library, 790 member-to-library and 532 library-to-member `pg:` edges). The universal
-  `c:string` want adds 21 to 31 files to each (DR-04).
-- **Mitigation**: gated by DR-08. Its edit set includes edits to files inside these four members'
-  largest SCCs, and it reports relink time by SCC size. **If DR-08 fails on those edits**, design §3.4's
-  wants are revisited before TYPE-25-05 starts: narrowing the `pg:` wants of definition-library files,
-  and replacing the universal `c:string` want. The plan's fail action for DR-08 (TYPE-25-04 plans
-  incremental graph update) does not address this case, since the cost is the SCC's own link, not
-  the graph rebuild.
-- **Owner**: TYPE-25-04 (DR-08), with design §3.4 reopened by the supervisor on a fail.
+- **Impact**: DR-04 found largest SCCs of 190 to 233 files in telescope, gitsigns, blinkcmp and differ, whose
+  fresh link takes 1.2 to 2.2 s (25% to 42% of their cold build). An edit that drops the state relinks such an
+  SCC from scratch on the next query.
+- **Likelihood**: low per edit. DRed's closure is the edit's reader closure, not its SCC: under fine entries the
+  closure stayed well below these SCCs' cell counts, with no drop (DR-14, setting (i)). A drop (design
+  §3.5 Drop) still costs the SCC's cold link, which Gate 1 bounds; the relink sweep allows REBUILT on at most 1%
+  of edits.
+- **Mitigation**: TYPE-25-04's relink sweep times differ and gitsigns each on their own, rebuilt edits included
+  with their first query. **If it fails on those members**, design §3.4's wants are revisited before TYPE-25-05
+  starts: narrowing the `pg:` wants of definition-library files (DR-04: telescope has 2242 library-to-library,
+  790 member-to-library and 532 library-to-member `pg:` edges), and replacing the universal `c:string` want.
+- **Owner**: TYPE-25-04 (Phase 5), with design §3.4 reopened by the supervisor on a fail.
+
+### Risk 1.7: What DR-14 did not measure
+TYPE-25-04 ships the monotone link, the settled link and the DRed relink on DR-14's evidence. The first four
+rows are DR-14's Not measured list and its Gate 0 premises addendum, which hold the evidence; this table names
+what covers each:
+
+| Open item | Covered by |
+|---|---|
+| The read-out half of the generic fallback, and the bare-class emission | Gate 0 lists every `generic-lost` export path, with no bar, and allows no `known-lost` one (TYPE-25-04 Phase 0); whether a lost `Unknown("generic")` is worse for a user is judged by TYPE-25-06's parity gate (DR-11). The `type.link` tests fix the read-out of `linkedClass` and `declaration` |
+| Hole-text keys in place of fix C | the relink sweep's timing gate, pooled and for differ and gitsigns |
+| Whether the fuzzer generates generics or patches | Phase 4's generic mode, and its mutants |
+| The full corpus, the unit tests and the link sweep with these changes | Gate 0; the relink sweep over every member (Phase 5), twice |
+| Whether the settle is still needed under monotone rules (DR-14 ran it on throughout) | Phase 3's `testSettleFalsifier` search; with no fixture, the fuzzer and relink sweep run without the settle, and it is removed if both pass (TYPE-25-04 Phase 3) |
+| A read a stored watch depends on that no hook records (no DR compared a stored watch with a fresh answer) | the watch-freshness check in the fuzzer and the relink sweep (TYPE-25-04 Phases 4 and 5) |
+| The cost of the settle, the read recording, the fine entries and the history-free order on a cold link | Gate 1, over export, global, class and declaration queries |
+| Edits accumulating in one state, and rank maintenance | the relink sweep keeps one live service per member across every edit and its revert |
+| Taking every recorded MODULE answer again on a SUMMARY change (design §3.5 step 3), which DR-14's prototype did not do | `testSummaryLost` and `testSummaryMovesModule` fix the rule, and the relink sweep's timing gate bounds its cost |
+| A relink whose re-derivation crosses `MAX_COMBINATIONS` drops (COMBINATION_CAP), costing one cold link of the closure's SCCs | DR-12: the corpus never reaches the cap; the relink sweep's REBUILT bar (at most 1% of edits) and Gate 1 bound it; `testCombinationCapDrops` fixes the rule |
+| One session per rewatched watch, so index reads a shared session would memoize repeat per watch | the relink sweep's timing gate, which includes the rewatch |
+| A relink under a changed URL order | not attempted: a reordering rename drops (design §3.5 step 2); case 10b(e) |
+| Cached-read `refresh` cost and a snapshot stored after a bump made during its build | the relink sweep's cached-read p99 under 2 ms; `testBumpDuringBuild` |
+| Memory of the state, its recorded reads and `LuaLinkNames`, which grows with hole texts and patch keys between drops | reported by the relink sweep; no gate |
+| Not generated by the fuzzer: files added or removed, `---@class`, methods and `:` calls, `t[k]`, aliases, varargs, multiple returns, parameters, control flow, library owners, string-keyed tables | the relink sweep's corpus edits only; requirements cases 9, 10 and 10b for files added and removed |
 
 ## Design Gaps
 
@@ -159,9 +184,11 @@ differ under all 4 cell orders. It is deterministic, as design §3.3 requires.
   argument filled late changes no key (`testUnmentionedArgumentIsProjected`); and an empty value derived
   from a non-empty argument leaves the name unbound (`testNonEmptyArgumentWithEmptyBinding`). A binding
   that is non-empty but not yet complete is still captured (implementation plan, TYPE-25-03, Where R5
-  stops, fixture `Q04`); that remainder is the lattice redesign design §9 defers, and if that lands, `Q04`
-  stops depending on order too. Under these rules case 10b's `ga`/`gb` fixture no longer depends on cell
-  order, so TYPE-25-04 replaces it, with `Q04` from that plan section as the candidate.
+  stops, fixture `Q04`) during the union fixpoint. Monotone instantiation (design §3.3, DR-12) evaluates the return once per
+  argument atom, so a late atom adds its own node instead of widening a captured one; TYPE-25-04's
+  `testSettleFalsifier` runs `Q04` in both file orders as one of its candidates. Under these rules case
+  10b's `ga`/`gb` fixture does not depend on cell order either († `Q03`, the same value in both orders), and
+  case 10b keeps it as a cycle to rename and edit.
 
 ### Gap 2.8: Summary gaps in TYPE-25-01
 DR-09's samples traced two misses to how LuaCATS comments are read, not to the linker. Both are
@@ -224,6 +251,7 @@ before that story is planned in detail, except DR-11, which is TYPE-25-06's own 
 | DR-11 | Parity gate: both engines over the type corpus | TYPE-25-R-05, TYPE-25-R-09 | TYPE-25-06 | todo |
 | DR-12 | Monotone generic instantiation, and what makes the cell-level relink equal a from-scratch link | DR-08 follow-up | TYPE-25-04 | done: the equality needs a settled link and a settled relink; monotone instantiation is not needed |
 | DR-13 | The new-cycle walk: does walking from every new read edge, at any rank, make the relink equal a from-scratch link | DR-12 | TYPE-25-04 | done: the walk is needed and sufficient for the four constructed cases and costs 1.45% of relink time; the new `swap` edit shape fails in every variant, the control reads 0 only with three fixes to DR-12's rule (A, A2, B) and history-free tie order; next step is a fuzzer |
+| DR-14 | DRed relink: wipe the reader closure of the changed definitions and entries, re-derive from empty | DR-13 | TYPE-25-04 | done: 0 raw and 0 sound mismatches on the fuzzer and five members once STRUCT and PATCHES entries are fine-grained, R5 is monotone and an unbound generic links as empty; relink p99 19.33 ms |
 
 ### DR-01: summary-link spike (formerly TYPE-23)
 - **Question.** Would per-file export summaries, linked with a fixpoint per `require` SCC, match the
@@ -1489,6 +1517,93 @@ with nothing rebuilt in two runs. **Fail:** any case or control edit mismatches 
     - With fix C and a union join the fuzzer reads 0 over 9853 cases in each order. Under the shipped join
       it reads 16 failing cases out of 9853. The DR-13 rule's 0 on the corpus does not hold for these
       programs.
+
+### DR-14: DRed relink with fine-grained entries
+Owner TYPE-25-04. The widened fuzzer found seed 123, which fails under DR-13's rule with every fix on and the
+prune on or off: a value from outside a new cycle enters it by GROW and then supports itself. Each fuzzing round
+had found another variant of that flaw.
+**Question:** does plain delete-and-rederive (DRed) make the relink equal a from-scratch link, and at what cost?
+The rule: the seeds are every changed, added or removed definition, every reader of a removed cell, and every
+reader of a changed entry. The transitive **reader closure** of the seeds is wiped, ignoring values, and
+re-derived from empty by a union fixpoint that reads every cell outside the closure as fixed, with history-free
+ties. There is no GROW, no new-cycle walk, no fix A, A2 or B and no group merge; the 64-evaluation cap still
+falls back to a from-scratch link. A cell outside the closure reads no seed, so its value cannot change.
+**Pass:** 0 raw and 0 sound mismatches on the fuzzer (both generators, both tie orders) and the members, with
+relink p99 at most 25 ms in differ and gitsigns.
+
+- **Method.** Probe only, on DR-13's prototype and fuzzer. Sources and outputs:
+  `~/.cache/claude-scratch/type-25-dr13/fuzz2/` (the widened fuzzer and seed 123),
+  `dred/` (plain DRed and a cutoff variant), `fine/` (the closure breakdown and the man.lua residue) and
+  `fine2/` (final; `src/probe.diff` holds the flags `dr13.fineStruct`, `dr13.finePatches` and
+  `dr13.monoGeneric`). The widened generator draws globals from `g1` to `g6` and builds chains of 3 to 5
+  writes. Every run counted escapes (a cell outside the closure whose value changed): 0 in every run.
+  Fix C (DR-13's numbered hole renderings) stayed on throughout, as did the settle.
+- **Results.**
+  - *A cutoff variant fails.* Stopping the closure past a baseline SCC whose value is unchanged gives 20
+    failing cases on the old generator and 85 on the widened one. Seed 282, minimal: `m1` = `local m2 =
+    require('fz.m2')` / `c, a = e, m2.k()` / `return { k = 1 }`; `m2` = `return { k = e }` → `return { k = a.f }`.
+    A new cycle breaks the baseline order the cutoff relies on.
+  - *Coarse entries are too slow.* With one STRUCT and one PATCHES entry per file, over DR-13's five members
+    (608 edits, 271 digest-changed): relink p99 1090 ms in differ and 767 ms in gitsigns, closure p99 about 4500
+    cells. The driver is PATCHES: `LuaLinkPatches.matching` (`LuaLinkPatches.kt:71`) records one entry per owner
+    file, so a patch or variable change in a file owning `pg:vim` keys seeds about 1600 `vim.*` lookups. differ
+    owns `pg:vim|api` (61 readers), `|fn` (42), `|uv` (20) and `|api.nvim_create_namespace` (18); gitsigns is
+    similar. STRUCT (read at `LuaLinkEval.kt:89`, in `fileOf` at `:228`, at `LuaLinkMembers.kt:98` and in the
+    binder's walk) gives 15% to 25% of closure cells overall and about none at p99; with PATCHES split it is
+    the next driver: under (ii) below, 474 of differ's 483 p99 closure cells are reached only through STRUCT.
+  - *Settings.* **Fine STRUCT**: one entry per file and variable, table or function index, seeded only when
+    that item's rendering changes; the binder's mention cache replays the entries it recorded on a hit. **Fine
+    PATCHES**: one entry per owner file, chain key and path (`LuaPatchKeys.keyOf`), seeded only for keys whose
+    patch set changed. **Monotone R5**: DR-12's monotone instantiation (`Dr12.mono`). **Monotone generic
+    fallback**: an unbound `Generic` or `Capture` evaluates to the empty value at link time
+    (`LuaLinkEval.kt:61-62`), not `Unknown("generic")`. The join is a plain union in every setting.
+  - *The man.lua residue.* With monotone R5 alone, gitsigns' export edit `lua/gitsigns.lua@7262` left 35 raw
+    cells in `man.lua` and `_inspector.lua`. An unbound generic gives `Unknown("generic")`, which shrinks to
+    `T={string}` once the argument fills in, so the rule is not monotone: the scratch link kept a `T={generic}`
+    instantiation that supported itself around a cycle (`fine/out/coarse/gitsigns-residue-1.txt`). The monotone
+    generic fallback removes it.
+  - *Final members, five members (608 edits, 271 digest-changed), monotone R5 and the generic fallback on:*
+
+    | Setting | Raw / sound | Relink p50 / p99 / max | Closure cells p50 / p99 / max |
+    |---|---|---|---|
+    | (i) fine STRUCT and fine PATCHES | 0 / 0 | 2.62 / 19.33 / 29.6 ms | 23 / 237 / 319 |
+    | (ii) fine PATCHES only | 0 / 0 | 3.37 / 21.43 / 35.3 ms | 43 / 348 / 514 |
+    | DR-13's rule, same run | 0 / 0 | 1.05 / 11.43 / 17.3 ms | — |
+
+    Under (i): differ p99 20.5 ms (closure p99 303), gitsigns p99 16.1 ms (closure p99 133); no fallback.
+  - *Fuzzer under (i),* seeds 1 to 9853 on each generator, both tie orders: 0 failing cases and 0 drops;
+    closure p99 49 cells (old generator) and 59 (widened); 52 to 55 ms per case. Seed 123, its reduced near case
+    and seed 642 read 0.
+  - *Shrinker reproducibility.* The shrinker's cases depended on the run's directory name (`fz<N>`, which
+    enters module names); a fixed per-seed directory `fs<seed>` makes a shrunk case reproduce. With fixed names,
+    DR-13's fix-A2 seed 29 no longer reproduces at all.
+- **Not measured.**
+  - The read-out half of the generic fallback (what a consumer sees where the link now holds the empty value).
+  - Stable hole-text keys: fix C stayed on, so its cost is a confound in every time above.
+  - Whether the fuzzer generates generics or patches at all.
+  - The full corpus, the unit tests and the link sweep with these changes.
+- **Verdict.** DRed with fine STRUCT and fine PATCHES entries, monotone R5, the monotone generic fallback and
+  the union join reads 0 raw and 0 sound mismatches on both fuzzer generators in both orders and on the five
+  members, with relink p99 19.33 ms (differ 20.5, gitsigns 16.1). It is slower than DR-13's rule (p99 11.43 ms)
+  and within the 25 ms bar; it needs no new-cycle detection, so the flaw class seed 123 belongs to cannot
+  arise. A value cutoff is unsound once edits create cycles (seed 282). TYPE-25-04 plans this rule.
+- **Addendum: Gate 0 premises.** Evidence in `~/.cache/claude-scratch/type-25-dr13/gate0/` (`sweep.sh`,
+  `sweep.log`, `src/` with `probe.diff`, `out/gate0.jsonl` per member, `out/gate0-knownlost.jsonl`,
+  `out/total.txt`). One link sweep over the 35 members (2026 files, 23,042 engine-known paths), the new link
+  (union join, `Dr12.mono`, `dr13.monoGeneric`, DR-12's settle) against today's (all off).
+  - *Engine-equal coverage.* Over the raw cells 0.7509; with value-level read-out absorption (a read-out value
+    holding any known atom loses its `Unknown` atoms, applied to exports, declared globals, each member and each
+    call) 0.9173; today's linker 0.8918.
+  - *Path classes, new read out against today's.* Same 52,003; gained 0; generic-lost 301 (prism 214, druid
+    66); known-lost 15.
+  - *Known-lost cause.* All 15 are zero-argument calls `R.f()` to a generic function whose declared return is a
+    generic class (fallo's `Result<T, E>`, gitsigns' `Task<T>`, prism's `Grid<T>`, flib's `Array<T>`): `T` is
+    empty, and `Dr12.classAtoms` drops the whole atom on an empty argument (`emptyArgDrops`,
+    `Dr08Hooks.kt:246-250`). With the pending rule off, known-lost stays 15; with `monoGeneric` off it is 0.
+  - *Not measured.* The bare-class emission design §3.3 adopts for the 15; the read-out of `linkedClass` and
+    `declaration`; a second run.
+  - *Verdict.* Read-out absorption is value-level (design §3.3), and a `ClassRef` always emits the bare class;
+    TYPE-25-04's Gate 0 bars come from these figures.
 
 ## Technical Debt & Future Work
 - **TBD: dynamic `require(expr)`.** A hole with no module name stays unknown (design §3.6). Resolving

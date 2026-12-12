@@ -47,8 +47,8 @@ read changed (MAINT-67 DR-02). Patches to this shape failed: MAINT-65 DR-03, [[M
 | `LuaTypesVisitor`'s `getAllCatsComments`, `statementCats` and `enclosingStatementCats` (`LuaTypesVisitor.kt:311-387`), and its per-site lookups at `:1319` and `:1611-1613` | **extracted** unchanged into `LuaCatsHosting` (package `lang.psi.types`), which the engine and `LuaSummarizer` both call, so a comment attaches to the same element in both (§3.2) |
 | `LuaExpectedCallbackResolver.functionTypeOf` | **extended**: a declaration in another file is answered by `LuaLinkedTypes.declarationType` |
 | `LuaCatsTypeNameIndex`, `LuaClassNameIndex`, `LuaAliasIndex`, `LuaGlobalAssignmentIndex` | **kept** for navigation, completion and docs. The linker does not read them: an owner must be exactly a file whose summary declares the name (§3.4), and these indexes define owners differently. `LuaGlobalAssignmentIndex` keeps top-level bare writes only (`LuaGlobalAssignmentIndex.kt`, `Indexer.map`), where rule I2 records a global write anywhere; neither index sees a rule-I5 method part of a class with no `@class` tag |
-| `LuaSourceChangePreprocessor` → `LuaSourceChangeTracker.fileChanged` / `structureChanged` / `countOf` / `structureCount`, plus a new `counts(): Map<String, Long>` | **reused** as the linker's dirty signal (§3.5). The rest of `LuaSourceChangeTracker` is deleted (§4.4) |
-| `LuaSnapshotBuildMeter.sink` | **mirrored** by `LuaLinkMeter.sink`, the test observable for relinks |
+| `LuaSourceChangePreprocessor` → `LuaSourceChangeTracker.fileChanged` / `structureChanged` / `countOf` / `structureCount`, plus a new `counts(): Map<String, Long>` and a new `totalCount(): Long` | **reused** as the linker's dirty signal (§3.5). The rest of `LuaSourceChangeTracker` is deleted (§4.4) |
+| `LuaSnapshotBuildMeter.sink` | **mirrored** by `LuaLinkMeter.sink` and `relinkSink`, the test observables for links and relinks |
 | `LuaCatsDeclarations` (`classHeadName`, `parentTypeNames`, `fieldMembers`, `classTypeParameterNames`) | **reused** by the summarizer, so tag meaning is defined once |
 | `TypeParser.parse` | **mirrored, not reused**: it builds `LuaType`s bound to a context `PsiElement`, which an index entry cannot hold. `LuaSummaryTypeReader` reads the same `LuaCatsType` PSI into symbolic types |
 | `resolveModuleCandidates` (`lang/path/LuaModuleFileResolver.kt`) | **reused** for module names at link time |
@@ -90,13 +90,18 @@ All new code is in `net.internetisalie.lunar.lang.psi.types.link`, except the in
 | `LuaNodeRef` | data class `(fileId: Int, kind: NodeKind, local: Int)` | — | TYPE-25-02 |
 | `LuaLinkGraph` | immutable class | `fun sccOf(fileId: Int): Int`; `fun dependents(scc: Int): IntArray` | TYPE-25-02 |
 | `LuaSccLinker` | internal class, one per SCC link | `fun link(scc: LuaLinkScc, inputs: LuaLinkInputs): LuaLinkedScc` | TYPE-25-02 |
-| `LuaLinkState` | immutable class | linked SCCs, graph, summary digests and key sets, export versions | TYPE-25-04 |
-| `LuaLinkMeter` | internal object | `@Volatile var sink: ((IntArray) -> Unit)?`, called with an SCC's file ids each time that SCC is linked | TYPE-25-02 |
-| `LuaLinkService` | project service | `fun export(file: VirtualFile): LuaLinkValue?`; `fun global(name: String): LuaLinkValue?`; `fun linkedClass(name: String): LuaLinkedClass?`; `fun declaration(file: VirtualFile, path: String): LuaLinkValue?`; `fun refresh(file: VirtualFile)`; `fun readTracker(keys: Set<LuaExportKey>): ModificationTracker`; `@TestOnly fun linkedFileIds(): IntArray` | TYPE-25-02, TYPE-25-04 |
+| `LuaLinkState`, `LuaLinkFileState` | immutable classes | §3.5 State; `fun empty(): LuaLinkState`, a state with a new `LuaLinkNames` | TYPE-25-04 |
+| `LuaLinkKeys`, `LuaLinkKeyOrder`, `LuaLinkNames` | internal object; `Comparator<Long>`; internal class, one per state until a drop | `fun cell(kind: LuaLinkCellKind, fileId: Int, index: Int): Long`; `fun entry(kind: LuaLinkEntryKind, fileId: Int, index: Int): Long`; `fun id(name: String): Int`; `fun name(id: Int): String` (§3.5 Keys) | TYPE-25-04 |
+| `LuaLinkReadRecorder` | internal class, one per link or relink | `fun begin()`; `fun end(): LongArray` (§3.5 Recorded reads) | TYPE-25-04 |
+| `LuaRelinker`, `LuaLinkShows` | internal classes; `LuaLinkShows(fileId: Int, summary: LuaFileSummary, names: LuaLinkNames)` | `fun relink(seeds: LuaRelinkSeeds): LuaRelinkOutcome`; `LuaLinkShows`' `structs`, `patchKeys`, `declarations`, `classes`, `aliases`, `globals` and `definitions` (§3.5) | TYPE-25-04 |
+| `LuaLinkReadOut`, `LuaLinkTermText`, `LuaLinkRanking` | internal objects | `fun of(value: LuaLinkValue): LuaLinkValue` (§3.3 Read-out absorption); `fun of(term: LuaSymType, holeIds: IntArray, entryOf: (LuaSymType) -> Int?): String` (§3.5 Hole keys); `fun of(graph: LuaLinkReadGraph, order: Comparator<Long>): LuaLinkRanks` (§3.5 Ranks) | TYPE-25-04 |
+| `LuaLinkChanges`, `LuaLinkStateBuilder`, `LuaLinkWatching` | internal classes, one per attempt | `fun seeds(): LuaRelinkSeeds?` (§3.5 steps 2 and 3); `fun build(generation: Long): LuaLinkState`; `fun watch(key: LuaExportKey): LuaLinkWatch` and `fun rewatch(outcome: LuaRelinkOutcome, seeds: LuaRelinkSeeds)` (§3.5 Watches) | TYPE-25-04 |
+| `LuaLinkMeter` | internal object | `@Volatile var sink: ((IntArray) -> Unit)?`, called with an SCC's file ids each time that SCC is linked; `@Volatile var relinkSink: ((LuaRelinkReport) -> Unit)?`, called after each publish that went past §3.5 step 1 | TYPE-25-02, TYPE-25-04 |
+| `LuaLinkService` | project service | `fun export(file: VirtualFile): LuaLinkValue?`; `fun global(name: String): LuaLinkValue?`; `fun linkedClass(name: String): LuaLinkedClass?`; `fun declaration(file: VirtualFile, path: String): LuaLinkValue?`; `fun refresh(): Long` (the published generation); `fun readTracker(keys: Set<LuaExportKey>, generation: Long): ModificationTracker`; `@TestOnly fun linkedFileIds(): IntArray` | TYPE-25-02, TYPE-25-04 |
 | `LuaCallArgs`, `LuaBindCallee` | internal classes `(file: LuaLinkFile?, env: LuaGenericEnv, leading: List<LuaLinkValue>, terms: List<LuaSymType>)` with `withLeading(value)` and `NONE`, a call's self-inclusive arguments; `(file: LuaLinkFile, function: LuaSymFunction)`, a called function | read by R5 (§3.3 R4, Receiver alignment) | TYPE-25-03 |
 | `LuaHoleKey` | internal data class `(fileId: Int, term: LuaSymType, envKey: String)`, `term` compared by identity | the key of a recorded re-evaluation (§3.3 Cells) | TYPE-25-03 |
 | `LuaGenericBinder`, `LuaBindArg`, `LuaBindResult` | internal class, one per `LuaLinkEval` (it reads a table argument's members and calls a function argument); data class `(value: LuaLinkValue, literal: String?)`; class `(bound: Map<String, LuaLinkValue>, pending: Set<String>)` | `fun bind(callee: LuaBindCallee, args: LuaCallArgs): LuaBindResult`; `fun mentioned(file: LuaLinkFile, term: LuaSymType): Set<String>`; `fun mentionedByValue(file: LuaLinkFile, term: LuaSymType): Set<String>` (§3.3 R5) | TYPE-25-03 |
-| `LuaExportKey` | sealed class: `Module(fileId)`, `Global(name)`, `Class(name)`, `Declaration(fileId, path: String)`, `Patch(key: String, path: List<String>)` | — | TYPE-25-04 |
+| `LuaExportKey` | sealed class: `Module(fileId)`, `Global(name)`, `Class(name)`, `Declaration(fileId, path: String)` | — | TYPE-25-04 |
 | `LuaLinkReadTracker` | `ModificationTracker` | `getModificationCount()` (§3.5) | TYPE-25-04 |
 | `LuaLinkedTypeConverter` | internal class, one per conversion | `fun toLuaType(value: LuaLinkValue): LuaType` | TYPE-25-05 |
 | `LuaLinkedTypes` | object | `fun moduleType(name: String, context: PsiElement): LuaType?`; `fun globalType(name: String, context: PsiElement): LuaType?`; `fun classType(name: String, context: PsiElement): LuaType?`; `fun declarationType(decl: PsiElement): LuaType?` | TYPE-25-05 |
@@ -106,7 +111,8 @@ TYPE-25-01's internal helpers (`LuaCanonicalForm`, `LuaRawSummary` with its raw 
 summarizer's statement and expression halves) are defined in its detailed plan.
 
 Fields-only holders seen only in these signatures (`LuaSummaryTypeScope`, `NodeKind`, `LuaLinkScc`,
-`LuaLinkInputs`, `LuaLinkedScc`, `LuaLinkedClass`) are defined by the owning story's detailed plan.
+`LuaLinkInputs`, `LuaLinkedScc`, `LuaLinkedClass`, `LuaLinkPass`, `LuaSettle`, `LuaLinkEntryKind`, `LuaLinkWatch`, `LuaRelinkSeeds`,
+`LuaRelinkOutcome`, `LuaRelinkReport`, `LuaRelinkKind`, `LuaDropCause`, `LuaHoleMemo`, `LuaModuleMemo`, `LuaLinkSemantics`) are defined by the owning story's detailed plan.
 
 Apart from `LuaLinkService`, which is constructed with its `Project` as `LuaSourceChangeTracker` is, no
 class holds a `Project`, `PsiFile` or `VirtualFile` in a field that outlives a call. Files are
@@ -332,7 +338,9 @@ would let a non-cyclic chain deeper than `HOLE_DEPTH` re-evaluate once per path 
 that such a chain's tail past depth 48 is the empty value, and a key first reached near that depth is
 recorded with that cut-short value, which a later, shallower read of the key in the same cell also
 gets. The TYPE-25-03 sweep's comparisons were unchanged; it does not count depth cuts. The reader's `LuaLinkEval` (`LuaLinkSession`) never computes
-a cell, so its record is never cleared; it reads only published cells, which do not change.
+a cell, so its record is never cleared; it reads only published cells, which do not change. A record also
+keeps the reads made while computing it, which a later hit replays (§3.5 Recorded reads), so a second query
+in the same session that hits it records what the first did.
 
 **Evaluation.** `eval(t, env)` maps a `LuaSymType` to a `LuaLinkValue` using the current cell values:
 
@@ -341,8 +349,8 @@ a cell, so its record is never cleared; it reads only published cells, which do 
 | `Prim`, `Str`, `Unknown` | the atom (`Str` gives `Prim(string)`) |
 | `TableRef`, `FunctionRef` | `Node(ref, env)` |
 | `VarRef(v)` | the cell of `v`; but when `env` binds a name that `v`'s terms mention by value (R5's `mentionedByValue`), the union of `v`'s terms evaluated under `env`, re-evaluated as Cells states |
-| `ClassRef(n, args)` | the alias target if `n` is an alias (R6); else `Class(n, args.map(eval))` |
-| `Generic(n, s)`, `Capture(n, s)` | `env[n@s]`, or `Unknown("generic")` if unbound |
+| `ClassRef(n, args)` | the alias target if `n` is an alias (R6); else the bare `Class(n, [])` plus one `Class(n, as)` per combination `as` of single atoms of `args.map(eval)` (R5, Monotone instantiation), so only the bare atom when an argument evaluates to the empty value; past `MAX_COMBINATIONS` the bare atom and one joint `Class(n, args)`; `Class(n, [])` when `args` is empty |
+| `Generic(n, s)`, `Capture(n, s)` | `env[n@s]`; if unbound, the empty value in a link and `Unknown("generic")` in the reader (Read-out absorption) |
 | `Union(ms)` | union of `eval(m, env)` |
 | `Require(m)` | R1 |
 | `Global(g)` | R2 |
@@ -413,7 +421,20 @@ a cell, so its record is never cleared; it reads only published cells, which do 
   aligned argument evaluates to the empty value, every name that parameter's type mentions is added to
   `pending` unless it is in `bound`. A non-empty argument from which an empty value is derived (`{}`
   matched against `T[]`, a missing field, a member lookup stopped by R3's recursion stack) adds nothing,
-  so that name stays unbound and evaluates to `Unknown("generic")`, as without R5.
+  so that name stays unbound (the Evaluation table says what an unbound name gives).
+
+  **Monotone instantiation (DR-12, DR-14).** The returned term is evaluated once per combination of single
+  atoms of the bound names it mentions (one env per combination, each name bound to one atom), and the results
+  are unioned; a `ClassRef` with arguments gives the bare `Class(n, [])` and one `Class` atom per combination
+  of single argument atoms. Below the cap, a new argument atom then adds atoms and never replaces one, and an empty argument
+  leaves only the bare atom, which no later argument removes. Dropping the class atom on an empty argument lost
+  the class of every zero-argument call to a function returning a generic class (`Result<T, E>`; DR-14, Gate 0
+  premises). Past `MAX_COMBINATIONS` (256) combinations, the returned term evaluates once under the union env,
+  and a `ClassRef` gives the bare `Class(n, [])` and one joint `Class(n, args)` whose arguments are the whole
+  argument values (`Dr12.classAtoms`; DR-12: never reached on the corpus). Crossing the cap replaces the
+  per-combination atoms with the joint one, and a cell joins `old ∪ computed` (`LuaSccLinker.kt:56`), so a value
+  that passed through the below-cap stage keeps atoms one that did not never had: a re-derivation that crosses
+  the cap drops (§3.5, COMBINATION_CAP).
 
   **Pending and projection.** A call whose returned term mentions a name in `pending` gives the empty
   value. Cells only grow, so the call is evaluated again in a later pass, once its argument is filled; an
@@ -442,26 +463,39 @@ a cell, so its record is never cleared; it reads only published cells, which do 
   `Foo.x = 1`, is visible as `Foo.x` and not as `require("a").x`, and a write whose target evaluates to a
   `Class(n)` atom is visible only through its `pc:` root.
 
-**Joining contributors: a known value absorbs `Unknown`.** R2, R3 and R4 each take one answer from
-several alternative sources: a global's owners, a class's parts and bases, a callable table's instance
-and its `__call`. Each source gives one contribution, and the contributions are joined so:
-- a contribution whose atoms are all `Unknown` is dropped when another contribution has a known
-  (non-`Unknown`) atom; an empty contribution contributes nothing;
-- if no contribution has a known atom, the union of the contributions is kept, so a member with only
-  `Unknown` sources is `Unknown`;
-- the known contributions join by set union, so a genuine conflict between two known values (`number`
-  from one base, `string` from another) gives both;
-- a contribution that holds known atoms keeps its own `Unknown` atoms.
+**Joining contributors.** R2, R3 and R4 each take one answer from several alternative sources: a global's
+owners, a class's parts and bases, a callable table's instance and its `__call`. In a link and in the reader,
+the contributions join by set union (`LuaLinkJoin.join`), so every cell computation is monotone in its join
+(below `MAX_COMBINATIONS`, and a relink whose re-derivation crosses it drops (§3.5)).
 
-So a base that cannot be resolved (`Class(X)` on an external global) or is opaque (`setmetatable`'s
-declared `table` return, taken as a base by rule I4) adds nothing to a member another base declares.
-The join is applied where the rule is evaluated. A cell still joins its evaluations by set union, so an
-`Unknown` evaluated in an earlier pass, before a known contribution was available, stays in the cell.
+**Read-out absorption, never in a cell.** A value leaving the linker is passed through `LuaLinkReadOut.of`:
+if it holds any known (non-`Unknown`) atom, its `Unknown` atoms are dropped, and a bare `Class(n, [])` is
+dropped when an instantiated `Class(n, as)` of the same name is present. A value of `Unknown` atoms only is
+kept, so a member with only `Unknown` sources is `Unknown`; a genuine conflict between two known values gives
+both; and a base that cannot be resolved (`Class(X)` on an external global) or is opaque (`setmetatable`'s
+declared `table` return, taken as a base by rule I4) adds nothing a consumer sees beside a member another base
+declares. Absorbing inside a cell is not monotone: a cycle through it can have two fixpoints, and a link from
+empty and a relink find different ones (DR-13 fuzzer, class J). The same holds for `Unknown("generic")` on an
+unbound name, which a later binding replaces (DR-14, the man.lua residue), so a link evaluates an unbound name
+to the empty value and the reader to `Unknown("generic")`. `LuaLinkEval(inputs, readOut: Boolean)` carries the
+difference: `LuaSccLinker` and the relink use `readOut = false`; `LuaLinkSession.reader` uses `readOut = true`.
+
+The read-out sites, each applying `LuaLinkReadOut.of` to the value it returns (not to values inside the
+evaluation): `LuaLinkSession.export`, `declaration` and `global`; `linkedClass`'s members
+(`LuaLinkReader.classMembers`); `LuaLinkReader.member` and `call`; `LuaLinkReader.evalAt`, so
+`LuaLinkRendering` and every digest rendering (§3.5) show the read-out; and the corpus sweep's `LinkedKinds`,
+which walks through the reader. Absorption also hides a cut marker (`link-cap`, `generic-depth`,
+`alias-cycle`) that sits beside a known atom; an SCC's cap stays visible through `LuaLinkedScc.capped`. Cells
+stay a plain union: the cells of `LuaLinkedScc`, which the state adopts,
+and the test-only `cellValues()` are raw. DR-14's Gate 0 premises measure engine-equal coverage over raw cells,
+with this read-out, and for today's linker. TYPE-25-04's Gate 0 lists
+every export path the change moves; whether a lost `Unknown("generic")` leaves a consumer worse off is
+TYPE-25-06's parity gate's question (DR-11).
 
 The engine resolves several choices first-wins: the first owner of a global, the first base with the
 member, the instance over `__call`, a later write over an inherited field. Here each is the join above,
 or a patch seen only through its root. DR-09 measures what that changes against the engine; its round 1
-measured a plain union, which failed on R3.
+measured a plain union with no read-out absorption, which failed on R3.
 
 **Linking an SCC.** An SCC is linked from scratch, always as one unit: every cell starts empty, the
 upstream SCCs' final cells are inputs, and the cells are evaluated in one canonical order, sorted by
@@ -472,13 +506,31 @@ over a finite universe, so this ends; if 64 passes do not, every cell that chang
 depth-bounded expansion and no recursion cut: a recursive class is a `Class` atom whose members refer
 back to it by name, and a recursive table is a node whose field holds its own `Node` atom.
 
+**Settling an SCC.** With the union join, monotone instantiation (below `MAX_COMBINATIONS`, and a relink whose re-derivation crosses it drops (§3.5)) and the empty fallback, a union fixpoint
+from empty is the least fixpoint, whatever the order, except where a cell's evaluation is cut short:
+`HOLE_DEPTH`, R3's member stack and R6's alias stack record a value that depends on the order of evaluation
+within the cell (§3.3 Cells), so a pass history can still leave an atom that `compute` over the final cells
+does not give. DR-14 ran the settle in every run, so it does not show the settle unneeded; TYPE-25-04
+keeps it only on a fixture it changes, or a fuzzer or sweep failure without it, and otherwise removes it
+(implementation plan, TYPE-25-04 Phase 3). So a
+fixpoint that was not capped is settled: in the same canonical order, each cell is set to `compute(cell)`
+over the current cells (not `old ∪ compute`), and rounds repeat until a round changes nothing, at most 8.
+If the last union pass found `compute(cell)` equal to the cell for every cell, the first round would change
+nothing, so the settle is skipped. If round 8 still changes a cell, every cell gets back its union value and the reads of its last
+union-pass evaluation (the settle rounds' reads are discarded with their values), the SCC is recorded as unsettled and `LOG.warn` names its first member's URL. `checkCanceled()` runs per
+cell. A settled SCC's every cell equals `compute` over the final cells. That a relink equals a from-scratch
+link rests on the monotone rules (below `MAX_COMBINATIONS`, and a relink whose re-derivation crosses it drops (§3.5)), this settle, the relink's settle of its re-derived cells and history-free
+ties (§3.5), and on their measurement (DR-14, TYPE-25-04's fuzzer and relink sweep).
+
 **Determinism (TYPE-25-R-02).** An SCC's link reads only its own summaries, the upstream SCCs' final
 cells (every rule reads along an edge, §3.4), and the order above, which depends only on URLs and
 canonical cell ids. So its result is a function of its summaries and its upstream SCCs' results. The
 graph is a function of the link inputs (§3.4), so by induction in topological order every SCC's result
-is fixed by those inputs, whatever order queries arrive in and whatever was linked before. The rules
-are not claimed monotone (an atom can carry a value, as `Node(ref, env)` does), so another evaluation
-order inside an SCC may give another result; DR-05 measures how often, and gates only determinism.
+is fixed by those inputs, whatever order queries arrive in and whatever was linked before. Only the
+in-cell cuts above are order-dependent, so another evaluation order inside an SCC may give another result
+there; DR-05 measures how often, and gates only determinism. No
+unsorted iteration reaches a value: the linker's hash sets and identity maps are membership tests, and
+atoms, owners, class names and bindings are sorted; the relink breaks ties by the history-free key order (§3.5).
 
 ### 3.4 The file graph
 The graph is defined over **every** file with a summary in `GlobalSearchScope.allScope(project)`, so
@@ -510,66 +562,222 @@ SCCs are Tarjan's algorithm over the closure, iterative, with neighbours visited
 **Link inputs.** The graph and R1/R2 are functions of the summaries and of: `PathConfiguration
 .getProjectSourcePathPatterns(project)` (R1), `ProjectRootManager.getInstance(project)`'s modification
 count (R1, R2's content test) and `LuaProjectSettings`' `targetModificationTracker`. `LuaLinkState`
-stores them; when any differs at a query, every linked SCC is dropped, every key's version is
-bumped, and the closure relinks.
+stores them; when any differs at a query, the state is dropped (§3.5, Drop) and the closure relinks. The root
+count does not cover R2's content test for a file that moves between a content root and a library root: the
+move changes no root. Each state file's `isInContent` is therefore an input of its own, checked on every
+structure move (§3.5 step 2).
 
 ### 3.5 Incremental relink
-`LuaLinkState` holds: per linked file, its summary digest, owned and wanted key sets, and the
-`countOf(url)` it saw; per SCC, its member set, its sorted member-URL list, its edges, its linked cells and a digest per
-`LuaExportKey` it defines; a `Long` version per key; the link inputs (§3.4); and the last
-`structureCount()` it saw. An SCC defines `Module(f)` and `Declaration(f, path)` for each member `f`,
-`Global(g)` for each global a member owns, `Class(n)` for each class with a part in a member, and
-`Patch(key, path)` for each patch a member carries; a reader of a matching chain (R7) records `Patch`.
+The relink is delete-and-rederive over cells (DR-14): an edit wipes the transitive reader closure of what it
+changed and re-derives those cells from empty, reading every other cell as fixed. A cell outside the closure
+reads nothing the edit changed, so its value is the from-scratch value already. That the re-derived closure
+ends where a from-scratch link ends is not proved: it rests on §3.3's Settling an SCC, whose basis is measured
+(DR-14's fuzzer and sweep, and TYPE-25-04's gates), not derived. There is no value cutoff inside the closure:
+one that stops past an SCC whose value is unchanged fails once an edit creates a cycle (DR-14, seed 282).
 
-`refresh(file)` and every query run these steps; `linkedClass(name)` uses the closures of the owners of
-`c:name`:
-1. **Changes.** If `structureCount()` moved, every file in the state is changed. Otherwise the changed
-   files are the URLs in `LuaSourceChangeTracker.counts()` whose count differs from the state's, project-wide.
-   **Cutoff 1:** a changed file whose `digestOf(LuaSummaries.of(file))` equals its stored digest is clean
-   again; a file with no stored digest stays changed. On a structure move, every file whose count moved is
-   recorded too.
-2. **Graph rebuild.** Rebuild the graph of every file in the state (wants to owners, R1, SCCs: index reads
-   only) when the structure count moved (a file created, deleted, moved, or changed on disk unloaded), a
-   changed file's owned or wanted key set differs, or a changed file absent from the state owns a key. The
-   state then records every changed file's count and key sets, linked or not. Every SCC whose member set,
-   edges or sorted member-URL list changed is stale, so a rename or move inside an SCC relinks it.
-3. **Stale.** Every SCC containing a file whose digest changed is stale. Other SCCs keep their values.
-4. **Relink.** Relink the stale SCCs of the queried closure in topological order (§3.3); stale SCCs
-   outside it stay marked. `LuaLinkMeter.sink` is called once per SCC linked.
-5. **Cutoff 2.** After relinking an SCC, compare each key's digest with the previous. A changed key's
-   version is bumped, and so is the version of a key the SCC defined before and no longer defines; every
-   SCC with an edge into the relinked SCC is stale. Staleness travels along
-   edges, patch-read edges included; an unchanged key propagates nothing.
-6. **Publish.** Build the new state aside and publish it with `compareAndSet` on an `AtomicReference`.
-   The loser repeats steps 1 to 6 from the winner's state, checking cancellation before each attempt. A
-   cancelled relink publishes nothing.
+**Keys.** A cell key is a `Long`: `kind shl 59 or fileId shl 28 or index`, kind 0 to 4 for VAR, EXPORT,
+GLOBAL, HOLE, PATCH (`LuaLinkCellKind.ordinal`). A GLOBAL cell's index is its name's id in the state's
+`LuaLinkNames`, an append-only table, because a sorted position moves when a global is added. A drop
+starts a new table (the new state holds no key), so the table grows only between drops. An **entry** key has
+kind 5 to 15 for STRUCT_VAR, STRUCT_TABLE, STRUCT_FUNCTION, CLASS, ALIAS, GLOBAL_DECL, PATCH_KEY, OWNERS,
+MODULE, DECL and SUMMARY. The STRUCT kinds carry a file id and the variable's, table's or function's canonical id; CLASS,
+ALIAS and GLOBAL_DECL a file id and a name id; DECL a file id and the name id of a declaration path; SUMMARY a
+file id and index 0; PATCH_KEY the patcher's file id and the name id of `<key>|<path>`
+(the patch key of §3.4, `LuaPatchKeys.keyOf`, and the dotted field path); OWNERS and MODULE file id 0 and the
+name id of the index key or module string. Entries are fine-grained because a per-file STRUCT or PATCHES entry
+seeds every reader of anything in the file: a patch in a file owning `pg:vim` keys then reseeds every `vim.*`
+lookup (DR-14, Coarse entries). An index must fit 28 bits: `LuaLinkKeys` rejects a larger one, and the relink
+or link that met it drops, which also starts a new `LuaLinkNames`.
 
-Leaks this rule closes: a file outside a reader's closure gaining `g = true` changes its owned keys
-(step 2); a created `u.lua` moves the structure count, so R1 is re-resolved (step 2); an unloaded file
-changed on disk moves the stored structure count, so the next refresh, whatever its closure, re-digests
-every file (step 1); renaming `a.lua` to `z.lua` inside a cycle formed only by globals or classes changes
-the SCC's member-URL list, so it relinks in the new order (step 2). TYPE-25-R-13 tests the result.
-TYPE-25-04 may replace the full rebuild with an incremental graph update only behind DR-07, DR-08 and
-the same test.
+**Hole keys.** A HOLE cell's index is the name id of its **hole text**, not its entry number. Entries after
+an inserted or deleted term are renumbered, and a reader whose definition is unchanged keeps its recorded
+read of the old number, which now names another hole (DR-13 fuzzer, class C). The hole text is `#`
+followed by the hole's term in `LuaLinkShows`' grammar with each child hole written `h<id>`, the name id of
+the child's own hole text; children precede their parents in the term table (§3.1), so they are named
+first. The grammar writes every raw text (a string literal, a name, a reason, a module, a scope) as
+`<length>:<text>` and every list with its count first, so it is injective: each production starts with its
+own tag and every field is self-delimiting, so a text parses back to exactly one term. The term table is
+hash-consed on the same fields, so within one summary two entries are equal exactly when their texts are:
+the text names one cell per entry, and an edit elsewhere in the file leaves it alone. A hole is shared by
+every parent that holds it (§3.3 Cells), and its value is a function of its term. Its text changes only when
+its term does, a renumbered local, table or function it mentions included; then the old key is a removed cell
+and the new one an added cell (step 3), and every definition that holds it renders the new text.
+
+**Key order** (`LuaLinkKeyOrder`) is history-free (DR-13's executed order, `Dr08.compareKeys`): file URL,
+then kind, then the index for VAR, EXPORT and PATCH, the current entry number for HOLE, and the name text for
+GLOBAL. A HOLE key with no current entry (a removed cell) sorts after every HOLE of its file that has one, and
+such keys by name id; a removed cell is only deleted, which commutes, so that order reaches no value.
+Otherwise a file id, a name id or the order names were first seen never orders anything. It orders the
+re-derivation, the settle and Tarjan's neighbours, which are cells only.
+
+**Recorded reads.** While a cell is computed, or a query answered, `LuaLinkReadRecorder` collects what it
+reads: each cell (`LuaLinkCellStore.readCell` and `global`); STRUCT_VAR of each variable `LuaLinkEval.variable`
+reads and of each variable `LuaLinkPatches`' chain resolution reads; STRUCT_TABLE or STRUCT_FUNCTION of each
+node `LuaLinkEval.fileOf` resolves; CLASS of each owner and STRUCT_TABLE of each part `LuaLinkMembers.classParts`
+returns; the STRUCT entries of every item the binder's mention walk visits (`LuaGenericBinder.mentioned` and
+`mentionedByValue`), which the mention cache stores with its answer and replays on a hit; STRUCT_TABLE of each
+parameter table `LuaGenericBinder.matchTable` matches and STRUCT_FUNCTION of each parameter function type
+`matchFunction` matches (a `{ k: T }` or `fun(): T` parameter is a node of the callee's file, read by no other
+hook); GLOBAL_DECL of each
+owner R2 reads; ALIAS of each owner of `c:n` that `classRef` reads; PATCH_KEY of each owner and chain
+`LuaLinkPatches.matching` reads; OWNERS for `LuaLinkFiles.owners(key)` and MODULE for `LuaLinkFiles.module(name)`,
+each of the last two with its answer (owner file ids sorted, or the module's file id, -1 for none); and DECL of
+`(file, path)` for each `LuaLinkSession.declaration(file, path)`, recorded before the path is looked up, so an
+absent path is a read too; and SUMMARY of each file whose summary's existence an answer depended on:
+each candidate `LuaLinkFiles.module` examines, and the file of `LuaLinkSession.export` and `declaration`,
+recorded before their early return on a missing summary (`LuaLinkSession.kt:36`, `:60`). `owners` records its
+read on every call. `module`'s memo stores, with its answer, its MODULE read and the SUMMARY read of each
+candidate it examined, and every call, hit or miss, replays them: the session's link graph fills that memo
+before any cell is computed (`LuaLinkGraph.kt:69`), so without the replay no cell would record a MODULE read. A
+re-evaluation's record (§3.3 Cells) stores, with its value, the reads made while computing it, and a hit
+replays them, as the mention cache does. Each watched answer has a session of its own (Watches), and a link's evaluator
+clears its records per cell, so a record hit only repeats reads already made in the same scope; the stored
+reads keep a record's value and reads together. A cell keeps the reads of its last evaluation. `LuaSccLinker` records during a link, so every linked cell has reads.
+
+**State.** `LuaLinkState` is immutable and published through an `AtomicReference`. It holds: per linked
+file (`LuaLinkFileState`) its `LuaLinkFile`, digest, the `countOf(url)` it saw, owned keys (`keysOf`),
+wants (`LuaLinkWants.of`), its definition renderings (`LuaLinkShows`) and its cells; the read graph
+(each cell's reads and each key's readers, sharded by the key's file id, shard 0 for OWNERS and MODULE);
+the recorded OWNERS and MODULE answers; ranks; the watches; the wanted counts and the named map (step 2); the
+seen stamp (`totalCount()`, `structureCount()`, every URL count it compared, the link inputs); a generation;
+its `LuaLinkNames`; per file its `isInContent`; and per file `exact`, false when the file's SCC did not settle in its last from-scratch
+link. A drop discards every flag; a file is inexact again only if its next link fails to settle too. The
+state is **closed**: every want of a state file resolves only to state files. A query whose closure is
+outside the state links the missing SCCs with `LuaSccLinker` against the state's cells (upstream SCCs are
+in the state or in the same link) and adds them.
+
+**Ranks.** Tarjan's algorithm over every state cell's cell reads, roots and neighbours in key order (a
+new iterative Tarjan over `Long` keys: `LuaLinkTarjan` is private to `LuaLinkGraph.kt`, works on file ids
+and orders by URL, and stays as it is); a cell's rank is its SCC's position in completion order (readers
+after what they read). Ranks only order evaluation. They are recomputed after a link adds cells and after a
+relink that added a cell or an evaluated cell now reads a cell of equal or higher rank outside its own SCC.
+
+**Definition renderings.** `LuaLinkShows` renders a summary's parts as strings (grammar in the
+implementation plan, TYPE-25-04 Phases 1 and 2): each term by structure, with locals by id and each hole as
+`h<id>` (Hole keys); per variable, table and function its STRUCT rendering; per `<key>|<path>` the file's
+patches with that key and path; per declaration path (DECL) its term's text, holes as `h<id>` and locals as
+`V<id>`, so an edit that keeps the path but binds it to another local or hole changes it; CLASS one string per
+`classParts` and `classGenerics` key; ALIAS per alias; and per cell key the definition: a variable's assignment list, the export term, a global's value, a hole's
+term, a patch's root, path and value.
+
+`refresh()` and every query run these steps:
+1. **Fast path.** If `LuaSourceChangeTracker.totalCount()`, `structureCount()` and the link inputs equal
+   the seen stamp, nothing changed: return the published generation.
+2. **Changes.** If the link inputs differ, drop. The changed URLs are those of `LuaSourceChangeTracker
+   .counts()` whose count differs from the seen one (absent is 0). On a structure move every state file is
+   changed too: it is found again by id (`findFileById`), its URL updated, and with no file or no
+   summary it is deleted. Its `ProjectFileIndex.isInContent` is taken again too (R2's content test,
+   `LuaLinkEval.global`); if any state file's differs from the stored one, drop (CONTENT_ROOTS), since every
+   global it owns may change owner class. If the updated URLs put the state files in another URL order, drop: the order is a
+   link input (§3.3's canonical order, Key order, Ranks), the in-cell cuts make a result depend on it, and no
+   DR measured a relink under a changed order; a rename is a rare user action and the drop costs one cold
+   link, which Gate 1 bounds. A rename that keeps the order changes no input, so the file keeps its cells.
+   **Cutoff 1:** a changed state file whose summary digest equals the stored one is clean, its count and URL
+   recorded. A changed file outside the state is checked against two structures, each kept up to date as
+   files and watches are added, replaced and removed (never by scanning): **wanted**, a count per index key
+   of the state files whose wants name it, and **named**, a map from index key to the watches whose recorded
+   OWNERS reads name it. If the file now owns a key with a non-zero wanted count, drop; else, if it owns a key
+   in named, bump those watches, clear their reads and remove them from named (the next query of each links
+   the new owner and records it again). A drop empties both: the new state has no files and every watch's
+   reads are cleared. A changed file outside the state whose summary's existence changed (gained or lost) and
+   that has readers of its SUMMARY entry makes that entry dirty. Any other changed file only has its count
+   recorded (a module it may now answer is step 3's).
+3. **Seeds.** A changed state file whose summary is now null (on a content edit as on a structure move) is
+   deleted, as below, and its SUMMARY entry is dirty. For each other changed state file, new `LuaLinkFileState`
+   and cells; a cell whose key and
+   definition rendering are unchanged keeps its value and reads. Dirty entries: each STRUCT item whose
+   rendering differs or that was added or removed, each PATCH_KEY whose patch set differs, each DECL whose
+   rendering differs or whose path was added or removed, CLASS or ALIAS per name whose rendering differs or that
+   is present on one side only,
+   GLOBAL_DECL per global added or removed, OWNERS per key added to or removed from the owned set. If the new wants name a key with an owner outside the state, or a module outside it,
+   drop (OWNER_OUTSIDE). On a structure move, every recorded OWNERS and MODULE answer is taken again; one that
+   differs is a dirty entry, and one naming a file outside the state drops (OWNER_OUTSIDE). When any SUMMARY
+   entry is dirty (here or in step 2), every recorded MODULE answer is taken again by the same rule, since R1's
+   first candidate with a summary is what a gain or loss moves: re-deriving a reader of that entry would
+   otherwise call `LuaLinkFiles.module` and could reach a file outside the state, an off-edge read. (Every recorded answer, not
+   only those naming the file as a candidate: candidacy is the resolver's to decide, and taking an answer again
+   is one resolution.) A deleted file's cells are removed, and every entry of its last
+   renderings is dirty: each STRUCT item, PATCH_KEY, DECL, CLASS, ALIAS and GLOBAL_DECL, OWNERS for each
+   key it owned, and its SUMMARY. The **seeds** are every cell whose definition changed or that was added, every reader of a removed cell and
+   every reader of a dirty entry.
+4. **Relink** (below). Hitting the evaluation cap, crossing `MAX_COMBINATIONS` in `classRef` or R5 during
+   re-derivation or settle, a failed settle, an off-edge read, or evaluating a cell of an inexact file drops.
+   Kept cells equal a from-scratch link's because the prior state's did, and a drop links from scratch.
+5. **Ranks**, as above.
+6. **Watches** (below), then **publish**: `compareAndSet` from the state step 1 read. The loser repeats
+   from step 1 on the winner's state, calling `checkCanceled()` first. A cancelled relink publishes
+   nothing.
+
+**Drop.** The published state is replaced by an empty one whose generation is one more, with every
+watch bumped (`bumpedAt` that generation) and its reads cleared; the query then links its
+closure from scratch. A watch with cleared reads is never recomputed: every tracker that holds its key was
+created before the drop and is already stale, and the next query of the key records it again.
+The causes are `LuaDropCause`: INPUTS, OWNER_OUTSIDE, URL_ORDER, CONTENT_ROOTS, INDEX_OVERFLOW, EVAL_CAP,
+COMBINATION_CAP, SETTLE, OFF_EDGE, INEXACT.
+
+**The relink** (`LuaRelinker`, DR-14's rule):
+1. **Closure.** The transitive reader closure of the seeds over the read graph's cell readers (a reader of a
+   seed, a reader of that reader, …), ignoring values. Every closure cell is set to the empty value; the
+   values of all other cells are not touched.
+2. **Re-derive.** A priority queue of the closure's cells, ordered by rank (an unranked cell after every
+   ranked one), then key order. Popping `c`: its evaluation count goes up, and above 64 the relink drops
+   (EVAL_CAP); compute `c` over the current cells, recording its reads (replacing its old ones in the read
+   graph); its value becomes `old ∪ computed`; if that changed, every reader of `c` in the closure is
+   enqueued. A reader outside the closure cannot exist: the closure is reader-closed, and a cell outside it
+   is not evaluated, so its reads do not change.
+3. **Settle** (DR-14's measured rule, `Dr08B.settle`). Up to 4 times: run rounds over the closure in (rank,
+   key order), each setting every cell to `compute(cell)`, until a round changes nothing or 8 rounds have run;
+   if none of those rounds changed a cell, the closure is settled. Four times with a change drops (SETTLE).
+   Settling evaluations do not count towards the cap. The reasons are §3.3's Settling an SCC.
+
+**Watches.** A `LuaExportKey` is tracked only once a query answered it. The query first links any
+missing closure, then records its reads while answering and rendering the answer (one recorder level:
+the linker's per-cell `begin`/`end` would otherwise overwrite the query's set), and adds a **watch** (the
+SHA-256 of the answer's digest rendering, those reads, and `bumpedAt`, the current generation). A query
+records the watch again when it has none, its reads are cleared, or one of its reads is dirty in this
+attempt; the digest decides, as below, whether that is a bump. **The generation rises only on a drop or
+a bump**, so a watch added during a snapshot's first build has `bumpedAt` no greater than the generation
+the build started from. An answer is rendered by
+`LuaLinkRendering`; a class is its member names and renderings, `name=rendering;` in name order; no
+answer renders as the empty string. The rendering is the read-out (§3.3, Read-out absorption), not
+the raw cells: a watch stands for what a consumer is given, a cell change that the read-out hides needs no
+bump, and every cell the read-out read is in the watch's reads. After a relink, every watch whose reads hold a cell whose value
+changed, a removed cell or a dirty entry is answered again against the new state, each in a `LuaLinkSession`
+of its own, so no memo filled for one watch answers another (`LuaLinkWatching.rewatch`, in the order kind
+(`Module`, `Global`, `Class`, `Declaration`), then file URL or name, then path); if the digest differs, the watch is **bumped**: `bumpedAt` becomes the new generation. Watches are sharded into 64 maps by key hash, so a
+publish copies only the shards it touched. `Module(f)` is answered by `export`, `Global(n)` by `global`,
+`Class(n)` by `linkedClass`, `Declaration(f, path)` by `declaration`. A patch has no key of its own: a
+reader of a patch reads its PATCH cell, so the watch of whatever the reader asked holds it.
+
+**The read tracker never links.** `LuaLinkReadTracker(keys, generation)` is the dependency a snapshot
+records under the switch; `generation` is what `refresh()` returned before the build.
+`getModificationCount()` returns -1 when any of its keys has no watch or a watch with `bumpedAt` greater
+than `generation`, else `structureCount()` plus
+`DumbService.getInstance(project).modificationTracker.modificationCount`. `CachedValueBase
+.isDependencyOutOfDate` treats a count below 0 as out of date, so a bump published while the snapshot was
+being built makes the stored stamp stale at once: `CachedValueBase.computeData` takes
+dependency stamps after the computation, so a stamp that summed per-key versions would include that bump.
+The tracker must be a dependency of its own, never summed into another tracker
+(`ModificationTracker` composites add counts, and -1 plus a positive count is not negative). It reads the published `LuaLinkState` only: no linking, no index read, no `checkCanceled()`, so it cannot
+throw. It holds keys, longs and a `WeakReference` to the service; a cleared one reads as -1. The
+relink that bumps watches runs before the `CachedValue` is consulted: under the switch, `LuaTypesSnapshot.forFile` calls `LuaLinkService.refresh()` and then
+`CachedValuesManager.getCachedValue`, both in the caller's read action.
+
+Leaks this rule closes: a file gaining `g = true` changes its owned keys, so OWNERS(`g:g`) is dirty
+(step 3) or, outside the state, drops it (step 2); a created `u.lua` moves the structure count, so the
+MODULE answers are taken again (step 3); an unloaded file changed on disk moves the structure count, so
+every state file is re-digested (step 2); a rename that reorders the state files' URLs drops (step 2).
+TYPE-25-R-13 tests the result.
 
 An export digest is SHA-256 over the key's **digest rendering**: its atoms in canonical order, and
 for each reachable table or function node its fields, bases, parameters and returns, followed through
 nodes with a visited set and no depth limit, numbered in first-visit order. A `Class` atom renders as
 its name and arguments only, because a reader of a class's members records `LuaExportKey.Class`.
 
-**The read tracker never links.** `LuaLinkReadTracker(keys)` is the dependency a snapshot records under
-the switch. `getModificationCount()` returns the sum of the published versions of its keys, plus
-`structureCount()`, plus `DumbService.getInstance(project).modificationTracker.modificationCount`. It
-reads the published `LuaLinkState` only: it does no linking, no index read and no `checkCanceled()`, so
-it cannot throw. It holds keys and longs only. The relink that moves versions runs before the
-`CachedValue` is consulted: under the switch, `LuaTypesSnapshot.forFile` calls
-`LuaLinkService.refresh(file)` and then `CachedValuesManager.getCachedValue`, both in the caller's read
-action.
-
-`refresh(file)` in dumb mode, or when `LuaSummaries.of` throws `IndexNotReadyException`, publishes nothing
-and returns; the snapshot then answers from the published state, and the `DumbService` term moves when
-indexing ends, which rebuilds it. A `ProcessCanceledException` in `refresh(file)` publishes nothing and
-propagates to the snapshot read, which the platform retries.
+`refresh()` in dumb mode, or when `LuaSummaries.of` throws `IndexNotReadyException`, publishes nothing
+and returns the published generation; the snapshot then answers from the published state, and the
+`DumbService` term moves when indexing ends, which rebuilds it. A `ProcessCanceledException` in
+`refresh()` publishes nothing and propagates to the snapshot read, which the platform retries.
 
 ### 3.6 Fidelity: each remaining bucket of DR-02
 | Bucket (DR-02) | Approach | Story |
@@ -611,17 +819,18 @@ writes the converted structure as text, with members in name order, for comparis
 engine only; digests use §3.5's rendering.
 
 **Snapshot dependencies.** Under the switch, `LuaTypesSnapshot.forFile` records the `LuaExportKey`s that
-its build read and depends on `psiFile`, `LuaLinkReadTracker(keys)` and the target-modification tracker.
+its build read and depends on `psiFile`, `LuaLinkReadTracker(keys, generation)` (§3.5) and the
+target-modification tracker.
 It does not open a `LuaTypeSourceRecorder` frame. `LuaTypeManagerImpl`'s answer caches are bypassed,
 because the link state is the cache.
 
 ### 3.8 Threading, read actions and cancellation
 - The indexer runs on the platform's indexing threads with the file's PSI from `FileContent.psiFile`,
   as `LuaCatsTypeNameIndex` does.
-- Every `LuaLinkService` query and `refresh(file)` runs inside the caller's read action, and asserts that it
+- Every `LuaLinkService` query and `refresh()` runs inside the caller's read action, and asserts that it
   holds one. Linking uses no write action and no lock; concurrent links meet at §3.5 step 6.
 - In dumb mode, `LuaLinkedTypes` returns null, as `resolveType` and `resolveGlobal` do today, and
-  `refresh(file)` returns without linking (§3.5).
+  `refresh()` returns without linking (§3.5).
 - A `LuaLinkService` query returns null, meaning no answer, in dumb mode, for a file with no summary, for
   a declaration path its summary does not hold, and for a class name with no owner of `c:<name>`; every
   other query returns its linked value, `Unknown` atoms included. An uncommitted document needs no gate:
@@ -702,9 +911,9 @@ empty; `b`'s `a.name` reads `a`'s export, just evaluated, so `b.M.other = {Prim(
 
 ### Example 2: a body edit
 The user types `local _ = 0;` inside a function body in `util.lua`. `fileChanged` bumps `util.lua`'s
-counter. The next snapshot read of a reader calls `refresh(file)`; step 1 finds `util.lua` dirty and reads its
+counter. The next snapshot read of a reader calls `refresh()`; step 2 finds `util.lua` changed and reads its
 summary. The new local is reachable from no root, so canonical form drops it; the offsets that moved are
-in `locations`, outside the digest. The digest is equal, so no SCC relinks and no version moves, and the
+in `locations`, outside the digest. The digest is equal (cutoff 1), so nothing is seeded and no watch is bumped, and the
 reader's snapshot stays cached. Only `util.lua`'s own snapshot rebuilds, because it depends on its own
 `psiFile`.
 
@@ -751,8 +960,10 @@ reader's snapshot stays cached. Only `util.lua`'s own snapshot rebuilds, because
 - **Owners from the existing name indexes** (`LuaGlobalAssignmentIndex`, `LuaCatsTypeNameIndex`).
   Rejected: their owner definitions differ from the summarizer's (§1, Prior Art), so the graph would
   miss owners that a summary declares.
-- **Order-independent linking inside an SCC.** Deferred: atoms that carry values (`Node(ref, env)`,
-  `Class(n, args)`) make the rules non-monotone under set inclusion, so it needs a lattice redesign.
+- **Order-independent linking inside an SCC.** Not claimed. The link's rules are monotone (§3.3: the union
+  join, monotone instantiation, the empty fallback; below `MAX_COMBINATIONS`, and a relink whose re-derivation crosses it drops (§3.5)), but the in-cell cuts (`HOLE_DEPTH`, R3's member stack, R6's
+  alias stack) depend on evaluation order, so the canonical order stays and the settle covers what a pass
+  history leaves (§3.3, Settling an SCC). Removing the cuts would need another bound on re-evaluation.
   TYPE-25-R-02 requires determinism (§3.3); DR-05 measures the gap.
 
 ## 10. Open Questions

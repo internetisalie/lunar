@@ -656,14 +656,485 @@ test in `type/link/` passing unchanged; `ktlintCheck` green; `run "test -PwithCo
 run passing its gates. The switch and every consumer are untouched.
 
 ### TYPE-25-04: Incremental relink
-- **Scope:** `LuaLinkState`, the change rule with graph rebuild, the summary and export cutoffs, export versions, `refresh(file)`, `LuaLinkReadTracker`, `compareAndSet` publication (design §3.5); an incremental graph update only behind DR-07, DR-08 and test case 10b. Before relying on 10b step (e), confirm its `ga`/`gb` fixture is order-dependent (DR-05's in-SCC shuffle); if it is not, replace the fixture, or step (e) cannot go red.
-- **Size:** M. **Depends on:** TYPE-25-02.
-- **DRs before its detailed plan:** DR-07, DR-08.
+- **Scope:** the monotone link (the union join with read-out absorption, monotone R5 with the bare class, the empty generic fallback) and the settled
+  link (design §3.3); recorded reads with fine-grained entries, hole keys, `LuaLinkState` and the DRed relink,
+  change detection and cutoff 1, watches, `refresh()`, `LuaLinkReadTracker` and `compareAndSet` publication
+  (design §3.5); the relink fuzzer; requirements cases 5, 9, 10 and 10b.
+- **Size:** M. **Depends on:** TYPE-25-02, TYPE-25-03.
+- **DRs before its detailed plan:** DR-07, DR-08, DR-12, DR-13, DR-14 (all done).
+
+#### Detailed plan
+New code is in `net.internetisalie.lunar.lang.psi.types.link`; unit tests go in
+`src/test/kotlin/net/internetisalie/lunar/type/link/`, sweeps in `src/test/kotlin/net/internetisalie/lunar/corpus/`.
+The story extends `LuaSccLinker`, `LuaLinkSession`, `LuaLinkEval`, `LuaLinkJoin`, `LuaGenericBinder`,
+`LuaLinkCells`, `LuaLinkCellStore`, `LuaLinkFiles`, `LuaLinkPatches`, `LuaLinkMeter`, `LuaLinkService` and
+`LuaSourceChangeTracker`, and replaces nothing: `LuaLinkSession` stays the from-scratch linker, used by the
+service for a closure outside the state and by every test as the oracle. Nothing calls the service before
+TYPE-25-05, so no user-visible answer changes.
+
+The executed reference is DR-14's prototype, `~/.cache/claude-scratch/type-25-dr13/fine2/src/`: in
+`Dr08Engine.kt`, `Dr08B`'s DRed path with the cutoff off is the relink; `probe.diff` holds every production hook,
+the fine entries (`dr13.fineStruct`, `dr13.finePatches`), monotone R5 (`Dr12.mono`) and the generic fallback
+(`dr13.monoGeneric`); `Dr13FuzzTest.kt` is the fuzzer. DR-12's `dr12-linker-change.diff`
+(`~/.cache/claude-scratch/type-25-dr12/prototype/`) holds the settle as `tighten`. A value marked † was printed
+by a run named in its row; a value marked ‡ has no run and is confirmed by the production test, which the row's
+mutation must turn red.
+
+**Where production differs from the prototype.**
+
+| Prototype | Production | Reason |
+|---|---|---|
+| static recorder and switches (`Dr08`, `Dr12`, `Dr13`), DR-13's rule kept beside DRed | `LuaLinkReadRecorder` through `LuaLinkFiles`; DRed only, no switches | probe-only |
+| state as `HashMap`s mutated in place, a baseline per edit | immutable `LuaLinkState`, copy-on-write per file, published by `compareAndSet`, persisting across edits | design §3.5; engineering contract §3 |
+| ties by cell key unless switched | `LuaLinkKeyOrder`, history-free; cell-key order only as the fuzzer's second order | design §3.5 Key order |
+| fix C: a hole renders with its entry number | a HOLE cell keyed by its hole text's name id | DR-13 class C without fix C's cost (DR-14, Not measured) |
+| join and generic fallback in cells behind flags; value-level absorption only in the Gate 0 sweep's kinds | union join and empty fallback in the link; value-level absorption at every read-out site and `Unknown("generic")` in the reader | design §3.3, Read-out absorption |
+| `Dr12.classAtoms` gives no atom on an empty argument | the bare `Class(n, [])` always, beside the instantiated atoms | without it a zero-argument call to a function returning a generic class loses its class (DR-14, Gate 0 premises) |
+| the linker's settle (`tighten`) after every uncapped link | skipped when the last pass was exact | the skipped round would change nothing (design §3.3, Settling an SCC) |
+
+**Phase 0: the monotone link and the read-out (Gate 0).** This phase changes the linker's semantics only and
+lands first.
+- `LuaLinkJoin.join(contributions: List<LuaLinkValue>): LuaLinkValue` becomes the plain union; its absorbing
+  rule moves to `LuaLinkReadOut.kt`: `internal object LuaLinkReadOut { fun of(value: LuaLinkValue): LuaLinkValue }`,
+  design §3.3 Read-out absorption (drop `Unknown` atoms when a known atom is present; drop a bare
+  `Class(n, [])` when a `Class(n, as)` with arguments is present).
+- `LuaLinkEval(inputs: LuaLinkInputs, val readOut: Boolean)`. `LuaSccLinker.link` builds it with `readOut =
+  false`; `LuaLinkSession.reader` is `LuaLinkReader(LuaLinkEval(inputs, readOut = true))`. The read-out sites of
+  design §3.3 wrap their returned value in `LuaLinkReadOut.of`: `LuaLinkSession.export`, `declaration`, `global`;
+  `LuaLinkReader.classMembers`, `member`, `call` and `evalAt`. `LinkedKinds` reads through the reader, so it
+  sees the same values. `LuaLinkSession` gains `cellValues(): Map<LuaLinkCell, LuaLinkValue>`, every linked
+  cell's raw value (the oracle of Phase 2's keyed form).
+- Generic fallback: `LuaLinkEval.eval`'s `Generic` and `Capture` arms (`LuaLinkEval.kt:61-62`) give
+  `LuaLinkValue.EMPTY` when unbound and `readOut` is false, else `Unknown("generic")` as today.
+- Monotone R5 (design §3.3, Monotone instantiation), ported from `Dr12.combinations` and `Dr12.classAtoms`
+  (`probe.diff`): `LuaLinkCalls` evaluates a function's returned term once per combination of single atoms of
+  the bound names it mentions and unions the results; `LuaLinkEval.classRef` emits `Class(n, [])` and one
+  `Class` atom per combination of single argument atoms (only the bare atom when an argument is empty, where
+  `Dr12.classAtoms` returned none, `Dr08Hooks.kt:246-250`); `MAX_COMBINATIONS = 256`, past which the returned
+  term is evaluated once under the union env and `classRef` emits `Class(n, [])` and one joint `Class(n, args)`
+  over the whole argument values, a relink that crosses it dropping (`Dr08Hooks.kt:252-254` in `gate0/src/` emits the joint atom alone; the bare atom
+  is added so that crossing the cap keeps it).
+- `LuaLinkSemantics.kt`: `@TestOnly internal enum class LuaLinkSemantics { MONOTONE, LEGACY }`, a parameter of
+  `LuaLinkSession(project, semantics: LuaLinkSemantics = MONOTONE)` passed to `LuaSccLinker` and both
+  `LuaLinkEval`s. `LEGACY` is today's linker: the link and the reader absorb per contribution in
+  `LuaLinkJoin`, the link gives `Unknown("generic")`, binds the union env and builds one `Class` atom over the
+  joint arguments, and no read-out applies. It exists only for Gate 0's export diff and is deleted, with the
+  diff, in the first commit after Gate 0 passes.
+- `src/test/kotlin/net/internetisalie/lunar/corpus/LinkExportDiff.kt`: for one member, walks the paths
+  `LinkedKinds` walks (`R`, `R.f`, `R.f()`, `G:name`, depth 2) in a `LuaLinkSession(project, LEGACY)` and in a
+  `LuaLinkSession(project)`, each through its own reader, so the new side is read out. It compares each path's
+  atoms by identity: `Prim` by kind, `Unknown` by reason, `Class` by name, `Node` by ref. It ignores a `Node`'s
+  env, a `Class`'s arguments, atom order and how many atoms share one identity, so monotone R5's split of one
+  atom into several is `same`; a path on one side only has no atoms on the other. Each path gets one class:
+  `same`; `gained` (new holds every old identity and more); `generic-lost` (every old identity missing from new
+  is `Unknown("generic")`); `unknown-lost` (every missing identity is some other `Unknown`); else `known-lost`.
+  `LuaLinkExportSweepTest` runs it per member when `lunar.linkSweep.semanticsDiff` is set (`build.gradle.kts`:
+  `-PlinkSemanticsDiff` sets it, beside `withLinkSweep`'s block), appending to
+  `build/link-sweep/semantics-diff.jsonl` one `{"member","path","old","new","change"}` row per path not `same`
+  (renderings by `LuaLinkRendering` through that side's reader) and one `{"member","counts"}` row per member.
+- Expectations this phase changes. Each is the only edit allowed to an existing `type.link` test; every other
+  assertion in `src/test/kotlin/net/internetisalie/lunar/type/link/` stays as it is. The other `?generic` and
+  `generic` expectations there do not change: `{?generic-depth}` (`LuaLinkGenericsTest.kt:193`) is the depth
+  bound; `LuaLinkValueTest.kt:33` builds the atom directly; and the renderings at `LuaLinkGenericsTest.kt:301`
+  (`c`, `k`) and `:385` evaluate the unbound name in the reader, as the only atom of its value. The bare class
+  atom changes none: the one rendered class with arguments, `{C:Box<{?alias-cycle}>}`
+  (`LuaLinkerTest.kt:222`), is an export, read out, so its bare `C:Box` is dropped; `unbox(b)`
+  (`LuaLinkGenericsTest.kt:168-172`) binds through `matchClass`, which a bare atom (no arguments) does not reach.
+  Of the package's `|?` renderings, the `testJoinKeepsOwnUnknown` and `testPassCap` rows below are the ones holding a known atom.
+
+  | Test | Line | Old | New | Reason |
+  |---|---|---|---|---|
+  | `LuaLinkGenericsTest.testCapture`, `b` | 127 | `{?generic}` | `{}` | `new(n)` is a call hole, a cell; `n` is not a literal, so `T` is unbound and the link gives the empty value |
+  | `LuaLinkGenericsTest.testNonEmptyArgumentWithEmptyBinding`, `i` | 301 | `{?generic}` | `{}` | `item({})` is a call hole; `{}` has no `item`, so `T` is unbound in the link |
+  | the same test, `f` | 301 | `{?generic}` | `{}` | `first({})` is a call hole; `{}` has no index value |
+  | `LuaLinkGenericsTest.testClassGenericNotCaptured`, `fv`, `gv`, `bv` | 394 | `{?generic}` each | `{}` each | each is a `Field` hole, a cell; `Box`'s `T` is unbound, so `v` is empty in the link |
+  | `LuaLinkerTest.testJoinKeepsOwnUnknown` | 146 | `{T0{}B[]\|?field-of-unknown}` | `{T0{}B[]}` | `classMembers` is a read-out: a value with a known atom loses its `Unknown`s, its own contribution's included |
+  | `LuaLinkerTest.testPassCap`, field `f06` | 255 | `{number\|?link-cap}` | `{number}` | the rendering reads the field through `evalAt`, a read-out; the cap stays asserted by `capped` (`:264`) |
+
+- Tests (`LuaLinkerTest`, `LuaLinkGenericsTest`):
+
+  | Test | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testJoinAtReadOut` | `a.lua` = `local r = g` / `return r`; `b.lua` = `g = 1`; `c.lua` = `g = require("nosuch")` (`b` and `c` link before `a`) | `export(a.lua)` is `{number}`; in `cellValues()`, `a.lua`'s export cell is `{number\|?require-external}` ‡ | the linker absorbing: the cell is `{number}`; no read-out at `export`: `{number\|?require-external}` ‡ |
+  | `testUnboundGenericEmptyInLink` | `m.lua` = `---@generic T` / `---@return T[]` / `local function mk() end` / `local e = mk()[1]` / `return { e = e, l = mk() }` | `member(export(m.lua), "e")` is `{}`; the rendering of `member(export(m.lua), "l")` holds `I{?generic}` ‡ | the link giving `Unknown("generic")`: `e` is `{?generic}` ‡ |
+  | `testMonotoneInstantiation` | `Q03`'s `wrap.lua`; `h.lua` = `local v = 1` / `v = "s"` / `return { w = wrap(v) }` | `member(export(h.lua), "w")` holds two table atoms, one with index `{number}` and one with `{string}` ‡ | the union env: one atom, index `{number\|string}` ‡ |
+  | `testZeroArgGenericClassKept` | `r.lua` = `---@class Result<T>` / `local R = {}` / `---@generic T` / `---@return Result<T>` / `function R.ok() end` / `return R.ok()` (fallo's shape) | `export(r.lua)` holds a `Class` atom named `Result` ‡ | dropping the bare-class emission: `{}` ‡ |
+
+- **Gate 0.** All of:
+  - `type.link` green, with only the expectations listed above changed;
+  - one `builder-run libvirt "test -PwithLinkSweep -PlinkSemanticsDiff --rerun --no-build-cache --tests
+    *LinkExportSweep*"` with its other gates passing and engine-equal coverage, read out, at least 0.8917:
+    today's 0.8918 less the 2 paths by which two runs of one engine differed (TYPE-25-03 Phase 3, opensmce 3719
+    against 3721), DR-14's Gate 0 premises measuring the read-out before the bare-class change;
+  - in that run's export diff, no `known-lost` path. `generic-lost` and `unknown-lost` paths are counted per
+    member and listed, with no bar (DR-14's Gate 0 premises classify the prototype's): whether they
+    leave a consumer worse off is TYPE-25-06's parity gate's question (DR-11). `gained` paths are listed, with no
+    bar. The diff covers exports and globals; `linkedClass` and `declaration` read-outs are checked by the
+    `type.link` tests alone;
+  - `run "test -PwithCorpus --rerun --no-build-cache"` with every baseline unchanged, or each change explained.
+
+  **Fail:** the story stops. Report each failing test with its old and new rendering, the sweep's per-member
+  engine-equal counts against TYPE-25-03's `sweep.jsonl` with up to 20 lost paths per member and both renderings,
+  every `known-lost` row, and any baseline diff. DR-14's Gate 0 premises trace the `known-lost` paths before the
+  bare-class emission to zero-argument calls to a function returning a generic class; one remaining after it
+  stops the story with those paths reported.
+
+**Phase 1: the settled link and recorded reads.**
+- **Commit A**, after Gate 0, changes only `LuaLinkExportSweepTest`: a new `sessionQueries(files)` that, for each
+  kind in order `export`, `global`, `class`, `declaration`, makes a new `LuaLinkSession(project)` and times each
+  of that kind's queries (`System.nanoTime()` around it), appending
+  `{"side":"session","kind","member","path","ms","largestScc"}` to `build/link-sweep/queries.jsonl`,
+  `largestScc` being the size of the largest SCC `linkedSccs` gained during that query (0 if none). The queries:
+  `export` of every file in URL order; `global(n)` for every name in the member files' `summary.globals`, sorted
+  (`path` is `g:<n>`); `linkedClass(n)` for every `classParts` key, sorted (`c:<n>`); and `declaration(f, p)` for
+  the first 20 `summary.declarations` paths of each file in URL order (`<file>#<p>`). It is the baseline side of
+  Gate 1 (Phase 2).
+- `LuaLinkKeys.kt`: `internal enum class LuaLinkEntryKind { STRUCT_VAR, STRUCT_TABLE, STRUCT_FUNCTION, CLASS,
+  ALIAS, GLOBAL_DECL, PATCH_KEY, OWNERS, MODULE, DECL, SUMMARY }` (kind code `5 + ordinal`); `internal object LuaLinkKeys` with
+  `cell(kind: LuaLinkCellKind, fileId: Int, index: Int): Long` = `kind.ordinal.toLong() shl 59 or
+  (fileId.toLong() shl 28) or index.toLong()`, `entry(kind: LuaLinkEntryKind, fileId: Int, index: Int): Long`
+  the same with `5 + kind.ordinal`, `kindOf`, `fileOf`, `indexOf` and `isCell` (kind below 5); both builders
+  `require` an index below `1 shl 28`, and the `IllegalArgumentException` is caught by the link or relink that
+  raised it, which drops (INDEX_OVERFLOW). `internal class LuaLinkNames` over a `ConcurrentHashMap<String,
+  Int>`, a `ConcurrentHashMap<Int, String>` and an `AtomicInteger`, with `fun id(name: String): Int` by
+  `computeIfAbsent` and `fun name(id: Int): String`. `internal class LuaLinkKeyOrder(names: LuaLinkNames,
+  fileOf: (Int) -> LuaLinkFile?) : Comparator<Long>`, design §3.5 Key order (an unknown file id sorts after every
+  URL), and `@TestOnly val BY_KEY: Comparator<Long>` (plain `Long` order).
+- `LuaLinkTermText.kt`: `internal object LuaLinkTermText` with `fun of(term: LuaSymType, holeIds: IntArray,
+  entryOf: (LuaSymType) -> Int?): String` and `fun holeIds(summary: LuaFileSummary, names: LuaLinkNames):
+  IntArray` (per entry, `-1` unless `LuaLinkCells.isHole(term)`, else `names.id("#" + of(term, …))`). Grammar,
+  with `$x` for a raw text written `<length>:<x>` (length in UTF-16 units) and `[...]` for a list written
+  `<count>` then its elements: `P$kind`, `S$value`, `U$reason`, `T<id>`, `F<id>`, `V<id>`, `C$name[args]`,
+  `G$name$scope`, `K$name$scope`, `|[members]`, and a hole inside another term `h<id>`; a hole's own text is
+  `R$module`, `g$name`, `f(<base>)$name`, `i(<base>)`, `c(<callee>;[args];<slot>)` or
+  `m(<recv>;$name;[args];<slot>)`. `LuaLinkFile` gains `fun holeIds(names: LuaLinkNames): IntArray` (memoised)
+  and `fun entryOfHole(id: Int, names: LuaLinkNames): Int?`. `LuaLinkCells.keyOf(cell: LuaLinkCell, names:
+  LuaLinkNames): Long`: a GLOBAL cell's index is `names.id(globalNames[index])`, a HOLE cell's
+  `file.holeIds(names)[index]`.
+- `LuaLinkReadRecorder.kt`: `internal class LuaLinkReadRecorder(val names: LuaLinkNames)` with `fun begin()`
+  (`check` that none is open), `fun end(): LongArray` (sorted, then closed), `fun cell(kind: LuaLinkCellKind,
+  fileId: Int, index: Int)`, `fun global(fileId: Int, name: String)`, `fun entry(kind: LuaLinkEntryKind, fileId:
+  Int, index: Int)`, `fun named(kind: LuaLinkEntryKind, fileId: Int, name: String)`, and the answers `val owners:
+  MutableMap<String, IntArray>` and `val modules: MutableMap<String, Int>`. Keys append to a growable `LongArray`
+  (doubled when full) with its size; `end()` sorts and de-duplicates a copy. `fun mark(): Int` is the current
+  size, `fun since(mark: Int): LongArray` a sorted, de-duplicated copy of the keys appended after it, and `fun
+  replay(keys: LongArray)` appends each. With none open every call is a no-op and `since` returns an empty
+  array. One level only: a query links its missing closure before its own `begin()`.
+- Hooks, one line each at `probe.diff`'s site, through `LuaLinkFiles(project, val recorder:
+  LuaLinkReadRecorder?)` (design §3.5 Recorded reads): `LuaLinkCellStore.readCell` (a HOLE by its hole id) and
+  `global`; `LuaLinkEval.variable` (STRUCT_VAR), `fileOf` (STRUCT_TABLE or STRUCT_FUNCTION of the ref),
+  `global` (GLOBAL_DECL per owner), `classRef` (ALIAS per owner of `c:<name>`); `LuaLinkMembers.classParts`
+  (CLASS per owner, STRUCT_TABLE per part); `LuaLinkPatches`' chain resolution (STRUCT_VAR per variable read) and
+  `matching` (PATCH_KEY of the owner and `<chain key>|<path>`); `LuaGenericBinder.mentioned` and
+  `mentionedByValue`, whose caches become `IdentityHashMap<LuaSymType, Pair<Set<String>, LongArray>>` holding the
+  STRUCT items the mention walk visited, replayed into the recorder on every call, hit or miss;
+  `LuaGenericBinder.matchTable` (`LuaGenericBinder.kt:116-118`, STRUCT_TABLE of `bindings.callee.file.fileId` and
+  `term.local`) and `matchFunction` (`:132-134`, STRUCT_FUNCTION, likewise), first line of each as in
+  `probe.diff:17-31`; `LuaLinkFiles.owners` (OWNERS, answer the owners' file ids), on every call, hit or miss;
+  `module` (MODULE, the file id or -1, plus SUMMARY of each candidate `orderedCandidates` yields that `module`
+  examines), whose memo `modules` becomes `HashMap<String, LuaModuleMemo>` with `internal class
+  LuaModuleMemo(val file: VirtualFile?, val reads: LongArray)`: a miss builds `reads` directly from those keys
+  (not through `mark`/`since`, because `LuaLinkGraph.kt:69` fills the memo with no recorder level open) and
+  every call, hit or miss, replays `reads` and records the answer (`LuaLinkFiles.kt:58-62`; a `null` answer is
+  memoized too, which `getOrPut` does not do); and
+  `LuaLinkSession.export` and `declaration`: SUMMARY of the file before `files.summary(file) ?: return null`
+  (`LuaLinkSession.kt:36`, `:60`), and in `declaration` DECL of the file id and `names.id(path)` before
+  `declarations[path]` is read (`:61`).
+- Re-evaluation records: `LuaLinkEval.holeMemo` becomes `HashMap<LuaHoleKey, LuaHoleMemo>`, with `internal class
+  LuaHoleMemo(val value: LuaLinkValue, val reads: LongArray)`. `reEvaluated` takes `recorder.mark()` before
+  `evaluate()` and stores `LuaHoleMemo(value, recorder.since(mark))`; a hit calls `recorder.replay(memo.reads)`
+  and returns `memo.value`. The in-progress entry of design §3.3 Cells step 4 is `LuaHoleMemo(EMPTY, empty
+  array)`. `LuaLinkEval` reaches the recorder through `inputs.files.recorder`; with none, every entry's `reads` is empty.
+- `LuaSccLinker.kt`: `internal class LuaLinkPass(val changed: List<LuaLinkCell>, val exact: Boolean)`, what
+  `pass()` returns, `exact` meaning `compute(cell) == old` for every cell; `internal class LuaSettle(val rounds:
+  Int, val settled: Boolean)`, what `private fun settle(order: List<LuaLinkCell>, eval: LuaLinkEval): LuaSettle`
+  returns. Each compute is wrapped in `begin()`/`end()` and its reads kept by key. After an uncapped fixpoint
+  whose last pass is not exact, `settle` runs design §3.3's rounds; unsettled restores the values and recorded reads saved before it
+  and logs `LOG.warn("TYPE-25 link: SCC of <first member URL> did not settle")`. `LuaLinkedScc` gains `settled`,
+  `settleRounds`, `settleNs` and `reads: Map<Long, LongArray>`. `LuaLinkSession(project, names: LuaLinkNames =
+  LuaLinkNames())` passes a recorder.
+- Tests (`LuaLinkerTest`, `LuaLinkGenericsTest`):
+
+  | Test | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testSettleSkippedWhenExact` | case 3's files, which form one SCC | its link reports `settleRounds` 0 ‡ | settling without the exactness check reports 1 |
+  | `testPendingArgumentNeverFilled` | `Q03`'s `wrap.lua`; `h.lua` = `local t = {}` / `return { w = wrap(t.nope) }` | `w` is `{}` ‡ | deleting the pending check in `LuaLinkCalls`: `{T0{}B[]I{?generic}}` ‡ |
+  | `testHoleTextsSurviveInsert` | `holeIds` of `local x = g2.h` / `return { x = x }` and of `local x = g2.h` / `return { a = w, x = x }` under one `LuaLinkNames` (field `a` is walked first, so `g:w` takes an earlier entry) | the ids at the entries of `g:g2` and `f(h<n>).h` are equal across the two ‡ | ids from entry numbers in `LuaLinkCells.keyOf` and `holeIds`: both differ |
+  | `testHoleTextsInjective` | `x.lua` = `local a = f("a,S:b")` / `local b = f("a", "b")` / `return { a = a, b = b }` | the two call holes get different ids ‡ | the unprefixed grammar (`S:<value>`, elements joined by `,`): equal ids |
+  | `testFineEntriesRecorded` | `x.lua` = `local t = { a = 1 }` / `vim.api.k = 1` / `return { t = t }`; `y.lua` = `local x = require("x")` / `local p = vim.api.k` / `return { a = x.t.a, p = p }`, `export(y.lua)` in a session | `t`'s table's canonical id and `id("pg:vim\|api.k")` are each not 0 (asserted first); the reads hold `entry(STRUCT_TABLE, x, <that id>)`, `entry(PATCH_KEY, x, id("pg:vim\|api.k"))` and `entry(MODULE, 0, id("x"))` ‡ | a per-file STRUCT or PATCHES entry (index 0) in place of either; no hook in `module` drops the last |
+
+  Every other `type.link` test must pass unchanged; if one does not, stop and report it, without editing its
+  expectation.
+
+**Phase 2: the state, the cold path, watches and Gate 1.**
+- `LuaSourceChangeTracker`: `private val total = AtomicLong()`, incremented by `fileChanged`; new `fun
+  totalCount(): Long` and `fun counts(): Map<String, Long>` (a copy of `fileCounters`' values).
+- `LuaLinkCells`: `fun copy(): LuaLinkCells`; `fun cellOf(key: Long, names: LuaLinkNames): LuaLinkCell?`, null for
+  a key the summary no longer has; `fun carry(from: LuaLinkCells, kept: Set<Long>, names: LuaLinkNames)` copies
+  the value of each key in `kept`. `LuaLinkCellStore.adopt(cells: Collection<LuaLinkCells>)` makes them readable
+  as linked. `LuaLinkSession(project, base: LuaLinkState)` becomes the primary constructor (names from
+  `base.names`, base cells adopted); the Phase 1 form builds an empty state around its names.
+- `LuaLinkShows.kt`: `internal class LuaLinkShows(fileId: Int, summary: LuaFileSummary, names: LuaLinkNames)` with
+  `structs: Map<Long, String>` (per STRUCT entry key), `patchKeys: Map<Long, String>` (per PATCH_KEY entry key),
+  `declarations: Map<Long, String>` (per DECL entry key, the path's term by `LuaLinkTermText`), `classes: Map<String, String>`, `aliases: Map<String, String>`, `globals: Set<String>` and `definitions:
+  Map<Long, String>`. Terms render by `LuaLinkTermText`, memoised per term by identity. A table is
+  `<className>|<field=term sorted by name ,>|<bases ,>|<indexValue>|<nameFromBase>|<methodPart>`; a function
+  `<generics>|<name:type ,>|<declaredReturns ,>|<inferredReturns ,>|<declaredSignature>|<implicitSelf>`; a
+  variable its term list; a patch key the file's `<root>|<path>|<value>` lines with that key and path, in order;
+  a class `<classParts[n]>|<classGenerics[n]>`. Definitions are design §3.5's, keyed by `LuaLinkKeys.cell`.
+- `LuaLinkState.kt`: `LuaLinkFileState(file: LuaLinkFile, digest: ByteArray, count: Long, owned: Set<String>,
+  wants: LuaLinkWants, shows: LuaLinkShows, cells: LuaLinkCells, content: Boolean, exact: Boolean)`, `content`
+  being `ProjectFileIndex.isInContent` at the file's last link or structure move; `LuaLinkReadGraph` (reads and
+  readers as `Map<Int, Map<Long, LongArray>>` by `fileOf(key)`), `LuaLinkRanks(rank: Map<Long, Int>)`,
+  `LuaLinkSeen(total: Long, structure: Long, counts: Map<String, Long>, inputs: List<Any>)` (the source-path
+  patterns' strings, the root count, the target count), `LuaLinkWatch(digest: ByteArray, reads: LongArray?,
+  bumpedAt: Long)`, `LuaLinkWatches` (64 `Map<LuaExportKey, LuaLinkWatch>` by `key.hashCode() and 63`, `wanted:
+  Map<String, Int>` and `named: Map<String, Set<LuaExportKey>>`), and `LuaLinkState(generation, names, files,
+  graph, answers, ranks, watches, seen)` with `fun empty(): LuaLinkState` (a new `LuaLinkNames`).
+  `LuaLinkStateBuilder(base: LuaLinkState)` copies a file's cells, a read-graph shard or a watch shard on first
+  write, adjusts `wanted` on every file added, replaced or removed and `named` on every watch recorded, cleared or
+  bumped, and `fun build(generation: Long): LuaLinkState`.
+- `LuaLinkRanking.kt`: `internal object LuaLinkRanking { fun of(graph: LuaLinkReadGraph, order:
+  Comparator<Long>): LuaLinkRanks }`, a new iterative Tarjan over `Long` keys, cell reads only.
+- `LuaExportKey.kt`: the sealed class of design §2. `LuaLinkWatching.kt`: `internal class
+  LuaLinkWatching(session: LuaLinkSession, recorder: LuaLinkReadRecorder)` with `fun watch(key: LuaExportKey):
+  LuaLinkWatch` (the key's closure already linked; `begin`, answer, render per design §3.5 Watches, `end`;
+  SHA-256 with `sha256`).
+- `LuaLinkReadTracker.kt`: `internal class LuaLinkReadTracker(service: WeakReference<LuaLinkService>, keys:
+  Set<LuaExportKey>, generation: Long) : ModificationTracker`, design §3.5 (-1 when stale or cleared).
+- `LuaLinkService(project: Project)`, plus `@TestOnly internal constructor(project: Project, byKey: Boolean)`,
+  which orders by `LuaLinkKeyOrder.BY_KEY`; `private val published = AtomicReference(LuaLinkState.empty())`. Each
+  query is one attempt: read `published`; if the link inputs moved, drop; link the key's missing closure in a
+  `LuaLinkSession(project, state)` and add its SCCs' files, cells, reads and `exact` flags to a builder (ranks
+  recomputed); record the key's watch when design §3.5 Watches says; answer; publish by `compareAndSet`, the
+  loser retrying after `checkCanceled()`. The generation moves only on a drop or a bump. `fun refresh(): Long`
+  returns the published generation (Phase 3 adds the change steps). `fun readTracker(keys: Set<LuaExportKey>,
+  generation: Long): ModificationTracker`; `internal fun watchOf(key: LuaExportKey): LuaLinkWatch?`.
+  `ThreadingAssertions.assertReadAccess()` and the dumb check stay first; `IndexNotReadyException` publishes
+  nothing. `@TestOnly`: `linkedFileIds(): IntArray` (sorted), `cellValues(): Map<Long, LuaLinkValue>`,
+  `inexactFiles(): Int`, `freshSession(): LuaLinkSession`, a from-scratch session over an empty state sharing
+  the published state's `LuaLinkNames`, so the two cell maps key alike, `watches(): Map<LuaExportKey,
+  LuaLinkWatch>`, and `freshDigest(key: LuaExportKey): ByteArray`, the digest `LuaLinkWatching.watch(key)` gives
+  in a new `freshSession()` per call after `ensureLinked` of every state file. `LuaLinkSession` gains `cellValues()`.
+- Tests (`LuaLinkServiceTest`):
+
+  | Test | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testMeterAndCancellation` (case 5) | its first half unchanged; the cancellation half on a new `LuaLinkService(project)` | `ProcessCanceledException`; `linkedFileIds()` empty; then `declaration(c.lua, "local:n#0")` uncancelled is `{string}` and `linkedFileIds()` holds `c.lua` and `d.lua` | publishing each SCC as it finishes leaves `d.lua` in `linkedFileIds()` after the cancellation |
+  | `testFirstBuildStaysValid` | case 5's files; `g = refresh()`; `export(d.lua)` (its first query); `t = readTracker({Module(d.lua)}, g)` | two reads of `t` are equal and not negative | raising the generation on every publish: `t` reads -1 |
+  | `testUnwatchedKeyIsChanged` | `readTracker({Global("never")}, refresh())` | reads -1 | treating a missing watch as unchanged reads a non-negative count |
+
+- **Gate 1, before any relink work (Phase 3).** `LuaLinkExportSweepTest` gains `serviceQueries(files)`: commit A's
+  queries, with a new `LuaLinkService(project)` per kind and each query timed as `runReadAction {
+  service.refresh(); service.<kind>(…) }`, appended with `"side":"service"`; its row adds `inexactFiles`. Three runs at commit A and three at Phase 2's head, each `builder-run libvirt "test
+  -PwithLinkSweep --rerun --no-build-cache --tests *LinkExportSweep*"`; after each, copy that side's lines of
+  `queries.jsonl` to `<evidence>/session/run<n>.jsonl` or `<evidence>/service/run<n>.jsonl`.
+  `LuaColdGateTest` (corpus package; `build.gradle.kts` excludes `*ColdGate*` unless `-PcoldGateDir=<dir>`,
+  passed as system property `lunar.coldGate.dir`) reads the six files and takes, per `(kind, member, path)` and
+  per field, the median of each side's three runs. With `b` and `s` those medians of `ms`, and `P99` the
+  nearest-rank p99 over one kind's queries, **pass** when, for each kind, `P99(s) − P99(b)` ≤ 10% of `P99(b)` and ≤ 50 ms; `s − b` ≤
+  15% of `b` for every query with `b` > 250 ms; no query has `b` ≤ 250 ms and `s` > 250 ms; and every
+  service run's `inexactFiles` is 0. (The p99 bar compares the two distributions, not per-query ratios, which
+  are meaningless for sub-millisecond queries.) It also prints per member the queries with `b` > 250 ms and
+  each one's `largestScc`, ungated; Risk 1.6 owns that cost. **Fail:** stop before Phase 3 and report, with
+  each side's `settleNs` total so the added cost is attributed. If the settle carries it, design §3.3's settle
+  is revised to a read-driven settle (recompute only cells with a read whose value changed since the cell's
+  last evaluation), prototyped in DR-12's harness with its control rerun; otherwise design §3.5's state is
+  revised. Gate 1 then reruns.
+
+
+**Phase 3: change detection, the relink and the requirements cases.**
+- `LuaLinkChanges.kt`: `internal class LuaLinkChanges(project: Project, builder: LuaLinkStateBuilder)` with
+  `fun seeds(): LuaRelinkSeeds?`, design §3.5 steps 2 and 3 (null is drop), `wanted` and `named` included, and
+  the URL-order check of a structure move (the state files' URLs sorted before and after; any change drops as
+  URL_ORDER), the content check of a structure move (any state file whose `isInContent` differs from its
+  `content` drops as CONTENT_ROOTS), and the SUMMARY rules of design §3.5 steps 2 and 3 (a state file whose
+  `LuaSummaries.of` is now null is deleted); `internal class LuaRelinkSeeds(val seeds: LongArray, val removed: LongArray, val dirtyEntries:
+  LongArray, val changedFiles: Int)`.
+- `LuaSummaries.kt` (`LuaSummaries.kt:12-15`, `of`): `@TestOnly @Volatile internal var hiddenForTest: ((String)
+  -> Boolean)? = null`; `of` returns null, before reading the index, when `hiddenForTest?.invoke(file.url)` is
+  true. Default null, so production reads are unchanged; `LuaRelinkTest.tearDown` resets it.
+- `LuaRelinker.kt`: `internal class LuaRelinker(builder: LuaLinkStateBuilder, inputs: LuaLinkInputs, policy:
+  LuaRelinkPolicy)`, with `internal class LuaRelinkPolicy(val order: Comparator<Long>, val settle: Boolean)`; it has `fun relink(seeds: LuaRelinkSeeds): LuaRelinkOutcome`: design §3.5's
+  closure, re-derivation and settle (`MAX_EVALS = 64`, `SETTLE_OUTER = 4`, `SETTLE_ROUNDS = 8`),
+  `ProgressManager.checkCanceled()` per evaluation. `settle` is false only through the service's test
+  constructor, `@TestOnly internal constructor(project: Project, byKey: Boolean, settle: Boolean = true)`, which
+  also passes it, through `LuaLinkSession(project, base, settle: Boolean = true)` and `LuaSccLinker(settle:
+  Boolean = true)`, to every link it and its `freshSession()` make. Prototype site: `Dr08B`'s DRed branch in `fine2/src/Dr08Engine.kt` (`bfs`, `wipeAll`, then
+  `drain` and `settle`), with `cutoff` false. `internal class LuaRelinkOutcome(val evaluated: Int, val closure:
+  LongArray, val changed: LongArray, val drop: LuaDropCause?)`; `internal enum class LuaDropCause { INPUTS,
+  OWNER_OUTSIDE, URL_ORDER, CONTENT_ROOTS, INDEX_OVERFLOW, EVAL_CAP, COMBINATION_CAP, SETTLE, OFF_EDGE, INEXACT }`.
+  `LuaLinkEval` gains `var combinationCapHits: Int`, incremented wherever a combination count passes the cap
+  (`classRef` and R5's call evaluation); `LuaRelinker` evaluates with an evaluator of its own, starting at 0, and
+  any hit after re-derivation and settle drops with COMBINATION_CAP (design §3.5 step 4). The cap is read from
+  `LuaLinkCalls.combinationCap`, declared in a new `companion object` of `LuaLinkCalls` (`LuaLinkCalls.kt`) as
+  `@TestOnly @Volatile internal var combinationCap: Int = MAX_COMBINATIONS`,
+  reset in `LuaRelinkTest.tearDown`.
+- `LuaLinkWatching.rewatch(outcome: LuaRelinkOutcome, seeds: LuaRelinkSeeds)`: answers again every watch whose
+  reads meet `outcome.changed`, `seeds.removed` or `seeds.dirtyEntries`, each in a new `LuaLinkSession(project,
+  state)` of its own, in design §3.5's watch order, bumping where the digest moved.
+- `LuaLinkService.refresh()` and every query now run design §3.5 steps 1 to 6.
+- `LuaLinkMeter.kt`: `@Volatile var relinkSink: ((LuaRelinkReport) -> Unit)?`; `internal class
+  LuaRelinkReport(val outcome: LuaRelinkKind, val evaluated: Int, val closure: LongArray, val drop:
+  LuaDropCause?)`; `internal enum class LuaRelinkKind { NONE, RELINKED, REBUILT }`: NONE when no changed file
+  passed cutoff 1 and nothing was seeded, REBUILT on a drop, else RELINKED. Called after a publish that went
+  past step 1 only.
+- Tests, `LuaRelinkTest`. Each edit goes through `refreshMany(edits: Map<VirtualFile, String>)`, a test helper
+  shared with Phase 4: every file's new text in one `WriteCommandAction`, `commitAllDocuments()`,
+  `ensureUpToDate` of `LuaSummaryIndex.NAME`, then one `runReadAction { service.refresh() }` on a
+  `LuaLinkService(project)` built by the test. Every test also asserts that `cellValues()` and the live answer's
+  rendering equal `freshSession()`'s. `@DIR@` in a fixture is the test's directory.
+
+  | Test | Given → edit | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testCycleClosingRead` | `x.lua` = `local p = 1` / `local q = p` / `return { p = p, q = q }` → `local p = "s"` / `local q = p` / `p = q` | `p` and `q` are `{string}` ‡ | closure cells keep their old values instead of starting empty: `{number\|string}` ‡ |
+  | `testSeed123` | DR-14's seed 123 (`fine2/src/dred-cases.txt`, case `S123`: `m1`, `m2`, `m3`; `m2` and `m3` edited in one step) | equality with `freshSession()` † DR-14 | closure cells keep their old values: a value leaks into the new cycle and supports itself ‡ |
+  | `testSeed282` | DR-14's seed 282: `m1` = `local m2 = require('@DIR@.m2')` / `c, a = e, m2.k()` / `return { k = 1 }`; `m2` = `return { k = e }` → `return { k = a.f }` | equality with `freshSession()` † DR-14 | the closure stopped past a baseline SCC whose value is unchanged (DR-14's cutoff) † DR-14 |
+  | `testCrossFileCycleClosed` | `a.lua` = `A = B` / `C = 1`; `b.lua` = `B = C` → `a.lua`'s `C = 1` becomes `C = B` | `global("C")`, `global("B")`, `global("A")` are each `{}` ‡ | a closure over the seed's own file only: each `{number}` ‡ |
+  | `testHoleKeySurvivesEdit` | `x.lua` = `local function q() return d end` / `a.f = q()` / `b = 1` / `g2.h = b` / `return { k = 1 }` → `q` returns `b` | `cellValues()`'s `LuaLinkKeys.cell(PATCH, <x.lua's file id>, 0)` is `{number}` ‡ | HOLE keyed by entry number in `LuaLinkCells.keyOf` only: `{?global-external}` † DR-13 seed 458 |
+  | `testJoinCycleMatchesScratch` | DR-13's seed 1882: `m1.lua` = `c = 1` / `return { k = 1 }`; `m2.lua` = `g1 = d` / `g1 = 1` / `return { j = 1 }`; `m3.lua` = `g1 = b` / `return { k = 1 }` → `m1`'s `c = 1` becomes `c = g1` and `m2`'s `g1 = d` becomes `g1 = c`, in one step | `global("c")` is `{number}`; `m1.lua`'s GLOBAL cell `c` in `cellValues()` is `{number\|?global-external}`, as `freshSession()`'s ‡ | the linker absorbing in cells: the cell is `{number}` and differs from scratch † DR-13 |
+  | `testPatchKeySeedsOnlyItsReaders` | `v.lua` = `vim.api.a = 1` / `vim.fn.b = 2` / `return 1`; `r1.lua` = `return vim.api.a`; `r2.lua` = `return vim.fn.b`; both exports queried → `vim.fn.b = "s"` | the report's `closure` holds `r2.lua`'s export cell and not `r1.lua`'s ‡ | one PATCHES entry per owner file: `r1.lua`'s export is in the closure ‡ |
+  | `testStructItemSeedsOnlyItsReaders` | `x.lua` = `local t = { a = 1 }` / `local u = { b = 2 }` / `return { t = t, u = u }`; `y.lua` = `local x = require("x")` / `return { a = x.t.a, b = x.u.b }`, `export(y.lua)` queried → `b = 2` becomes `b = "s"` | the closure holds the hole of `x.u.b` and not that of `x.t.a` ‡ | one STRUCT entry per file: both in the closure ‡ |
+  | `testDeclarationValueEdit` | `d.lua` = `local t = {}` / `t.a = 1` / `return 1`; `declaration(d.lua, "field:t.a#0")` (bound by `state.bind`, `LuaSummarizerStatements.kt:279`, to `Prim(number)`, which reads no cell) queried; `t0 = readTracker({Declaration(d.lua, "field:t.a#0")}, refresh())` → `t.a = "s"` | `t0` reads -1; the declaration is `{string}` ‡ | no DECL hook in `declaration`: `t0` keeps its count ‡ |
+  | `testDeclarationRebound` | `d.lua` = `local a = 1` / `local b = 2` / `local t = {}` / `t.c = a` / `return { x = a, y = b }`; `declaration(d.lua, "field:t.c#0")` (bound to `VarRef(a)`) queried → `return { x = b, y = a }` (`a`'s canonical id moves from 0 to 1, asserted; both variables' terms stay `Prim(number)`, so no cell is dirty; the dirty entries are DECL and STRUCT_TABLE of `t`'s table, whose field `c` now renders `V1`, which the watch does not read) → `local a = 1` becomes `local a = "s"` | after the second edit the declaration is `{string}`, its watch is bumped and its stored digest equals `freshDigest` ‡ | a DECL rendering without local ids: the first edit dirties nothing, the watch keeps its read of variable 0, and the second edit leaves it stale ‡ |
+  | `testDeclarationAdded` | `d.lua` = `local a = 1` / `return 1`; `declaration(d.lua, "local:c#0")` queried (null); `t0` its tracker → `local c = true` inserted after the first line | `t0` reads -1; the declaration is `{boolean}` ‡ | recording DECL only after the path is found: `t0` keeps its count ‡ |
+  | `testBinderParameterEntry` | `s.lua` = `---@generic T` / `---@param o { item: T }` / `---@return T` / `function item(o) end`; `h.lua` = `return item({ item = true, other = 1 })`, `export(h.lua)` queried → `{ item: T }` becomes `{ other: T }` (only the parameter table's STRUCT_TABLE is dirty) | `export(h.lua)` is `{number}` ‡ | no hook in `matchTable`: `{boolean}` ‡ |
+  | `testBinderFunctionEntry` | `s.lua` = `---@generic T` / `---@param f fun(): T` / `---@return T` / `function run(f) end`; `h.lua` = `return run(function() return 1 end)`, `export(h.lua)` queried → `fun(): T` becomes `fun(): string, T` (only the function type's STRUCT_FUNCTION is dirty; slot 1 of the argument's call is empty, so `T` is unbound) | `export(h.lua)` is `{}` ‡ | no hook in `matchFunction`: `{number}` ‡ |
+  | `testModuleMemoReplayed` | `src/d.lua` = `return 1`; `src/a/e.lua` = `return "s"`; `src/w.lua` = `return require("a.e")`; `src/x.lua` = `return require("d")`; `export(w.lua)` and `export(x.lua)` queried (`x`'s is `{number}`) → `src/a/e.lua` renamed `d.lua` (the URL order is kept; it is now `require("d")`'s first candidate, `src/a/d.lua` sorting before `src/d.lua`) | RELINKED; `export(x.lua)` is `{string}` and `export(w.lua)` `{?require-external}` ‡ | a `module` memo hit that replays nothing: `x.lua`'s hole cell recorded no MODULE read, so no answer for `"d"` is taken again and `export(x.lua)` stays `{number}` ‡ |
+  | `testContentMoveDrops` | a directory `temp:///zlib`, outside the fixture's content root `temp:///src` (`LightPlatformTestCase.getSourceRoot()`): created in `setUp` as `LightTempDirTestFixtureImpl.java:40-43` creates its root, `VirtualFileManager.getInstance().findFileByUrl("temp:///")` then `createChildDirectory(this, "zlib")` in a `WriteAction`, deleted in `tearDown`; a project library `zlib` over it (`PsiTestUtil.addProjectLibrary(module, "zlib", listOf(dir), listOf(dir))`, `PsiTestUtil.java:392`, removed in `tearDown` by `PsiTestUtil.removeLibrary`, `:341`), added before any query; `src/a.lua` = `return g`, `src/b.lua` = `g = "s"`, `src/c.lua` = `g = 1`; `export(a.lua)` queried (`{number\|string}`) → `c.lua` moved to `zlib/` with `VirtualFile.move` in a `WriteAction` (one file system, so its id is kept; `temp:///zlib/c.lua` still sorts last, so the URL order is kept) | REBUILT with CONTENT_ROOTS; `export(a.lua)` is `{string}` ‡ | no content check: `{number\|string}` ‡ |
+  | `testSummaryLost` | `d.lua` = `return 1`; `c.lua` = `return require("d")`; `export(c.lua)` queried → with `LuaSummaries.hiddenForTest = { it == <d.lua's URL> }`, a space appended to `d.lua` (so its count moves and step 2 reads it; the seam makes its summary null) → the seam reset to null and another space appended | the first edit RELINKED (`d.lua` deleted, its SUMMARY dirty, `"d"` taken again as none) and `export(c.lua)` `{?require-external}`; the second REBUILT with OWNER_OUTSIDE (`d.lua`, outside the state, regains its summary; its SUMMARY entry, which `c.lua`'s hole read, is dirty; `"d"` taken again names `d.lua`) and `export(c.lua)` `{number}`; each equal to `freshSession()`'s (which reads through the same seam) ‡ | keeping a state file whose summary went null: the first answer stays `{number}`; not taking MODULE answers again on a SUMMARY change: the second edit re-derives `c.lua`'s hole into `d.lua` outside the state, an off-edge read (`LOG.error`, rethrown) ‡ |
+  | `testSummaryMovesModule` | `src/a/d.lua` = `return "s"`; `src/d.lua` = `return 1` (a later candidate, never linked); `src/x.lua` = `return require("d")`; `export(x.lua)` queried (`{string}`; `linkedFileIds()` lacks `src/d.lua`, asserted) → with `LuaSummaries.hiddenForTest = { it == <src/a/d.lua's URL> }`, a space appended to `src/a/d.lua` | REBUILT with OWNER_OUTSIDE; `export(x.lua)` is `{number}`, equal to `freshSession()`'s ‡ | not taking MODULE answers again on a SUMMARY change: re-deriving `x.lua`'s hole reaches `src/d.lua` outside the state, an off-edge read ‡ |
+  | `testLinkInputsDrop` | case 5's files, both exports queried → `(LuaProjectSettings.getInstance(project).state.targetModificationTracker as SimpleModificationTracker).incModificationCount()` | REBUILT; `linkedFileIds()` empty after the refresh | link inputs left out of the fast path: no report at all |
+  | `testCombinationCapDrops` | `LuaLinkCalls.combinationCap = 2`; `Q03`'s `wrap.lua`; `h.lua` = `local v = 1` / `return { w = wrap(v) }`; `export(h.lua)` queried (one combination) → `v = "s"` and `v = true` appended after the first line (three atoms of `T`, past the cap) | REBUILT with COMBINATION_CAP; `export(h.lua)` equals `freshSession()`'s ‡ | not counting the hit: RELINKED ‡ |
+  | `testUnqueriedFileGainsOwner` | `y.lua` = `n = 1`; `h.lua` = `local _ = 0`, never queried; `global("n")` queried; `t = readTracker({Global("n")}, refresh())` → `h.lua` becomes `n = "s"` | `t` reads -1; `global("n")` is `{number\|string}` ‡ | checking a changed file outside the state against state wants only: `t` reads its old count |
+  | `testBumpDuringBuild` | case 5's files; `declaration(d.lua, "local:helper#0")` queried; `g = refresh()`; `return 1` → `return "x"`; `refresh()`; `t = readTracker({Declaration(d.lua, "local:helper#0")}, g)` | `t` reads -1; a tracker made with the second `refresh()`'s generation reads equal twice | a tracker that sums versions, or ignores `bumpedAt > generation`, reads equal twice |
+
+- Why `testModuleMemoReplayed`'s mutant is reachable. `ensureLinked(x.lua)` builds `LuaLinkGraph.of`, which
+  calls `files.module("d")` for `x.lua`'s wants (`LuaLinkGraph.kt:69`) before any cell is computed, with no
+  recorder level open; `x.lua`'s `Require("d")` hole cell then calls `module("d")` again
+  (`LuaLinkEval.kt:141`), a memo hit, so only the replay gives that cell its MODULE read. The rename moves the
+  structure count, so step 3 takes every recorded MODULE answer again: `"d"` now answers `src/a/d.lua`, a state
+  file. The hole memo has no such test: each watched answer has a session of its own, so a hole-memo hit only
+  repeats reads already in the same set (design §3.5 Recorded reads).
+- **The settle's falsifier.** `testSettleFalsifier` is the first of these candidates whose named answer renders
+  differently in its two file orders under `LuaLinkService(project, byKey = false, settle = false)`'s
+  `freshSession()`, and identically with the settle; for a candidate, the test asserts that the two orders'
+  renderings are equal, and the settle off is its mutation:
+  1. `Q04` (TYPE-25-03, Where R5 stops), and `Q04` with the two file names exchanged: `member(global("A"), "w")`;
+  2. a depth cut: `chain.lua` generated with functions `c1` to `c50`, each `---@generic T` / `---@param x T`, `c1`
+     to `c49` with body `return c<i+1>(x)` and `c50` with `return { x }`; `ga.lua` = `A = { v = c1(B.v), n = 1 }`
+     and `gb.lua` = `B = { v = c25(A.n) }`, and the same with the two names exchanged: `member(global("A"), "v")`;
+  3. R3's member stack: `testInheritanceCycleTerminates`' `classes.lua` split into `ca.lua` (`---@class A : B`,
+     `local A = {}`, `A.a = 1`, `return A`) and `cb.lua` (`---@class B : A`, `local B = {}`, `B.b = "s"`, `---@type
+     A`, `local x = require("ca")`, `return { a = x.b, b = x.a, miss = x.miss }`), and with the names exchanged:
+     `export(cb.lua)`;
+  4. R6's alias stack: `aa.lua` = `---@alias A B|number` / `---@type A` / `local a = nil` / `return { a = a, o =
+     require("ab") }` and `ab.lua` = `---@alias B A|string` / `---@type B` / `local b = nil` / `return { b = b, o =
+     require("aa") }`, and with the names exchanged: `export(aa.lua)`.
+
+  If none qualifies, the settle is removed on evidence, not kept by default: every fuzzer gate run (Phase 4) and
+  every relink sweep run (Phase 5) is made twice, once as specified and once with `-PnoSettle` (`build.gradle.kts`
+  sets `lunar.link.noSettle`, which both tests read to build their services with `settle = false`). If every
+  `-PnoSettle` run passes its gates, the settle is deleted before TYPE-25-04 lands: `LuaSccLinker`'s settle,
+  `LuaLinkPass.exact`, `LuaSettle`, `LuaLinkedScc`'s `settled`, `settleRounds` and `settleNs`, the relink's step 3,
+  `LuaRelinkPolicy.settle`, `LuaLinkFileState.exact`, `inexactFiles()`, the causes SETTLE and INEXACT,
+  `testSettleSkippedWhenExact`, `-PnoSettle`, and design §3.3's Settling an SCC and §3.5's relink step 3 and
+  `exact` flag; then the full suite reruns. If a `-PnoSettle` run fails a gate that its settled twin passes, the
+  failing fuzzer seed's shrunk case becomes `testSettleFalsifier`, asserting that after the case's edit the
+  relink's `cellValues()` equal `freshSession()`'s (relink against scratch), or the failing sweep edit becomes a named sweep
+  case (as gitsigns' below), and the settle stays.
+- Requirements cases 9, 10 and 10b, in `LuaLinkServiceTest`. Why case 10's `Module` watch is recomputed and keeps
+  its count. Before the edit, `name`'s term is `Prim(string)`: a table field's string literal summarizes through
+  `terminal` (`LuaSummarizerExpressions.kt:51`, via the field rule at `:69`); only a call argument gives a `Str`
+  (`:174`, `:184`). After it, `helper()` summarizes through `funcCall` (`:104`) to `Call(VarRef(helper), [], 0)`
+  (`:210`; `helper` is a local, `LuaWalkState.kt:80`), so the table's STRUCT_TABLE rendering differs and the
+  entry is dirty. The watch read that entry: `LuaLinkRendering`'s table rendering evaluates each field
+  (`LuaLinkRendering.kt:91`) through `LuaLinkReader.evalAt`, which resolves the node through `fileOf`. The field
+  now evaluates the call hole, whose value is `helper`'s inferred return, `Prim(string)` after `return "x"`, so
+  the digest rendering is `{T0{name={string};}B[]}` on both sides; `Declaration(helper)`'s rendering moves from
+  `number` to `string` in `I[...]`.
+
+**Phase 4: the relink fuzzer.**
+- `LuaRelinkFuzzTest` (`BasePlatformTestCase`, in `type/link/`) ports `fine2/src/Dr13FuzzTest.kt`'s generator,
+  edit shapes and shrinker (DR-13, Fuzzer; DR-14's widened pool: globals `g1` to `g6`, chains of 3 to 5 writes).
+  Each seed's files live in a directory `fs<seed>`, so a shrunk case reproduces (DR-14). Per case and per order
+  (`LuaLinkService(project)` and `LuaLinkService(project, byKey = true)`): the "before" files are added, every
+  export, every `global` and every declaration path of every file queried, the edit applied through
+  `refreshMany`, and `cellValues()` and every watched key's rendering compared with `freshSession()`'s after
+  `ensureLinked` of every state file: raw, export and sound mismatches as DR-08 defines them. **Watch freshness:**
+  after the edit, every entry of `watches()` whose `bumpedAt` is not above the generation before the edit and
+  whose reads are not cleared must have `digest` equal to `freshDigest(key)`; one that differs is a stale-watch
+  mismatch. A case ending REBUILT is no mismatch; its `LuaDropCause` is counted, and the
+  closure size is recorded.
+- `testFixedSeeds` runs seeds 1 to 480 plus the pinned seeds 123, 282, 458, 642 and 1882 in the unit suite
+  (DR-14 times a case); a builder run above 45 s cuts only the range 1 to N, never a
+  pinned seed, and the cut is reported. `testGenericSeeds` runs seeds 1 to 100 with the generator's generic mode,
+  which adds four statement kinds beside DR-14's, the fourth a generic class so the bare-class read-out is fuzzed: `---@generic T` / `---@param o { item: T }` / `---@return T` /
+  `local function item(o) end`; `---@generic T` / `---@param f fun(): T` / `---@return T` / `local function
+  run(f) end`; and `---@generic T` / `---@param x T` / `local function wrap(x) local y = { v = x } return { y.v }
+  end` (no `---@return`, so its body is evaluated); and `---@class Box<T>` / `local Box = {}` / `---@generic T` /
+  `---@param x T` / `---@return Box<T>` / `local function box(x) end`. Each is added to the callable names as DR-14's `id` is;
+  `item`'s argument is always a one-field table `{ item = <expr> }` and `run`'s a `function() return <expr> end`; the default mode stays DR-14's generator, so the pinned seeds keep their programs. `testLongRun` returns at once unless `lunar.relinkFuzz.runs` is set; then
+  it runs that many seeds from `lunar.relinkFuzz.seed` (default 1) and prints `[relinkFuzz:done] cases, failing
+  seeds, mismatches per order, REBUILT per cause, closure p50/p99/max`. `build.gradle.kts`, beside the sweep
+  opt-ins: `if (project.hasProperty("relinkFuzzRuns")) { systemProperty("lunar.relinkFuzz.runs",
+  project.property("relinkFuzzRuns").toString()); systemProperty("lunar.relinkFuzz.seed",
+  (project.findProperty("relinkFuzzSeed") ?: "1").toString()) }`.
+- **Mutants.** The fixed seeds must go red under each of: closure cells keeping their old values, DR-14's
+  cutoff, HOLE keyed by entry number (in `LuaLinkCells.keyOf` only), the linker absorbing in cells, the union
+  env in place of monotone R5, `Unknown("generic")` in the link, and, through the watch-freshness check, no DECL
+  hook, no hooks in `matchTable` and `matchFunction`, and a `module` memo hit that replays nothing. A mutant they leave green gets the first
+  seed of a `-PrelinkFuzzRuns=9853` run that fails it pinned; a mutant no seed in 1 to 9853 fails is reported, and
+  Risk 1.7 records it. The coarse-entry mutants are cost mutants, caught by the closure tests of Phase 3.
+- **Fuzzer gate:** `builder-run libvirt "test -PrelinkFuzzRuns=9853 --rerun --no-build-cache --tests
+  *RelinkFuzz*"`: 0 raw, 0 export, 0 sound and 0 stale-watch mismatches and 0 crashes in both orders; REBUILT on at most 1% of
+  cases per order, with the `EVAL_CAP` share reported. **Fail:** stop before Phase 5; report each failing seed's
+  shrunk case, its order and its mismatching cells.
+
+**Phase 5: the relink sweep (correctness and timing gates).**
+- `build.gradle.kts`: a sibling opt-in after `withLinkSweep`'s block: without `-PwithRelinkSweep`,
+  `excludeTestsMatching("*RelinkSweep*")`; with it, `build/relink-sweep` is deleted first.
+- `LuaRelinkSweepTest` (`BasePlatformTestCase`, one test per member as `LuaLinkExportSweepTest`, with its member
+  fixture and file selection). Per member: a new `LuaLinkService(project)`; `export` of every file in URL order,
+  and `global(n)` for every `n` in every member file's `summary.globals`. The edits follow DR-08's generator plus
+  DR-13's swap, in this order: every export edit, every swap edit, every sweep edit.
+  - **Sweep edit:** insert `local _ = 0; ` at the start offset of the last `LuaBlock` whose parent is a
+    `LuaFuncDecl`, `LuaLocalFuncDecl`, `LuaGlobalFuncDecl` or `LuaFuncDef`.
+  - **Export edit:** the last match of `(?m)^return[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;?[ \t]*$`, if only
+    whitespace follows it; insert `<name>.__t23 = 0;\n` at the match start.
+  - **Swap edit:** the last two adjacent lines that both match
+    `^[ \t]*(?!local\b)([A-Za-z_][A-Za-z0-9_.]*)[ \t]*=[ \t]*([A-Za-z0-9_."' ]+?)[ \t]*;?[ \t]*$`; their two
+    right-hand sides (group 2) are exchanged in one write command. A file with no such pair has no swap edit.
+  - **Named case:** gitsigns' export edit of `lua/gitsigns.lua` at offset 7262 (DR-14, the man.lua residue), run
+    first in that member: 0 raw mismatches.
+  - Each edit: `replaceString` (both ranges for a swap) in a write command, `commitDocument`,
+    `FileBasedIndex.getInstance().ensureUpToDate(LuaSummaryIndex.NAME, project, GlobalSearchScope.allScope(project))`;
+    time `refresh()`. After a REBUILT, also time the first query (`export` of the edited file) and add it to
+    that edit's relink time, then query every watched key again, untimed. Time a second `refresh()` (the cached
+    read). If the file's digest changed, compare `cellValues()` with `freshSession()`'s after `ensureLinked` of
+    every state file, every watched key's rendering with the fresh session's, and every stored watch by Phase 4's
+    watch-freshness rule. Revert, refresh, and compare
+    `cellValues()` with the values before the edit.
+- Row (`build/relink-sweep/sweep.jsonl`): member, edits per shape, digest-changed edits, raw mismatches (cells
+  whose values differ or that exist on one side only), export mismatches, stale-watch mismatches, revert mismatches, NONE / RELINKED /
+  REBUILT counts by `LuaDropCause`, closure cells per edit (p50, p99, max), state cells, recorded reads and
+  `LuaLinkNames` size (memory proxy), and the relink and cached-read times of digest-changed edits after the
+  first 20 export and 5 sweep edits (warm-up, as DR-08).
+- **Correctness gate:** in each of two runs, 0 raw, 0 export, 0 stale-watch and 0 revert mismatches in every member, and
+  REBUILT on at most 1% of the run's edits. **Timing gate:** in both runs, relink p99 at most 25 ms pooled over
+  members (rebuilt edits included, with their first query) and in differ and in gitsigns each on its own, and
+  cached-read p99 under 2 ms; the maximum is reported. **Fail:** stop before TYPE-25-05; the failing edits' rows
+  go to the supervisor with design §3.5.
+
+**Exit.** `tooling/gce-builder/gce-builder.sh run test` green with every test above and every existing
+`type.link` test passing, Phase 0's listed expectations changed; `ktlintCheck` green; Gate 0 and Gate 1 passed;
+two `-PwithLinkSweep` runs passing their gates; the fuzzer gate passed; two `-PwithRelinkSweep` runs passing both
+gates; and the settle either has `testSettleFalsifier` or is deleted (Phase 3, The settle's falsifier).
 
 ### TYPE-25-05: Linked lookups behind the switch
 - **Scope:** the switch `lunar.types.linkedEngine` and, behind it, `LuaLinkedTypes`, `LuaLinkedTypeConverter`, `refresh()` before the snapshot `CachedValue`, the snapshot dependency under the switch, and the consumers' cross-file reads (design §3.7, §4.1); settles Gap 2.2 and Gap 2.4. `LuaDeclPaths.pathOf`/`find` run a whole walk per call and `declarationsOf` does not catch `StackOverflowError` as the indexer does: cache per file stamp, check the summary's stamp before trusting a path (DR-03), and guard deep files.
 - **Size:** L. **Depends on:** TYPE-25-02, TYPE-25-04.
-- **DRs before its detailed plan:** none of its own; DR-08 (TYPE-25-04) must have passed.
+- **DRs before its detailed plan:** none of its own; TYPE-25-04's relink sweep must have passed.
 
 ### TYPE-25-06: Cutover, with the parity gate and deletion
 - **Scope:** the parity gate first, then default on, re-recorded corpus baselines, live verification of every surface, and deletion of the switch and the recursive cross-file machinery (design §4.2 to §4.4). It lands as two PRs: the gate with default on, then the deletion.
@@ -672,18 +1143,20 @@ run passing its gates. The switch and every consumer are untouched.
 
 ## Order
 ```
-TYPE-25-01 → TYPE-25-02 ─┬→ TYPE-25-03 ─────────────────────────┐
-                         └→ TYPE-25-04 → TYPE-25-05 ────────────┴→ TYPE-25-06
+TYPE-25-01 → TYPE-25-02 → TYPE-25-03 → TYPE-25-04 → TYPE-25-05 → TYPE-25-06
 ```
-TYPE-25-03 and TYPE-25-04 can run in parallel after TYPE-25-02. TYPE-25-05 may start once TYPE-25-04 has landed. Each
+TYPE-25-04's tests use TYPE-25-03's binder (`Q03`, `Q04`). TYPE-25-05 may start once TYPE-25-04 has landed. Each
 story's test cases run in that story (requirements, Owner column): those of TYPE-25-01 to TYPE-25-04 call the summary index
-and the linker directly and need no switch. TYPE-25-05 does not need TYPE-25-03; TYPE-25-06's parity gate needs both.
+and the linker directly and need no switch. TYPE-25-06's parity gate needs TYPE-25-03 and TYPE-25-05.
 
 **Stop points.** Each DR's fail action is in its row in [risks-and-gaps](risks-and-gaps.md); these are the ones that halt a
 story:
 - DR-06 or DR-10 fails: design §3.1 and §3.2 are revisited before TYPE-25-01 is planned in detail.
 - DR-04, DR-05 or DR-09 fails: design §3.3 or §3.4 is revisited before TYPE-25-02 is planned in detail.
-- DR-07 or DR-08 fails: design §3.1 or §3.5 is revisited before TYPE-25-04 is planned in detail, and TYPE-25-05 waits.
+- TYPE-25-04's Gate 0 fails: the story stops, and design §3.3's monotone link is revisited (TYPE-25-04 Phase 0, Gate 0).
+- TYPE-25-04's Gate 1 fails: it stops before Phase 3, and design §3.3's settle or §3.5's state is revised (TYPE-25-04 Phase 2, Gate 1).
+- TYPE-25-04's fuzzer gate fails: it stops before Phase 5, and design §3.5 is revisited.
+- TYPE-25-04's relink sweep fails: TYPE-25-05 waits, and design §3.5 is revisited.
 - DR-11 fails: TYPE-25-06 stops before turning the switch on by default, and nothing is deleted.
 
 ## Value on the v0.21.23 sweep
