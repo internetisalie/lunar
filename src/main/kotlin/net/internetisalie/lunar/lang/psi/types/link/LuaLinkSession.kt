@@ -19,8 +19,10 @@ class LuaLinkedClass(
  */
 internal class LuaLinkSession(
     project: Project,
+    names: LuaLinkNames = LuaLinkNames(),
 ) {
-    private val files = LuaLinkFiles(project)
+    private val recorder = LuaLinkReadRecorder(names)
+    private val files = LuaLinkFiles(project, recorder)
     private val cells = LuaLinkCellStore(files)
     private val inputs = LuaLinkInputs(files, cells)
     private val linked = mutableListOf<LuaLinkedScc>()
@@ -35,6 +37,7 @@ internal class LuaLinkSession(
 
     /** [file]'s linked export, or null when it has no summary. */
     fun export(file: VirtualFile): LuaLinkValue? {
+        recordSummaryRead(file)
         val linkFile = files.summary(file) ?: return null
         ensureLinked(file)
         return reader.readOut(cells.export(linkFile))
@@ -59,10 +62,18 @@ internal class LuaLinkSession(
         file: VirtualFile,
         path: String,
     ): LuaLinkValue? {
+        recordSummaryRead(file)
         val linkFile = files.summary(file) ?: return null
+        recorder.named(LuaLinkEntryKind.DECL, linkFile.fileId, path)
         val term = linkFile.summary.declarations[path] ?: return null
         ensureLinked(file)
         return reader.readOut(reader.evalTerm(linkFile, term))
+    }
+
+    /** The SUMMARY read of [file], recorded only when a level is open and the file has an index id. */
+    private fun recordSummaryRead(file: VirtualFile) {
+        if (!recorder.isOpen) return
+        linkFileId(file)?.let { recorder.entry(LuaLinkEntryKind.SUMMARY, it, 0) }
     }
 
     /** Every linked cell's raw value, not read out. */

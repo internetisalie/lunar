@@ -56,20 +56,29 @@ internal class LuaLinkPatches(
         LuaPatchKeys
             .classOf(
                 term,
-            ) { writes.getOrElse(it) { emptyList() } }
-            ?.let { return LuaLinkChain("pc:$it", emptyList()) }
+            ) {
+                eval.recorder?.entry(LuaLinkEntryKind.STRUCT_VAR, file.fileId, it)
+                writes.getOrElse(it) { emptyList() }
+            }?.let { return LuaLinkChain("pc:$it", emptyList()) }
         return writes.getOrNull(term.local)?.singleOrNull()?.let { chainOf(file, it, depth + 1) }
     }
 
+    /** The cells of [owner]'s patches with [target]'s key and path; records that PATCH_KEY entry. */
     private fun matching(
         owner: LuaLinkFile,
         target: LuaLinkChain,
-    ): LuaLinkValue =
-        LuaLinkEval.union(
+    ): LuaLinkValue {
+        eval.recorder?.takeIf { it.isOpen }?.named(
+            LuaLinkEntryKind.PATCH_KEY,
+            owner.fileId,
+            target.key + "|" + target.path.joinToString("."),
+        )
+        return LuaLinkEval.union(
             owner.summary.patches.indices
                 .filter { owner.patchKeys[it] == target.key && owner.summary.patches[it].path == target.path }
                 .map { eval.cells.patch(owner, it) },
         )
+    }
 
     private companion object {
         const val MAX_CHAIN_DEPTH = 10

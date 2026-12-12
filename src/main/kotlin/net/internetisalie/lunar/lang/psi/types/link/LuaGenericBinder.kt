@@ -113,6 +113,7 @@ internal class LuaGenericBinder(
         arg: LuaBindArg,
         bindings: LuaBindings,
     ) {
+        eval.recorder?.entry(LuaLinkEntryKind.STRUCT_TABLE, bindings.callee.file.fileId, term.local)
         val table =
             bindings.callee.file.summary.tables
                 .getOrNull(term.local) ?: return
@@ -129,6 +130,7 @@ internal class LuaGenericBinder(
         arg: LuaBindArg,
         bindings: LuaBindings,
     ) {
+        eval.recorder?.entry(LuaLinkEntryKind.STRUCT_FUNCTION, bindings.callee.file.fileId, term.local)
         val signature =
             bindings.callee.file.summary.functions
                 .getOrNull(term.local) ?: return
@@ -172,32 +174,52 @@ internal class LuaGenericBinder(
         }
     }
 
-    /** The generic names [term] mentions, through variables, holes, tables and functions of [file]. */
+    /**
+     * The generic names [term] mentions, through variables, holes, tables and functions of [file]. The walk's
+     * STRUCT entries are cached with the answer and replayed on every call, hit or miss (design §3.5 Recorded reads).
+     */
     fun mentioned(
         file: LuaLinkFile,
         term: LuaSymType,
-    ): Set<String> = mentionCache.getOrPut(term) { LuaMentions(file.summary, true).of(term) }
+    ): Set<String> = replayed(mentionCache.getOrPut(term) { LuaMentions(file, true).walk(term) })
 
     /** As [mentioned], but a function node is a value: its own signature and body are not walked. */
     fun mentionedByValue(
         file: LuaLinkFile,
         term: LuaSymType,
-    ): Set<String> = valueCache.getOrPut(term) { LuaMentions(file.summary, false).of(term) }
+    ): Set<String> = replayed(valueCache.getOrPut(term) { LuaMentions(file, false).walk(term) })
 
-    private val mentionCache = IdentityHashMap<LuaSymType, Set<String>>()
-    private val valueCache = IdentityHashMap<LuaSymType, Set<String>>()
+    private fun replayed(mention: Pair<Set<String>, LongArray>): Set<String> {
+        eval.recorder?.replay(mention.second)
+        return mention.first
+    }
+
+    private val mentionCache = IdentityHashMap<LuaSymType, Pair<Set<String>, LongArray>>()
+    private val valueCache = IdentityHashMap<LuaSymType, Pair<Set<String>, LongArray>>()
 
     private fun isTable(atom: LuaLinkAtom): Boolean = atom is LuaLinkAtom.Node && atom.ref.kind == NodeKind.TABLE
 }
 
 /** One walk over the terms [summary] reaches from a start term, collecting `Generic` and `Capture` names. */
 private class LuaMentions(
-    private val summary: LuaFileSummary,
+    private val file: LuaLinkFile,
     private val throughFunctions: Boolean,
 ) {
+    private val summary: LuaFileSummary get() = file.summary
     private val seen: MutableSet<LuaSymType> = Collections.newSetFromMap(IdentityHashMap())
+    private val visited = LinkedHashSet<Long>()
 
-    fun of(term: LuaSymType): Set<String> {
+    /** The names [term] mentions, and the STRUCT entry of every variable, table and function the walk visited. */
+    fun walk(term: LuaSymType): Pair<Set<String>, LongArray> = of(term) to visited.toLongArray()
+
+    private fun visit(
+        kind: LuaLinkEntryKind,
+        local: Int,
+    ) {
+        visited += LuaLinkKeys.entry(kind, file.fileId, local)
+    }
+
+    private fun of(term: LuaSymType): Set<String> {
         if (!seen.add(term)) return emptySet()
         return when (term) {
             is LuaSymType.Generic -> setOf(term.key)
@@ -208,7 +230,10 @@ private class LuaMentions(
 
     private fun children(term: LuaSymType): List<LuaSymType> =
         when (term) {
-            is LuaSymType.VarRef -> summary.vars.getOrNull(term.local).orEmpty()
+            is LuaSymType.VarRef -> {
+                visit(LuaLinkEntryKind.STRUCT_VAR, term.local)
+                summary.vars.getOrNull(term.local).orEmpty()
+            }
             is LuaSymType.Union -> term.members
             is LuaSymType.ClassRef -> term.args
             is LuaSymType.Field -> listOf(term.base)
@@ -217,6 +242,7 @@ private class LuaMentions(
             is LuaSymType.MethodCall -> listOf(term.recv) + term.args
             is LuaSymType.TableRef ->
                 summary.tables
+                    .also { visit(LuaLinkEntryKind.STRUCT_TABLE, term.local) }
                     .getOrNull(term.local)
                     ?.let { tableTerms(it) }
                     .orEmpty()
@@ -228,6 +254,7 @@ private class LuaMentions(
         table.fields.values + table.bases + listOfNotNull(table.indexValue)
 
     private fun functionTerms(term: LuaSymType.FunctionRef): List<LuaSymType> {
+        visit(LuaLinkEntryKind.STRUCT_FUNCTION, term.local)
         val function = summary.functions.getOrNull(term.local) ?: return emptyList()
         return function.params.mapNotNull { it.type } + (function.declaredReturns ?: function.inferredReturns)
     }

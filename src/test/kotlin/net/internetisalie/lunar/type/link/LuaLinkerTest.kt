@@ -2,11 +2,21 @@ package net.internetisalie.lunar.type.link
 
 import com.intellij.openapi.application.runReadAction
 import com.intellij.psi.PsiFile
+import com.intellij.testFramework.LightVirtualFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.indexing.FileBasedIndex
+import net.internetisalie.lunar.lang.LuaFileType
+import net.internetisalie.lunar.lang.psi.types.link.LuaFileSummary
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkCellKind
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkEntryKind
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkKeys
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkNames
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkRendering
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkSession
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkTermText
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkValue
+import net.internetisalie.lunar.lang.psi.types.link.LuaSummaries
+import net.internetisalie.lunar.lang.psi.types.link.LuaSymType
 
 /**
  * TYPE-25-02 phase 2: the linker, through a fresh [LuaLinkSession] per query order, compared by
@@ -357,5 +367,101 @@ class LuaLinkerTest : BasePlatformTestCase() {
             assertEquals("{string}", session.render(session.reader.member(export, "m")))
             assertEquals("{?require-external}", session.render(session.reader.member(export, "x")))
         }
+    }
+
+    /** TYPE-25-04 Phase 1: case 3's SCC reaches an exact last pass, so the settle is skipped. */
+    fun testSettleSkippedWhenExact() {
+        val (a, _) = addCaseThree()
+
+        inSession { session ->
+            session.export(a.virtualFile)
+            val scc = session.linkedSccs.single { it.cells.size == 2 }
+            assertTrue(scc.settled)
+            assertEquals(0, scc.settleRounds)
+        }
+    }
+
+    /** A hole keeps its id when an inserted term renumbers the term table (design §3.5 Hole keys). */
+    fun testHoleTextsSurviveInsert() {
+        val first = add("a.lua", lua("local x = g2.h", "return { x = x }"))
+        val second = add("b.lua", lua("local x = g2.h", "return { a = w, x = x }"))
+
+        runReadAction {
+            val names = LuaLinkNames()
+            val holes = listOf(first, second).map { HoleIds(summaryOf(it), names) }
+            val globals = holes.map { it.entry { term -> term is LuaSymType.Global && term.name == "g2" } }
+            val fields = holes.map { it.entry { term -> term is LuaSymType.Field && term.name == "h" } }
+            assertFalse("the insert renumbers g:g2", globals[0] == globals[1])
+            assertEquals(holes[0].idAt(globals[0]), holes[1].idAt(globals[1]))
+            assertEquals(holes[0].idAt(fields[0]), holes[1].idAt(fields[1]))
+        }
+    }
+
+    /** Raw texts are length-prefixed and lists counted, so one argument never reads as two. */
+    fun testHoleTextsInjective() {
+        val x =
+            add(
+                "x.lua",
+                lua("local a = f(\"a,S:b\")", "local b = f(\"a\", \"b\")", "return { a = a, b = b }"),
+            )
+
+        runReadAction {
+            val holes = HoleIds(summaryOf(x), LuaLinkNames())
+            val calls = holes.entries { it is LuaSymType.Call }
+            assertEquals(2, calls.size)
+            assertFalse(holes.idAt(calls[0]) == holes.idAt(calls[1]))
+        }
+    }
+
+    /** Fine STRUCT, PATCH_KEY and MODULE entries are recorded by the cells that read them (design §3.5). */
+    fun testFineEntriesRecorded() {
+        val x = add("x.lua", lua("local t = { a = 1 }", "vim.api.k = 1", "return { t = t }"))
+        val y =
+            add(
+                "y.lua",
+                lua("local x = require(\"x\")", "local p = vim.api.k", "return { a = x.t.a, p = p }"),
+            )
+
+        runReadAction {
+            val names = LuaLinkNames()
+            val session = LuaLinkSession(project, names)
+            session.export(y.virtualFile)
+            val xId = FileBasedIndex.getFileId(x.virtualFile)
+            val table = summaryOf(x).tables.single { "a" in it.fields }.local
+            val patchKey = names.id("pg:vim|api.k")
+            assertTrue("t's table id is not 0", table != 0)
+            assertTrue("the patch key's id is not 0", patchKey != 0)
+            val reads = session.linkedSccs.flatMap { scc -> scc.reads.values.flatMap { it.toList() } }.toSet()
+            assertTrue(LuaLinkKeys.entry(LuaLinkEntryKind.STRUCT_TABLE, xId, table) in reads)
+            assertTrue(LuaLinkKeys.entry(LuaLinkEntryKind.PATCH_KEY, xId, patchKey) in reads)
+            assertTrue(LuaLinkKeys.entry(LuaLinkEntryKind.MODULE, 0, names.id("x")) in reads)
+        }
+    }
+
+    /** A file the index does not number has no summary, so neither query has an answer, and neither throws. */
+    fun testNonIdFileHasNoAnswer() {
+        val light = LightVirtualFile("light.lua", LuaFileType, lua("local x = 1", "return x"))
+
+        inSession { session ->
+            assertNull(session.export(light))
+            assertNull(session.declaration(light, "local:x#0"))
+        }
+    }
+
+    private fun summaryOf(file: PsiFile): LuaFileSummary = requireNotNull(LuaSummaries.of(file.virtualFile, project))
+
+    /** One summary's hole ids under [names], and the entries whose terms match. */
+    private class HoleIds(
+        private val summary: LuaFileSummary,
+        names: LuaLinkNames,
+    ) {
+        private val ids = LuaLinkTermText.holeIds(summary, names)
+
+        fun entries(matches: (LuaSymType) -> Boolean): List<Int> =
+            summary.terms.indices.filter { matches(summary.terms[it]) }
+
+        fun entry(matches: (LuaSymType) -> Boolean): Int = entries(matches).single()
+
+        fun idAt(entry: Int): Int = ids[entry]
     }
 }

@@ -88,14 +88,16 @@ internal class LuaLinkMembers(
         )
     }
 
-    /** Every `classParts[name]` table of every owner of `c:<name>`, owners by URL. */
+    /** Every `classParts[name]` table of every owner of `c:<name>`, owners by URL; records CLASS and each part's STRUCT_TABLE. */
     fun classParts(name: String): List<Pair<LuaLinkFile, LuaSymTable>> =
         eval.inputs.files
             .owners("c:$name")
             .mapNotNull { eval.cells.summaryOf(it) }
             .flatMap { owner ->
+                eval.recorder?.named(LuaLinkEntryKind.CLASS, owner.fileId, name)
                 owner.summary.classParts[name]
                     .orEmpty()
+                    .onEach { eval.recorder?.entry(LuaLinkEntryKind.STRUCT_TABLE, owner.fileId, it) }
                     .mapNotNull { owner.summary.tables.getOrNull(it) }
                     .map { owner to it }
             }

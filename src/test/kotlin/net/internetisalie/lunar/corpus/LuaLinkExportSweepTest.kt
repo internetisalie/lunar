@@ -13,6 +13,7 @@ import net.internetisalie.lunar.definitions.LuaDefinitionLibraryFetcher
 import net.internetisalie.lunar.lang.psi.LuaFile
 import net.internetisalie.lunar.lang.psi.types.LuaGraphType
 import net.internetisalie.lunar.lang.psi.types.LuaTypesSnapshot
+import net.internetisalie.lunar.lang.psi.types.link.LuaFileSummary
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkRendering
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkSession
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkValue
@@ -43,6 +44,23 @@ internal data class LinkSweepRow(
     val engineNotRead: Int,
     val engineKnownPaths: Int,
     val engineKnownEqual: Int,
+)
+
+/** One timed query, a line of `build/link-sweep/queries.jsonl` (TYPE-25-04 Gate 1's baseline side). */
+internal data class LinkQueryRow(
+    val side: String,
+    val kind: String,
+    val member: String,
+    val path: String,
+    val ms: Double,
+    val largestScc: Int,
+)
+
+/** One query of [kind] to time: its row's [path], and the call that answers it. */
+private class LinkQuery(
+    val kind: String,
+    val path: String,
+    val answer: (LuaLinkSession) -> Unit,
 )
 
 /** One member's selected files by URL, and the engine's kinds per file (null: not read in time). */
@@ -256,10 +274,75 @@ class LuaLinkExportSweepTest : BasePlatformTestCase() {
         val row = rowOf(run, forward, reverse)
         File(outputDir, "sweep.jsonl").appendText(Gson().toJson(row) + "\n")
         println("[link-sweep:$name] ${Gson().toJson(row)}")
+        sessionQueries(name, files)
         assertEquals("$name: exports that render differently in URL and reverse URL order", 0, row.renderingsDiffer)
         assertEquals("$name: capped SCCs", 0, row.cappedSccs)
         assertEquals("$name: reads off the file graph's edges", 0, row.offEdgeReads)
     }
+
+    /**
+     * TYPE-25-04 commit A: per kind (`export`, `global`, `class`, `declaration`), a new session answers each of
+     * that kind's queries, each timed alone, with the largest SCC it linked; appended to `queries.jsonl`.
+     */
+    private fun sessionQueries(
+        member: String,
+        files: List<CorpusMemberFile>,
+    ) {
+        val queries = runReadAction { queriesOf(files) }
+        val gson = Gson()
+        val rows =
+            queries.groupBy { it.kind }.flatMap { (_, ofKind) ->
+                val session = LuaLinkSession(project)
+                ofKind.map { timed(session, member, it) }
+            }
+        File(outputDir, "queries.jsonl").appendText(rows.joinToString("") { gson.toJson(it) + "\n" })
+    }
+
+    private fun timed(
+        session: LuaLinkSession,
+        member: String,
+        query: LinkQuery,
+    ): LinkQueryRow {
+        val before = session.linkedSccs.size
+        val startNs = System.nanoTime()
+        runReadAction { query.answer(session) }
+        val ms = (System.nanoTime() - startNs) / 1_000_000.0
+        val largest = session.linkedSccs.drop(before).maxOfOrNull { it.cells.size } ?: 0
+        return LinkQueryRow("session", query.kind, member, query.path, ms, largest)
+    }
+
+    /** Every export by URL, then each declared global and class name sorted, then 20 declarations per file. */
+    private fun queriesOf(files: List<CorpusMemberFile>): List<LinkQuery> {
+        val summaries = files.map { it to LuaSummaries.of(it.file.virtualFile, project) }
+        val globals =
+            summaries
+                .flatMap {
+                    it.second
+                        ?.globals
+                        ?.keys
+                        .orEmpty()
+                }.toSortedSet()
+        val classes =
+            summaries
+                .flatMap {
+                    it.second
+                        ?.classParts
+                        ?.keys
+                        .orEmpty()
+                }.toSortedSet()
+        return files.map { file -> LinkQuery("export", file.path) { it.export(file.file.virtualFile) } } +
+            globals.map { name -> LinkQuery("global", "g:$name") { it.global(name) } } +
+            classes.map { name -> LinkQuery("class", "c:$name") { it.linkedClass(name) } } +
+            summaries.flatMap { (file, summary) -> declarationQueries(file, summary) }
+    }
+
+    private fun declarationQueries(
+        file: CorpusMemberFile,
+        summary: LuaFileSummary?,
+    ): List<LinkQuery> =
+        summary?.declarations?.keys.orEmpty().take(DECLARATIONS_PER_FILE).map { path ->
+            LinkQuery("declaration", "${file.path}#$path") { it.declaration(file.file.virtualFile, path) }
+        }
 
     private fun linkPass(files: List<CorpusMemberFile>): LinkPass {
         val session = LuaLinkSession(project)
@@ -359,6 +442,7 @@ class LuaLinkExportSweepTest : BasePlatformTestCase() {
     private companion object {
         const val OUTPUT_DIR = "build/link-sweep"
         const val ENGINE_DEADLINE_MS = 30_000L
+        const val DECLARATIONS_PER_FILE = 20
     }
 }
 

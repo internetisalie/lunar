@@ -65,6 +65,21 @@ internal class LuaLinkCells(
     }
 
     companion object {
+        /** [cell]'s key (design §3.5 Keys): a GLOBAL by its name's id, a HOLE by its hole text's id. */
+        fun keyOf(
+            cell: LuaLinkCell,
+            names: LuaLinkNames,
+        ): Long {
+            val file = cell.cells.file
+            val index =
+                when (cell.kind) {
+                    LuaLinkCellKind.GLOBAL -> names.id(cell.cells.globalNames[cell.index])
+                    LuaLinkCellKind.HOLE -> file.holeIds(names)[cell.index]
+                    else -> cell.index
+                }
+            return LuaLinkKeys.cell(cell.kind, file.fileId, index)
+        }
+
         fun isHole(term: LuaSymType): Boolean =
             term is LuaSymType.Require ||
                 term is LuaSymType.Global ||
@@ -127,6 +142,7 @@ internal class LuaLinkCellStore(
         name: String,
     ): LuaLinkValue {
         val cells = readable(file) ?: return LuaLinkValue.EMPTY
+        files.recorder?.global(file.fileId, name)
         val index = cells.globalNames.binarySearch(name)
         return if (index < 0) LuaLinkValue.EMPTY else cells.read(LuaLinkCell(cells, LuaLinkCellKind.GLOBAL, index))
     }
@@ -145,7 +161,19 @@ internal class LuaLinkCellStore(
         index: Int,
     ): LuaLinkValue {
         val cells = readable(file) ?: return LuaLinkValue.EMPTY
+        recordCell(file, kind, index)
         return cells.read(LuaLinkCell(cells, kind, index))
+    }
+
+    /** Records a cell read; a HOLE by its hole id, not its entry number (design §3.5 Hole keys). */
+    private fun recordCell(
+        file: LuaLinkFile,
+        kind: LuaLinkCellKind,
+        index: Int,
+    ) {
+        val recorder = files.recorder?.takeIf { it.isOpen } ?: return
+        val key = if (kind == LuaLinkCellKind.HOLE) file.holeIds(recorder.names)[index] else index
+        recorder.cell(kind, file.fileId, key)
     }
 
     private fun readable(file: LuaLinkFile): LuaLinkCells? {

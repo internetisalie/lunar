@@ -2,6 +2,7 @@ package net.internetisalie.lunar.lang.psi.types.link
 
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.roots.ProjectFileIndex
+import com.intellij.openapi.vfs.VirtualFile
 
 /** A hole under a non-empty environment is evaluated again, at most this deep (Gap 2.6). */
 internal const val HOLE_DEPTH = 48
@@ -21,10 +22,13 @@ internal class LuaLinkEval(
     val binder = LuaGenericBinder(this)
     private val aliasStack = HashSet<String>()
     private var holeDepth = 0
-    private val holeMemo = HashMap<LuaHoleKey, LuaLinkValue>()
+    private val holeMemo = HashMap<LuaHoleKey, LuaHoleMemo>()
     private val unboundGeneric = if (readOut) UNKNOWN_GENERIC else LuaLinkValue.EMPTY
 
     val cells: LuaLinkCellStore get() = inputs.cells
+
+    /** Where this evaluation's reads are recorded (design §3.5 Recorded reads); none records nothing. */
+    val recorder: LuaLinkReadRecorder? get() = inputs.files.recorder
 
     /** The value [cell]'s rule gives over the current cells. */
     fun compute(cell: LuaLinkCell): LuaLinkValue {
@@ -74,6 +78,7 @@ internal class LuaLinkEval(
         env: LuaGenericEnv,
     ): LuaLinkValue {
         val terms = file.summary.vars.getOrNull(term.local)
+        recorder?.entry(LuaLinkEntryKind.STRUCT_VAR, file.fileId, term.local)
         if (env.isEmpty() || terms == null || binder.mentionedByValue(file, term).none { env[it] != null }) {
             return cells.variable(file, term.local)
         }
@@ -93,20 +98,25 @@ internal class LuaLinkEval(
 
     /**
      * A re-evaluation under a non-empty env (design §3.3 Cells): once per [key] within one cell's evaluation,
-     * cancellable, and empty past [HOLE_DEPTH] nested re-evaluations; every result is recorded, a cut one included.
+     * cancellable, and empty past [HOLE_DEPTH] nested re-evaluations; every result is recorded, a cut one included,
+     * with the reads made computing it, which a hit replays (design §3.5 Recorded reads).
      */
     private fun reEvaluated(
         key: LuaHoleKey,
         evaluate: () -> LuaLinkValue,
     ): LuaLinkValue {
-        holeMemo[key]?.let { return it }
+        holeMemo[key]?.let { memo ->
+            recorder?.replay(memo.reads)
+            return memo.value
+        }
         if (holeDepth > HOLE_DEPTH) return LuaLinkValue.EMPTY
         ProgressManager.checkCanceled()
-        holeMemo[key] = LuaLinkValue.EMPTY
+        holeMemo[key] = LuaHoleMemo.IN_PROGRESS
+        val mark = recorder?.mark() ?: 0
         holeDepth++
         try {
             val value = evaluate()
-            holeMemo[key] = value
+            holeMemo[key] = LuaHoleMemo(value, recorder?.since(mark) ?: LuaLinkReadRecorder.EMPTY)
             return value
         } finally {
             holeDepth--
@@ -149,12 +159,23 @@ internal class LuaLinkEval(
     fun global(name: String): LuaLinkValue {
         val owners =
             inputs.files.owners("g:$name").mapNotNull { owner ->
+                recordNamed(LuaLinkEntryKind.GLOBAL_DECL, owner, name)
                 cells.summaryOf(owner)?.takeIf { name in it.summary.globals }?.let { owner to it }
             }
         if (owners.isEmpty()) return GLOBAL_EXTERNAL
         val fileIndex = ProjectFileIndex.getInstance(inputs.files.targetProject)
         val chosen = owners.filter { fileIndex.isInContent(it.first) }.ifEmpty { owners }
         return join(chosen.map { cells.global(it.second, name) })
+    }
+
+    /** Records [kind] of [owner] for [name] when a level is open and the owner has an index id. */
+    private fun recordNamed(
+        kind: LuaLinkEntryKind,
+        owner: VirtualFile,
+        name: String,
+    ) {
+        val open = recorder?.takeIf { it.isOpen } ?: return
+        linkFileId(owner)?.let { open.named(kind, it, name) }
     }
 
     /** The join of alternative contributions (design §3.3, Joining contributors). */
@@ -186,10 +207,14 @@ internal class LuaLinkEval(
         env: LuaGenericEnv,
     ): LuaLinkValue {
         val aliasOwners =
-            inputs.files.owners("c:${term.name}").mapNotNull { cells.summaryOf(it) }.filter {
-                term.name in
-                    it.summary.aliases
-            }
+            inputs.files
+                .owners("c:${term.name}")
+                .onEach { recordNamed(LuaLinkEntryKind.ALIAS, it, term.name) }
+                .mapNotNull { cells.summaryOf(it) }
+                .filter {
+                    term.name in
+                        it.summary.aliases
+                }
         if (aliasOwners.isEmpty()) return classValue(file, term, env)
         if (!aliasStack.add(term.name)) return LuaLinkValue.of(LuaLinkAtom.Unknown("alias-cycle"))
         try {
@@ -218,8 +243,19 @@ internal class LuaLinkEval(
         env: LuaGenericEnv,
     ): LuaLinkValue = LuaLinkValue.of(bounded(LuaLinkAtom.Node(ref, env)))
 
-    /** The file of a node; every node comes from a summary this session read. */
-    fun fileOf(ref: LuaNodeRef): LuaLinkFile? = inputs.files.byId(ref.fileId)
+    /** The file of a node; every node comes from a summary this session read. Records the node's STRUCT entry. */
+    fun fileOf(ref: LuaNodeRef): LuaLinkFile? {
+        val kind =
+            if (ref.kind ==
+                NodeKind.FUNCTION
+            ) {
+                LuaLinkEntryKind.STRUCT_FUNCTION
+            } else {
+                LuaLinkEntryKind.STRUCT_TABLE
+            }
+        recorder?.entry(kind, ref.fileId, ref.local)
+        return inputs.files.byId(ref.fileId)
+    }
 
     companion object {
         private val REQUIRE_EXTERNAL = LuaLinkValue.of(LuaLinkAtom.Unknown("require-external"))
@@ -228,6 +264,17 @@ internal class LuaLinkEval(
 
         fun union(values: List<LuaLinkValue>): LuaLinkValue =
             values.fold(LuaLinkValue.EMPTY) { joined, value -> joined.union(value) }
+    }
+}
+
+/** A re-evaluation's recorded value and the reads made computing it (design §3.3 Cells, §3.5 Recorded reads). */
+internal class LuaHoleMemo(
+    val value: LuaLinkValue,
+    val reads: LongArray,
+) {
+    companion object {
+        /** Step 4's in-progress entry: the empty value, with no reads. */
+        val IN_PROGRESS = LuaHoleMemo(LuaLinkValue.EMPTY, LuaLinkReadRecorder.EMPTY)
     }
 }
 

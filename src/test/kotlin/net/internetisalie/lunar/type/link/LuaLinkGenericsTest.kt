@@ -468,4 +468,12 @@ class LuaLinkGenericsTest : BasePlatformTestCase() {
 
         assertEquals("{T0{a={number};b={string};}B[]}", exportOf(h))
     }
+
+    /** TYPE-25-04 Phase 1: an argument that stays empty at the fixpoint leaves the call empty (R5, Pending). */
+    fun testPendingArgumentNeverFilled() {
+        add("wrap.lua", *wrap)
+        val h = add("h.lua", "local t = {}", "return { w = wrap(t.nope) }")
+
+        assertEquals(listOf("{}"), members(h, "w"))
+    }
 }

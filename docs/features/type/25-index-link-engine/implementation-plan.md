@@ -805,8 +805,8 @@ lands first.
   `cell(kind: LuaLinkCellKind, fileId: Int, index: Int): Long` = `kind.ordinal.toLong() shl 59 or
   (fileId.toLong() shl 28) or index.toLong()`, `entry(kind: LuaLinkEntryKind, fileId: Int, index: Int): Long`
   the same with `5 + kind.ordinal`, `kindOf`, `fileOf`, `indexOf` and `isCell` (kind below 5); both builders
-  `require` an index below `1 shl 28`, and the `IllegalArgumentException` is caught by the link or relink that
-  raised it, which drops (INDEX_OVERFLOW). `internal class LuaLinkNames` over a `ConcurrentHashMap<String,
+  `require` an index below `1 shl 28`; in Phase 1 the `IllegalArgumentException` propagates, and from Phase 2 the
+  link or relink that raised it catches it and drops (INDEX_OVERFLOW). `internal class LuaLinkNames` over a `ConcurrentHashMap<String,
   Int>`, a `ConcurrentHashMap<Int, String>` and an `AtomicInteger`, with `fun id(name: String): Int` by
   `computeIfAbsent` and `fun name(id: Int): String`. `internal class LuaLinkKeyOrder(names: LuaLinkNames,
   fileOf: (Int) -> LuaLinkFile?) : Comparator<Long>`, design §3.5 Key order (an unknown file id sorts after every
@@ -877,6 +877,12 @@ lands first.
   Every other `type.link` test must pass unchanged; if one does not, stop and report it, without editing its
   expectation.
 
+  **Phase 1 result: passed.** Commit A is `cd9c9c46`. `type.link` green (97 tests), no existing expectation
+  changed; each new test turned red under its listed mutation, `testSettleSkippedWhenExact` reporting 1 round and
+  `testPendingArgumentNeverFilled` rendering `{T0{}B[]I{?generic}}`. `LuaSettle` also carries the settle's
+  nanoseconds, which `LuaLinkedScc.settleNs` reads. Phase 1 has no drop, so a `LuaLinkKeys` index past 28 bits
+  still raises `IllegalArgumentException` out of the link; catching it as INDEX_OVERFLOW lands in Phase 2.
+
 **Phase 2: the state, the cold path, watches and Gate 1.**
 - `LuaSourceChangeTracker`: `private val total = AtomicLong()`, incremented by `fileChanged`; new `fun
   totalCount(): Long` and `fun counts(): Map<String, Long>` (a copy of `fileCounters`' values).
@@ -885,6 +891,8 @@ lands first.
   the value of each key in `kept`. `LuaLinkCellStore.adopt(cells: Collection<LuaLinkCells>)` makes them readable
   as linked. `LuaLinkSession(project, base: LuaLinkState)` becomes the primary constructor (names from
   `base.names`, base cells adopted); the Phase 1 form builds an empty state around its names.
+- The from-scratch link (the cold path) catches the `LuaLinkKeys` builders' `IllegalArgumentException` and drops
+  with INDEX_OVERFLOW.
 - `LuaLinkShows.kt`: `internal class LuaLinkShows(fileId: Int, summary: LuaFileSummary, names: LuaLinkNames)` with
   `structs: Map<Long, String>` (per STRUCT entry key), `patchKeys: Map<Long, String>` (per PATCH_KEY entry key),
   `declarations: Map<Long, String>` (per DECL entry key, the path's term by `LuaLinkTermText`), `classes: Map<String, String>`, `aliases: Map<String, String>`, `globals: Set<String>` and `definitions:
