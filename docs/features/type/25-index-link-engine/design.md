@@ -94,7 +94,7 @@ All new code is in `net.internetisalie.lunar.lang.psi.types.link`, except the in
 | `LuaLinkKeys`, `LuaLinkKeyOrder`, `LuaLinkNames` | internal object; `Comparator<Long>`; internal class, one per state until a drop | `fun cell(kind: LuaLinkCellKind, fileId: Int, index: Int): Long`; `fun entry(kind: LuaLinkEntryKind, fileId: Int, index: Int): Long`; `fun id(name: String): Int`; `fun name(id: Int): String` (§3.5 Keys) | TYPE-25-04 |
 | `LuaLinkReadRecorder` | internal class, one per link or relink | `fun begin()`; `fun end(): LongArray` (§3.5 Recorded reads) | TYPE-25-04 |
 | `LuaRelinker`, `LuaLinkShows` | internal classes; `LuaLinkShows(fileId: Int, summary: LuaFileSummary, names: LuaLinkNames)` | `fun relink(seeds: LuaRelinkSeeds): LuaRelinkOutcome`; `LuaLinkShows`' `structs`, `patchKeys`, `declarations`, `classes`, `aliases`, `globals` and `definitions` (§3.5) | TYPE-25-04 |
-| `LuaLinkReadOut`, `LuaLinkTermText`, `LuaLinkRanking` | internal objects | `fun of(value: LuaLinkValue): LuaLinkValue` (§3.3 Read-out absorption); `fun of(term: LuaSymType, holeIds: IntArray, entryOf: (LuaSymType) -> Int?): String` (§3.5 Hole keys); `fun of(graph: LuaLinkReadGraph, order: Comparator<Long>): LuaLinkRanks` (§3.5 Ranks) | TYPE-25-04 |
+| `LuaLinkReadOut`, `LuaLinkTermText`, `LuaLinkRanking` | internal objects | `fun of(value: LuaLinkValue): LuaLinkValue` (§3.3 Read-out absorption); `fun of(term: LuaSymType, holeIds: IntArray, entryOf: (LuaSymType) -> Int?): String` (§3.5 Hole keys); `fun of(closure: Collection<Long>, readsOf: (Long) -> LongArray?, order: Comparator<Long>): LuaLinkRanks` (§3.5 Ranks) | TYPE-25-04 |
 | `LuaLinkChanges`, `LuaLinkStateBuilder`, `LuaLinkWatching` | internal classes, one per attempt | `fun seeds(): LuaRelinkSeeds?` (§3.5 steps 2 and 3); `fun build(generation: Long): LuaLinkState`; `fun watch(key: LuaExportKey): LuaLinkWatch` and `fun rewatch(outcome: LuaRelinkOutcome, seeds: LuaRelinkSeeds)` (§3.5 Watches) | TYPE-25-04 |
 | `LuaLinkMeter` | internal object | `@Volatile var sink: ((IntArray) -> Unit)?`, called with an SCC's file ids each time that SCC is linked; `@Volatile var relinkSink: ((LuaRelinkReport) -> Unit)?`, called after each publish that went past §3.5 step 1 | TYPE-25-02, TYPE-25-04 |
 | `LuaLinkService` | project service | `fun export(file: VirtualFile): LuaLinkValue?`; `fun global(name: String): LuaLinkValue?`; `fun linkedClass(name: String): LuaLinkedClass?`; `fun declaration(file: VirtualFile, path: String): LuaLinkValue?`; `fun refresh(): Long` (the published generation); `fun readTracker(keys: Set<LuaExportKey>, generation: Long): ModificationTracker`; `@TestOnly fun linkedFileIds(): IntArray` | TYPE-25-02, TYPE-25-04 |
@@ -388,7 +388,8 @@ in the same session that hits it records what the first did.
   - `Class(n, as)`: `Class(n, as)`, the instance;
   - a table node `t`: the join of the instance `{ Class(n, []) | n ∈ names(t) }` and, one contribution
     each, the calls of every atom of `member(t, "__call")`, with `t` prepended as a
-    `LuaBindArg(value = {t}, literal = null)`;
+    `LuaBindArg(value = {t}, literal = null)`. A recursion stack of `(t, i)` stops `__call` cycles
+    (`t.__call = t`): a call already on the stack is the empty value;
   - any other atom: `Unknown("call-of-<kind>")`.
 
   `names(t)` is `{T.className}` when set; else, when `T.nameFromBase = j ≥ 0`, the class names of the
@@ -638,7 +639,7 @@ reads keep a record's value and reads together. A cell keeps the reads of its la
 file (`LuaLinkFileState`) its `LuaLinkFile`, digest, the `countOf(url)` it saw, owned keys (`keysOf`),
 wants (`LuaLinkWants.of`), its definition renderings (`LuaLinkShows`) and its cells; the read graph
 (each cell's reads and each key's readers, sharded by the key's file id, shard 0 for OWNERS and MODULE);
-the lookups (below); ranks; the watches; the wanted counts and the named and filed maps (step 2); the
+the lookups (below); the watches; the wanted counts and the named and filed maps (step 2); the
 seen stamp (`totalCount()`, `structureCount()`, every URL count it compared, the link inputs); a generation;
 its `LuaLinkNames`; per file its `isInContent`; and per file `exact`, false when the file's SCC did not settle in its last from-scratch
 link. A drop discards every flag; a file is inexact again only if its next link fails to settle too. The
@@ -681,11 +682,14 @@ session filled while an edit landed carries the attempt's stamp, taken before th
 `refresh()` sees that file as changed. Taking every suspect entry again therefore leaves no entry resting on a
 read that changed, whether or not any cell still reads it.
 
-**Ranks.** Tarjan's algorithm over every state cell's cell reads, roots and neighbours in key order (a
-new iterative Tarjan over `Long` keys: `LuaLinkTarjan` is private to `LuaLinkGraph.kt`, works on file ids
-and orders by URL, and stays as it is); a cell's rank is its SCC's position in completion order (readers
-after what they read). Ranks only order evaluation. They are recomputed after a link adds cells and after a
-relink that added a cell or an evaluated cell now reads a cell of equal or higher rank outside its own SCC.
+**Ranks.** Each relink ranks its own closure: Tarjan's algorithm over the closure's cells and the reads between
+them, roots and neighbours in key order (a new iterative Tarjan over `Long` keys: `LuaLinkTarjan` is private
+to `LuaLinkGraph.kt`, works on file ids and orders by URL, and stays as it is); a cell's rank is its SCC's
+position in completion order (readers after what they read). Ranks only order evaluation, and the state holds
+none. The closure is reader-closed, so no cell outside it reads a closure cell. A cycle through a closure cell,
+and a read path between two closure cells, therefore lies wholly inside the closure, and restricting the
+Tarjan to the closure keeps every SCC that touches it and every order between its cells. Ties fall to key
+order inside the closure, so the order stays free of history (DR-13).
 
 **Definition renderings.** `LuaLinkShows` renders a summary's parts as strings (grammar in the
 implementation plan, TYPE-25-04 Phases 1 and 2): each term by structure, with locals by id and each hole as
@@ -746,7 +750,7 @@ term, a patch's root, path and value.
 4. **Relink** (below). Hitting the evaluation cap, crossing `MAX_COMBINATIONS` in `classRef` or R5 during
    re-derivation or settle, a failed settle, an off-edge read, or evaluating a cell of an inexact file drops.
    Kept cells equal a from-scratch link's because the prior state's did, and a drop links from scratch.
-5. **Ranks**, as above.
+5. **Ranks**: nothing to keep; the relink ranked its closure (Ranks, above).
 6. **Watches** (below), then **publish**: `compareAndSet` from the state step 1 read. The loser repeats
    from step 1 on the winner's state, calling `checkCanceled()` first. A cancelled relink publishes
    nothing.
@@ -764,8 +768,8 @@ rethrown.
 1. **Closure.** The transitive reader closure of the seeds over the read graph's cell readers (a reader of a
    seed, a reader of that reader, …), ignoring values. Every closure cell is set to the empty value; the
    values of all other cells are not touched.
-2. **Re-derive.** A priority queue of the closure's cells, ordered by rank (an unranked cell after every
-   ranked one), then key order. Popping `c`: its evaluation count goes up, and above 64 the relink drops
+2. **Re-derive.** A priority queue of the closure's cells, ordered by the closure's ranks (Ranks, above), then
+   key order. Popping `c`: its evaluation count goes up, and above 64 the relink drops
    (EVAL_CAP); compute `c` over the current cells, recording its reads (replacing its old ones in the read
    graph); its value becomes `old ∪ computed`; if that changed, every reader of `c` in the closure is
    enqueued. A reader outside the closure cannot exist: the closure is reader-closed, and a cell outside it

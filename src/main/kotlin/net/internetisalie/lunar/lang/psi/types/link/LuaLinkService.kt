@@ -187,15 +187,6 @@ class LuaLinkService internal constructor(
         return run.session(LuaLinkState.empty(state.names, state.byKey))
     }
 
-    /** The time to rank the published state's cells (design §3.5 Ranks), which Phase 2 computes only on use. */
-    @TestOnly
-    internal fun rankNanos(): Long {
-        val state = published.get()
-        val startNs = System.nanoTime()
-        LuaLinkRanking.of(state.graph, state.keyOrder())
-        return System.nanoTime() - startNs
-    }
-
     /** The read graph's reads of file [fileId]'s cells, by cell key. */
     @TestOnly
     internal fun cellReads(fileId: Int): Map<Long, LongArray> =
@@ -206,6 +197,29 @@ class LuaLinkService internal constructor(
 
     @TestOnly
     internal fun lookups(): LuaLinkLookups = published.get().lookups
+
+    /** The relink's key order over the published state (design §3.5 Key order). */
+    @TestOnly
+    internal fun keyOrder(): Comparator<Long> {
+        val state = published.get()
+        return if (state.byKey) LuaLinkKeyOrder.BY_KEY else LuaLinkKeyOrder(state.names) { state.files[it]?.file }
+    }
+
+    /** The published name table's name of [id] (a GLOBAL or HOLE cell key's index). */
+    @TestOnly
+    internal fun nameOf(id: Int): String = published.get().names.name(id)
+
+    /** The published state's recorded reads over every cell (the relink sweep's memory proxy). */
+    @TestOnly
+    internal fun recordedReads(): Long =
+        published
+            .get()
+            .graph.reads.values
+            .sumOf { shard -> shard.values.sumOf { it.size.toLong() } }
+
+    /** The published name table's size (the relink sweep's memory proxy). */
+    @TestOnly
+    internal fun nameCount(): Int = published.get().names.size()
 
     /** R1's answer for module [name] (its file id, -1 for none), resolved by a query that publishes the lookup. */
     @TestOnly

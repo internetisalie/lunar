@@ -1,8 +1,11 @@
 package net.internetisalie.lunar.corpus
 
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.psi.PsiManager
 import com.intellij.testFramework.fixtures.CodeInsightTestFixture
+import net.internetisalie.lunar.definitions.LuaDefinitionLibraryFetcher
 import net.internetisalie.lunar.lang.psi.LuaFile
 import net.internetisalie.lunar.settings.LuaProjectSettings
 import java.io.File
@@ -60,6 +63,21 @@ internal class CorpusMemberFixture(
         }
     }
 
+    /**
+     * The link sweeps' member (TYPE-25-02, TYPE-25-04): [name] set up, and its selected files copied in, in URL
+     * order.
+     */
+    fun linkSweepFiles(
+        testFixture: CodeInsightTestFixture,
+        name: String,
+    ): List<CorpusMemberFile> {
+        val entry = CorpusManifest.entry(repoRoot, name, CorpusManifest.TYPE_MANIFEST_PATH)
+        setUpMember(entry)
+        return copyRoots(testFixture, entry, SnapshotCostVerdict.selectedFiles(repoRoot, entry)).sortedBy {
+            it.file.virtualFile.url
+        }
+    }
+
     /** `LuaCorpusSweepTest.tearDown`'s order: source path, then libraries, then the target in `finally`. */
     fun restoreMember() {
         try {
@@ -68,6 +86,24 @@ internal class CorpusMemberFixture(
             if (restored && provisioned.isEmpty()) CorpusDefinitionLibraries.refreshRoots(project)
         } finally {
             savedTarget?.let { CorpusTarget.restore(project, it) }
+        }
+    }
+
+    companion object {
+        /**
+         * The link sweeps' fixture over [project]: the corpus and definition-library roots readable until
+         * [disposable] goes, and no definition library enabled.
+         */
+        fun forLinkSweep(
+            project: Project,
+            disposable: Disposable,
+            repoRoot: File,
+        ): CorpusMemberFixture {
+            CorpusDefinitionLibraries.requireSettingsSubscriber(project)
+            VfsRootAccess.allowRootAccess(disposable, File(repoRoot, CorpusManifest.CORPUS_DIR).canonicalPath)
+            VfsRootAccess.allowRootAccess(disposable, LuaDefinitionLibraryFetcher.defaultCacheRoot().toString())
+            LuaProjectSettings.getInstance(project).state.enabledDefinitionLibraries = mutableListOf()
+            return CorpusMemberFixture(project, repoRoot)
         }
     }
 }

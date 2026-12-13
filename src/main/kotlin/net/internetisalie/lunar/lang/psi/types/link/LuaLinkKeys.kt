@@ -81,6 +81,9 @@ internal class LuaLinkNames(
         }
 
     fun name(id: Int): String = checkNotNull(byId[id]) { "TYPE-25 link: no name with id $id" }
+
+    /** How many names have an id (the relink sweep's memory proxy). */
+    fun size(): Int = ids.size
 }
 
 /**

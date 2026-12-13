@@ -164,8 +164,8 @@ internal class LuaLinkWatches(
 
 /**
  * The published link state (design §3.5 State): immutable, replaced whole by `compareAndSet`. It is closed:
- * every want of a state file resolves to state files. [ranks] are a function of [graph] and the key order,
- * computed on first use; [byKey] orders by plain key value, for the fuzzer's second order.
+ * every want of a state file resolves to state files. [byKey] orders by plain key value, for the fuzzer's
+ * second order.
  */
 internal class LuaLinkState(
     val generation: Long,
@@ -177,10 +177,6 @@ internal class LuaLinkState(
     val seen: LuaLinkSeen,
     val byKey: Boolean,
 ) {
-    val ranks: LuaLinkRanks by lazy(LazyThreadSafetyMode.PUBLICATION) { LuaLinkRanking.of(graph, keyOrder()) }
-
-    fun keyOrder(): Comparator<Long> = if (byKey) LuaLinkKeyOrder.BY_KEY else LuaLinkKeyOrder(names) { files[it]?.file }
-
     /** Whether a drop would change nothing a reader can see: no file, and no watch with reads. */
     fun isBlank(): Boolean = files.isEmpty() && watches.all().values.none { it.reads != null }
 

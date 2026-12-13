@@ -19,10 +19,16 @@ internal class LuaCallArgs(
     }
 }
 
-/** R4, call (design §3.3), with R5's binding through [LuaGenericBinder]. */
+/**
+ * R4, call (design §3.3), with R5's binding through [LuaGenericBinder]. A recursion stack of `(table atom, slot)`
+ * stops `__call` cycles as R3's stops inheritance cycles: a callable-table call already on the stack is the empty
+ * value, and leaves the stack when it returns.
+ */
 internal class LuaLinkCalls(
     private val eval: LuaLinkEval,
 ) {
+    private val tableStack = HashSet<String>()
+
     fun call(
         atom: LuaLinkAtom,
         slot: Int,
@@ -89,6 +95,20 @@ internal class LuaLinkCalls(
     }
 
     private fun callTable(
+        atom: LuaLinkAtom.Node,
+        slot: Int,
+        args: LuaCallArgs,
+    ): LuaLinkValue {
+        val guard = "${atom.key}\u0000$slot"
+        if (!tableStack.add(guard)) return LuaLinkValue.EMPTY
+        try {
+            return callTableUnguarded(atom, slot, args)
+        } finally {
+            tableStack -= guard
+        }
+    }
+
+    private fun callTableUnguarded(
         atom: LuaLinkAtom.Node,
         slot: Int,
         args: LuaCallArgs,

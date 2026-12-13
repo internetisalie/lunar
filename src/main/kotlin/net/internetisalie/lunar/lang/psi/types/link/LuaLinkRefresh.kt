@@ -83,7 +83,7 @@ internal class LuaLinkRefresh(
         val bumped = LuaLinkWatching.rewatch(scope, outcome, seeds) || changes.bumped
         val state = builder.build(base.generation + if (bumped) 1 else 0)
         val kind = if (seeds.changedFiles == 0 && seeds.seeds.isEmpty()) LuaRelinkKind.NONE else LuaRelinkKind.RELINKED
-        return LuaRefreshed(state, LuaRelinkReport(kind, outcome.evaluated, outcome.closure, null))
+        return LuaRefreshed(state, LuaRelinkReport(kind, outcome.evaluated, outcome.closure, null, outcome.ranks))
     }
 
     /** Step 4 over the state being built: its files, lookups and cells; the relink's new lookups are added to it. */
@@ -91,7 +91,7 @@ internal class LuaLinkRefresh(
         builder: LuaLinkStateBuilder,
         seeds: LuaRelinkSeeds,
     ): LuaRelinkOutcome {
-        if (seeds.seeds.isEmpty()) return LuaRelinkOutcome(0, NO_KEYS, NO_KEYS, null)
+        if (seeds.seeds.isEmpty()) return LuaRelinkOutcome(0, NO_KEYS, NO_KEYS, null, emptyMap())
         val mid = builder.build(base.generation)
         val files = LuaLinkFiles(run.project, LuaLinkReadRecorder(base.names), mid)
         val cells = LuaLinkCellStore(files).also { store -> store.adopt(mid.files.values.map { it.cells }) }

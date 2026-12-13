@@ -6,10 +6,8 @@ import com.intellij.openapi.progress.EmptyProgressIndicator
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.util.Computable
-import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.concurrency.AppExecutorUtil
-import net.internetisalie.lunar.definitions.LuaDefinitionLibraryFetcher
 import net.internetisalie.lunar.lang.psi.LuaFile
 import net.internetisalie.lunar.lang.psi.types.LuaGraphType
 import net.internetisalie.lunar.lang.psi.types.LuaTypesSnapshot
@@ -21,7 +19,6 @@ import net.internetisalie.lunar.lang.psi.types.link.LuaLinkSession
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkValue
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkedScc
 import net.internetisalie.lunar.lang.psi.types.link.LuaSummaries
-import net.internetisalie.lunar.settings.LuaProjectSettings
 import org.junit.FixMethodOrder
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -115,11 +112,7 @@ class LuaLinkExportSweepTest : BasePlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
-        CorpusDefinitionLibraries.requireSettingsSubscriber(project)
-        VfsRootAccess.allowRootAccess(testRootDisposable, File(repoRoot, CorpusManifest.CORPUS_DIR).canonicalPath)
-        VfsRootAccess.allowRootAccess(testRootDisposable, LuaDefinitionLibraryFetcher.defaultCacheRoot().toString())
-        LuaProjectSettings.getInstance(project).state.enabledDefinitionLibraries = mutableListOf()
-        memberFixture = CorpusMemberFixture(project, repoRoot)
+        memberFixture = CorpusMemberFixture.forLinkSweep(project, testRootDisposable, repoRoot)
     }
 
     override fun tearDown() {
@@ -268,13 +261,7 @@ class LuaLinkExportSweepTest : BasePlatformTestCase() {
     }
 
     private fun sweepMember(name: String) {
-        val entry = CorpusManifest.entry(repoRoot, name, CorpusManifest.TYPE_MANIFEST_PATH)
-        val fixture = requireNotNull(memberFixture)
-        fixture.setUpMember(entry)
-        val files =
-            fixture.copyRoots(myFixture, entry, SnapshotCostVerdict.selectedFiles(repoRoot, entry)).sortedBy {
-                it.file.virtualFile.url
-            }
+        val files = requireNotNull(memberFixture).linkSweepFiles(myFixture, name)
         val run = MemberRun(name, files, files.associate { it.path to engineKinds(it.file) })
         runReadAction { files.forEach { LuaSummaries.of(it.file.virtualFile, project) } }
         val forward = linkPass(files)
@@ -335,9 +322,7 @@ class LuaLinkExportSweepTest : BasePlatformTestCase() {
         val rows =
             queries.groupBy { it.kind }.flatMap { (kind, ofKind) ->
                 val service = LuaLinkService(project)
-                ofKind.map { timedService(service, member, it) }.also {
-                    println("[link-sweep:$member] service $kind rankMs=${service.rankNanos() / 1_000_000.0}")
-                }
+                ofKind.map { timedService(service, member, it) }
             }
         File(outputDir, "queries.jsonl").appendText(rows.joinToString("") { gson.toJson(it) + "\n" })
     }

@@ -9,17 +9,18 @@ internal class LuaRelinkPolicy(
     val settle: Boolean,
 )
 
-/** A relink's evaluations, its closure, the closure cells whose value moved, and the drop's cause, if any. */
+/** A relink's evaluations, its closure, the closure cells whose value moved, the drop's cause, if any, and its ranks. */
 internal class LuaRelinkOutcome(
     val evaluated: Int,
     val closure: LongArray,
     val changed: LongArray,
     val drop: LuaDropCause?,
+    val ranks: Map<Long, Int>,
 )
 
 /**
  * Design §3.5 The relink (DR-14's rule): the reader closure of the seeds restarts from empty and is re-derived
- * by a union fixpoint in (rank, key order), then settled. [inputs] reads the state being built: its files, its
+ * by a union fixpoint in (rank, key order), then settled; the ranks are the closure's own (§3.5 Ranks). [inputs] reads the state being built: its files, its
  * lookups and every file's cells; the closure's files are written through [builder]'s writable copies. Every
  * evaluation records its reads into [builder]'s read graph.
  */
@@ -29,11 +30,11 @@ internal class LuaRelinker(
     private val policy: LuaRelinkPolicy,
 ) {
     private val names = builder.base.names
-    private val ranks = builder.base.ranks.rank
+    private var ranks: Map<Long, Int> = emptyMap()
     private val eval = LuaLinkEval(inputs, readOut = false)
     private val recorder = checkNotNull(inputs.files.recorder) { "TYPE-25 link: a relink records its reads" }
     private val order: Comparator<Long> =
-        compareBy<Long> { ranks[it] ?: Int.MAX_VALUE }.then(policy.order)
+        compareBy<Long> { rankOf(it) }.then(policy.order)
     private val cells = HashMap<Long, LuaLinkCell>()
     private val closureReaders = HashMap<Long, MutableSet<Long>>()
     private val evals = HashMap<Long, Int>()
@@ -41,13 +42,14 @@ internal class LuaRelinker(
 
     fun relink(seeds: LuaRelinkSeeds): LuaRelinkOutcome {
         val closure = closureOf(seeds.seeds)
+        ranks = LuaLinkRanking.of(closure, builder::readsOf, policy.order).rank
         resolve(closure)
         val before = closure.associateWith { baseValue(it) }
         cells.values.forEach { it.cells.write(it, LuaLinkValue.EMPTY) }
         closure.forEach { key -> indexReads(key, builder.readsOf(key), add = true) }
         val drop = rederive(closure) ?: settle(closure) ?: capsHit()
         val changed = closure.filter { key -> cells[key]?.let { it.cells.read(it) } != before[key] }
-        return LuaRelinkOutcome(evaluated, closure.sorted().toLongArray(), changed.sorted().toLongArray(), drop)
+        return LuaRelinkOutcome(evaluated, closure.sorted().toLongArray(), changed.sorted().toLongArray(), drop, ranks)
     }
 
     /** Step 1: the transitive reader closure of [seeds] over cell readers, ignoring values. */
@@ -151,6 +153,8 @@ internal class LuaRelinker(
         builder.putReads(key, reads)
         return value
     }
+
+    private fun rankOf(key: Long): Int = ranks[key] ?: Int.MAX_VALUE
 
     /** Adds or removes [key] as a reader of each closure cell in [reads]. */
     private fun indexReads(

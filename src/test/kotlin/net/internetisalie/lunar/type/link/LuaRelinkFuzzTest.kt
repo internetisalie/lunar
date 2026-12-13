@@ -15,15 +15,7 @@ import net.internetisalie.lunar.lang.indexing.LuaSummaryIndex
 import net.internetisalie.lunar.lang.psi.LuaFile
 import net.internetisalie.lunar.lang.psi.types.link.LuaExportKey
 import net.internetisalie.lunar.lang.psi.types.link.LuaFileSummary
-import net.internetisalie.lunar.lang.psi.types.link.LuaLinkCellKind
-import net.internetisalie.lunar.lang.psi.types.link.LuaLinkKeys
-import net.internetisalie.lunar.lang.psi.types.link.LuaLinkReader
-import net.internetisalie.lunar.lang.psi.types.link.LuaLinkRendering
 import net.internetisalie.lunar.lang.psi.types.link.LuaLinkService
-import net.internetisalie.lunar.lang.psi.types.link.LuaLinkSession
-import net.internetisalie.lunar.lang.psi.types.link.LuaLinkValue
-import net.internetisalie.lunar.lang.psi.types.link.LuaLinkWatching
-import net.internetisalie.lunar.lang.psi.types.link.LuaLinkedClass
 import net.internetisalie.lunar.lang.psi.types.link.LuaRelinkKind
 import net.internetisalie.lunar.lang.psi.types.link.LuaRelinkReport
 import net.internetisalie.lunar.lang.psi.types.link.LuaSummaries
@@ -250,7 +242,7 @@ class LuaRelinkFuzzTest : LuaRelinkTestCase() {
     private fun runFiles(tree: LuaFuzzTree): LuaFuzzRun {
         val beforeKeys = timed("keys") { keysOf(tree.queried()) }
         val afterKeys = timed("keys") { afterKeysOf(tree) }
-        val keys = queryOrder(beforeKeys + afterKeys)
+        val keys = LuaRelinkChecks.queryOrder(beforeKeys + afterKeys)
         val orders = ORDERS.map { (name, byKey) -> LuaFuzzOrder(name, LuaLinkService(project, byKey, SETTLE)) }
         orders.forEach { order ->
             guarded(order) { order.generation = timed("query") { queried(order.service, keys) } }
@@ -365,67 +357,14 @@ class LuaRelinkFuzzTest : LuaRelinkTestCase() {
                 .orEmpty()
                 .map { LuaExportKey.Declaration(id, it) }
 
-    /** Exports in URL order, then globals and classes by name, then declarations in URL and path order. */
-    private fun queryOrder(keys: List<LuaExportKey>): List<LuaExportKey> =
-        keys.distinct().sortedWith(
-            compareBy({ rankOf(it) }, {
-                (it as? LuaExportKey.Global)?.name
-                    ?: (it as? LuaExportKey.Class)?.name
-                    ?: ""
-            }),
-        )
-
-    private fun rankOf(key: LuaExportKey): Int =
-        when (key) {
-            is LuaExportKey.Module -> 0
-            is LuaExportKey.Global -> 1
-            is LuaExportKey.Class -> 2
-            is LuaExportKey.Declaration -> 3
-        }
-
     /** Every key asked of [target]; then the generation `refresh()` returns, the one before the edit. */
     private fun queried(
         target: LuaLinkService,
         keys: List<LuaExportKey>,
     ): Long =
         runReadAction {
-            keys.forEach { ask(target, it) }
+            keys.forEach { LuaRelinkChecks.ask(target, it) }
             target.refresh()
-        }
-
-    private fun ask(
-        target: LuaLinkService,
-        key: LuaExportKey,
-    ): Any? =
-        when (key) {
-            is LuaExportKey.Module -> fileById(key.fileId)?.let { target.export(it) }
-            is LuaExportKey.Global -> target.global(key.name)
-            is LuaExportKey.Class -> target.linkedClass(key.name)
-            is LuaExportKey.Declaration -> fileById(key.fileId)?.let { target.declaration(it, key.path) }
-        }
-
-    private fun freshAnswer(
-        fresh: LuaLinkSession,
-        key: LuaExportKey,
-    ): Any? =
-        when (key) {
-            is LuaExportKey.Module -> fileById(key.fileId)?.let { fresh.export(it) }
-            is LuaExportKey.Global -> fresh.global(key.name)
-            is LuaExportKey.Class -> fresh.linkedClass(key.name)
-            is LuaExportKey.Declaration -> fileById(key.fileId)?.let { fresh.declaration(it, key.path) }
-        }
-
-    private fun answerText(
-        answer: Any?,
-        reader: LuaLinkReader,
-    ): String =
-        when (answer) {
-            is LuaLinkValue -> LuaLinkRendering.render(answer, reader)
-            is LuaLinkedClass ->
-                answer.members.entries.joinToString(
-                    "",
-                ) { (name, value) -> "$name=${LuaLinkRendering.render(value, reader)};" }
-            else -> "null"
         }
 
     /** `refreshNow()` (commit, index, `refresh()`) on [target]; the report it published, if any. */
@@ -460,74 +399,13 @@ class LuaRelinkFuzzTest : LuaRelinkTestCase() {
         val rebuilt = order.report?.outcome == LuaRelinkKind.REBUILT
         guarded(order) {
             service = order.service
-            val fresh = timed("scratch") { scratch() }
-            if (!rebuilt) timed("cells") { cellMismatches(fresh, counts, details) }
-            if (!rebuilt) staleWatches(order, fresh, counts)
-            answerMismatches(fresh, counts)
+            val checks = LuaRelinkChecks(order.service)
+            val fresh = timed("scratch") { checks.scratch() }
+            if (!rebuilt) timed("cells") { checks.cellMismatches(fresh, counts, details) }
+            if (!rebuilt) counts.stale += timed("stale") { checks.staleWatches(fresh, order.generation) }
+            counts.answer += timed("answers") { checks.answerMismatches(fresh) }
         }
         return LuaFuzzResult(counts, order.report, order.crash, details.toString())
-    }
-
-    /** Raw, export and sound mismatches of the service's cells against [fresh]'s (DR-08). */
-    private fun cellMismatches(
-        fresh: LuaLinkSession,
-        counts: LuaFuzzCounts,
-        details: StringBuilder,
-    ) {
-        val live = service.cellValues()
-        val scratch = runReadAction { fresh.cellValuesByKey() }
-        (live.keys + scratch.keys).sorted().forEach { key ->
-            val got = live[key]
-            val want = scratch[key]
-            if (got?.key() == want?.key()) return@forEach
-            counts.raw++
-            if (LuaLinkKeys.kindOf(key) == LuaLinkCellKind.EXPORT.ordinal) counts.export++
-            if (atomKeys(got) != atomKeys(want)) counts.sound++
-            details.append("    ${cellName(key)} scratch=${want?.key()} relink=${got?.key()}\n")
-        }
-    }
-
-    private fun atomKeys(value: LuaLinkValue?): Set<String> =
-        value
-            ?.atoms
-            ?.map { it.key }
-            ?.toSet()
-            .orEmpty()
-
-    private fun cellName(key: Long): String {
-        val file = fileById(LuaLinkKeys.fileOf(key))?.name ?: LuaLinkKeys.fileOf(key).toString()
-        val kind =
-            LuaLinkCellKind.entries.getOrNull(LuaLinkKeys.kindOf(key))?.name ?: LuaLinkKeys.kindOf(key).toString()
-        return "$file:$kind:${LuaLinkKeys.indexOf(key)}"
-    }
-
-    /** Every watch neither bumped past the generation before the edit nor cleared holds `freshDigest`'s digest. */
-    private fun staleWatches(
-        order: LuaFuzzOrder,
-        fresh: LuaLinkSession,
-        counts: LuaFuzzCounts,
-    ) {
-        timed("stale") {
-            val digests = LuaLinkWatching(fresh, fresh.recorder, 0L)
-            service.watches().forEach { (key, watch) ->
-                if (watch.bumpedAt > order.generation || watch.reads == null) return@forEach
-                if (!watch.digest.contentEquals(runReadAction { digests.watch(key).digest })) counts.stale++
-            }
-        }
-    }
-
-    /** Every watched key's live answer renders as [fresh]'s. */
-    private fun answerMismatches(
-        fresh: LuaLinkSession,
-        counts: LuaFuzzCounts,
-    ) {
-        timed("answers") {
-            queryOrder(service.watches().keys.toList()).forEach { key ->
-                val expected = runReadAction { answerText(freshAnswer(fresh, key), fresh.reader) }
-                val live = runReadAction { answerText(ask(service, key), service.publishedReader()) }
-                if (live != expected) counts.answer++
-            }
-        }
     }
 
     /** The edge cases this case's edit reached, beyond its shape. */

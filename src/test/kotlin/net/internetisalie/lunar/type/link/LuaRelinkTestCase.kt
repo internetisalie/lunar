@@ -5,7 +5,6 @@ import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiFile
 import com.intellij.psi.search.GlobalSearchScope
@@ -126,15 +125,10 @@ abstract class LuaRelinkTestCase : BasePlatformTestCase() {
         name: String,
     ): String = rendering(runReadAction { service.publishedReader().member(requireNotNull(value), name) })
 
-    protected fun fileById(fileId: Int): VirtualFile? = VirtualFileManager.getInstance().findFileById(fileId)
+    protected fun fileById(fileId: Int): VirtualFile? = LuaRelinkChecks.fileById(fileId)
 
     /** A from-scratch session sharing the service's names, with every state file linked. */
-    internal fun scratch(): LuaLinkSession =
-        runReadAction {
-            service.freshSession().also { fresh ->
-                service.linkedFileIds().forEach { id -> fileById(id)?.let { fresh.ensureLinked(it) } }
-            }
-        }
+    internal fun scratch(): LuaLinkSession = LuaRelinkChecks(service).scratch()
 
     /** Each of [files]' live export rendering, then every state cell, equal to a from-scratch session's. */
     protected fun assertMatchesScratch(vararg files: VirtualFile) {

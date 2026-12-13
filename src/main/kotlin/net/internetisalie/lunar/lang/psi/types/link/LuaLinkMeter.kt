@@ -17,10 +17,14 @@ internal object LuaLinkMeter {
 /** What a refresh past the fast path did: nothing to relink, a relink, or a drop. */
 internal enum class LuaRelinkKind { NONE, RELINKED, REBUILT }
 
-/** One refresh's outcome, the cells it evaluated, its closure's keys, and the drop's cause when it dropped. */
+/**
+ * One refresh's outcome, the cells it evaluated, its closure's keys, the drop's cause when it dropped, and each
+ * closure cell's rank (design §3.5 Ranks), empty with no relink.
+ */
 internal class LuaRelinkReport(
     val outcome: LuaRelinkKind,
     val evaluated: Int,
     val closure: LongArray,
     val drop: LuaDropCause?,
+    val ranks: Map<Long, Int> = emptyMap(),
 )

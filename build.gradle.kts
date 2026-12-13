@@ -478,6 +478,17 @@ tasks {
             val linkSweepDir = layout.buildDirectory.dir("link-sweep").get().asFile
             doFirst { linkSweepDir.deleteRecursively() }
         }
+        // TYPE-25-04 Phase 5: the relink sweep over the type corpus. Its own opt-in (BUG-418):
+        // `./gradlew test -PwithRelinkSweep [-PnoSettle] --tests '*RelinkSweep*'`.
+        if (!project.hasProperty("withRelinkSweep")) {
+            filter {
+                excludeTestsMatching("*RelinkSweep*")
+                isFailOnNoMatchingTests = false
+            }
+        } else {
+            val relinkSweepDir = layout.buildDirectory.dir("relink-sweep").get().asFile
+            doFirst { relinkSweepDir.deleteRecursively() }
+        }
         // TYPE-25-04 Gate 1: the cold path's timing gate over the link sweep's query rows. Opt-in:
         // `./gradlew test -PcoldGateDir=<dir> --tests '*ColdGate*'`, <dir> holding session/run*.jsonl and service/run*.jsonl.
         if (!project.hasProperty("coldGateDir")) {

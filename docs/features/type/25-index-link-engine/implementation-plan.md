@@ -1365,6 +1365,40 @@ lands first.
   cached-read p99 under 2 ms; the maximum is reported. **Fail:** stop before TYPE-25-05; the failing edits' rows
   go to the supervisor with design §3.5.
 
+  **Phase 5 result: both gates pass, and the settle stays with `testSettleFalsifier`.**
+  `LuaRelinkSweepTest` (edits in `RelinkSweepEdits.kt`, rows in `RelinkSweepRows.kt`) shares the fuzzer's
+  comparisons (`LuaRelinkChecks`) and the link sweep's member fixture. It reads source patterns the way a live
+  IDE's read-lock caller does: prewarmed, through `RockspecSourcePathProvider`'s read-lock path. In unit-test
+  mode those patterns are otherwise rediscovered synchronously after every PSI change, which costs 18 to 21 ms
+  in each timed stamp. Each run covers 35 members and 3560 edits (1270 export, 598 swap, 1692 sweep), 1656 of
+  them digest-changed and 1205 timed.
+
+  | Run | Mismatches | REBUILT | Relink p99 (all members) | differ | gitsigns | Cached p99 |
+  |---|---|---|---|---|---|---|
+  | settled 1 | 0 | 0 of 3560 | 9.1 ms | 19.0 ms | 8.8 ms | 0.06 ms |
+  | settled 2 | 0 | 0 of 3560 | 10.2 ms | 13.8 ms | 12.8 ms | 0.05 ms |
+
+  - **Correctness:** passed in both runs. Every member had 0 raw, export, answer, stale-watch and revert
+    mismatches, and the gitsigns named case had 0 raw. The fuzzer's 9853-seed default and structure runs stay
+    at 0 mismatches in both orders.
+  - **Timing:** passed in both runs. The maximum was 19.0 ms and 25.3 ms; 0 and 1 of 1205 timed edits took over
+    25 ms.
+  - **Two defects were fixed on the way.** Each has a test that was red first or goes red under its mutant:
+    - **`__call` recursion.** A self-callable table (`t.__call = t`, prism `engine/core/object.lua` under the
+      swap edit) recursed without bound in R4, from scratch as well. R4 now keeps a recursion stack, as R3
+      does (`testSelfCallTerminates`).
+    - **Whole-graph ranks.** Every published state ranked the whole read graph, 26 ms of each differ relink.
+      Carrying a state's ranks forward still left an 18 to 39 ms re-rank whenever design §3.5 Ranks' recompute
+      condition held, on 225 of 3560 edits, so pooled p99 stayed at 28.2 and 35.8 ms. A relink now ranks its
+      own closure (design §3.5 Ranks), and the state holds no ranks. `LuaRelinkRanksTest` checks that the
+      relink's ranks equal the closure-local Tarjan and that a cycle through the closure is one SCC.
+  - **Settle decision: kept.** Two `-PnoSettle` runs on the carried-ranks code had 150 mismatches, all in differ,
+    on `lua/differ/merge/files.lua`'s `VAR:6` and `HOLE:10199`: the bare `T[]` of `vim.tbl_filter`'s result was
+    lost. `testSettleFalsifier` is that case reduced, by a greedy pass over the member and its `neovim` definition
+    library and then over parseable lines, to six small files. It goes red with the service unsettled and with
+    the SCC link's settle alone off (design §3.3 Settling an SCC). With only the relink's step 3 off it stays
+    green, so step 3 has no falsifier of its own.
+
 **Exit.** `tooling/gce-builder/gce-builder.sh run test` green with every test above and every existing
 `type.link` test passing, Phase 0's listed expectations changed; `ktlintCheck` green; Gate 0 and Gate 1 passed;
 two `-PwithLinkSweep` runs passing their gates; the fuzzer gate passed; two `-PwithRelinkSweep` runs passing both

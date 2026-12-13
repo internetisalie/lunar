@@ -1,26 +1,22 @@
 package net.internetisalie.lunar.lang.psi.types.link
 
 /**
- * Design §3.5 Ranks: an iterative Tarjan over every state cell's cell reads, roots and neighbours in key
- * order; a cell's rank is its SCC's position in completion order, so a reader ranks after what it reads.
+ * Design §3.5 Ranks: an iterative Tarjan over a relink's closure cells and the reads between them, roots and
+ * neighbours in key order; a cell's rank is its SCC's position in completion order, so a reader ranks after
+ * what it reads.
  */
 internal object LuaLinkRanking {
     fun of(
-        graph: LuaLinkReadGraph,
+        closure: Collection<Long>,
+        readsOf: (Long) -> LongArray?,
         order: Comparator<Long>,
     ): LuaLinkRanks {
-        val cells = cellsOf(graph).sortedWith(order)
+        val cells = closure.sortedWith(order)
         val position = indexed(cells) { it }
-        val edges = Array(cells.size) { i -> neighbours(graph.readsOf(cells[i]), position) }
+        val edges = Array(cells.size) { i -> neighbours(readsOf(cells[i]), position) }
         val sccOf = LuaIntTarjan(edges).sccOf()
         return LuaLinkRanks(indexed(cells) { sccOf[it] })
     }
-
-    private fun cellsOf(graph: LuaLinkReadGraph): List<Long> =
-        graph.reads.values
-            .flatMap {
-                it.keys
-            }.filter { LuaLinkKeys.isCell(it) }
 
     /** Each of [cells] mapped to [valueAt] of its position. */
     private fun indexed(
@@ -32,7 +28,7 @@ internal object LuaLinkRanking {
         return map
     }
 
-    /** The positions of the state cells [reads] names, ascending, so in key order. */
+    /** The positions of the closure cells [reads] names, ascending, so in key order. */
     private fun neighbours(
         reads: LongArray?,
         position: Map<Long, Int>,

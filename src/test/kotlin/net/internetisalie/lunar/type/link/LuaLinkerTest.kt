@@ -235,6 +235,22 @@ class LuaLinkerTest : BasePlatformTestCase() {
         }
     }
 
+    /** A table whose `__call` is itself (prism's `Object:adopt` under the relink sweep's swap edit) terminates. */
+    fun testSelfCallTerminates() {
+        val self =
+            add(
+                "selfcall.lua",
+                lua(
+                    "local t = {}",
+                    "t.__call = t",
+                    "local r = t()",
+                    "return { r = r }",
+                ),
+            )
+
+        inSession { session -> assertEquals("{T0{r={};}B[]}", session.exportOf(self)) }
+    }
+
     fun testAliasCycle() {
         val al =
             add(

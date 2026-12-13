@@ -27,6 +27,101 @@ import net.internetisalie.lunar.settings.LuaProjectSettings
 class LuaRelinkTest : LuaRelinkTestCase() {
     private val wrap = arrayOf("---@generic T", "---@param x T", "---@return T[]", "function wrap(x) return { x } end")
 
+    /**
+     * The settle's falsifier (implementation plan, Phase 3 and Phase 5 result): relink sweep `-PnoSettle` runs
+     * lost the bare `T[]` from `vim.tbl_filter`'s result in differ's `merge/files.lua` after an export edit to
+     * `git/init.lua`, which a fresh link keeps beside its instance. This is that case reduced. It goes red with
+     * the SCC link's settle off (design §3.3 Settling an SCC), alone or with the relink's step 3; the relink's
+     * step 3 off alone keeps it green.
+     */
+    fun testSettleFalsifier() {
+        val git = add("differ/git/init.lua", *settleGit)
+        val files =
+            listOf(
+                git,
+                add(
+                    "differ/git/rev.lua",
+                    "local M = {}",
+                    "function M.parse_unmerged(out)",
+                    "    return M",
+                    "end",
+                    "return M",
+                ),
+                add(
+                    "differ/merge/files.lua",
+                    "local conflicted = require('differ.git').conflicted(s.root)",
+                    "local others = vim.tbl_filter(function(p) end, conflicted)",
+                ),
+                add(
+                    "differ/merge/init.lua",
+                    "local merge_files = require('differ.merge.files')",
+                    "vim.o.timeoutlen = math.max(saved_timeoutlen, 1000)",
+                ),
+                add(
+                    "vim/_core/shared.lua",
+                    "---@generic T",
+                    "---@param t table<any, T>",
+                    "---@return T[]",
+                    "function vim.tbl_filter(fn, t)",
+                    "end",
+                ),
+                add(
+                    "vim/glob.lua",
+                    "local re = vim.re",
+                    "--- @type table<any,any>",
+                    "local seg_grammar = { 's' }",
+                    "seg_grammar.s = seg_grammar.s * t.e",
+                ),
+            )
+        queryEveryExportAndGlobal(files)
+
+        refreshEdit(git, lua(*settleGit.dropLast(1).toTypedArray(), "M.__t23 = 0", "return M"))
+
+        assertEquals(LuaRelinkKind.RELINKED, lastReport().outcome)
+        assertMatchesScratch(*files.toTypedArray())
+    }
+
+    private val settleGit =
+        arrayOf(
+            "local rev = require('differ.git.rev')",
+            "local M = {}",
+            "function M.notify_conflicts(root, paths, rerouted)",
+            "    if #paths == 0 then",
+            "    end",
+            "end",
+            "function M.conflicted(root)",
+            "    return out and rev.parse_unmerged(out) or {}",
+            "end",
+            "local function footer_label(args, reads)",
+            "    return (status:gsub('# branch', function(key)",
+            "        if key ~= 'oid' then",
+            "        end",
+            "    end))",
+            "end",
+            "panel = Panel.new({",
+            "    on_select = function(entry)",
+            "        if panel and panel:is_alive() then",
+            "        end",
+            "    end,",
+            "}):open()",
+            "return M",
+        )
+
+    private fun queryEveryExportAndGlobal(files: List<VirtualFile>) {
+        runReadAction {
+            files.forEach { service.export(it) }
+            files
+                .flatMap {
+                    LuaSummaries
+                        .of(it, project)
+                        ?.globals
+                        ?.keys
+                        .orEmpty()
+                }.toSortedSet()
+                .forEach { service.global(it) }
+        }
+    }
+
     fun testCycleClosingRead() {
         val x = add("x.lua", "local p = 1", "local q = p", "return { p = p, q = q }")
         exportOf(x)
