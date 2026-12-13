@@ -402,18 +402,31 @@ open as the project. Its facts are in that repo's `docs/ui.md` (Debugger) and `i
 debugger is driven from the GUI's Debugger dialog (local simulations only), or from Go through
 `LocalRunner.ConnectDebugger(addr, bots)`. Check:
 
-1. The first stop arrives at the first line run, and its source opens. Built-in bots send paths relative
+1. Connect order: pressing *Connect* in go-screeps before the IDE listens shows "Waiting for the IDE at
+   …" and redials every second; starting the attach configuration then connects.
+2. The first stop arrives at the first line run, and its source opens. Built-in bots send paths relative
    to the go-screeps repo (`bots/starter/main.lua`, `bots/shared/hive.lua`); folder bots send absolute
-   paths.
-2. A line breakpoint in `bots/starter/main.lua`, or a file it requires, is hit, including one set while
+   paths. Check one breakpoint of each kind: a folder bot, `bots/starter/…`, and `bots/shared/hive.lua`.
+3. A line breakpoint in `bots/starter/main.lua`, or a file it requires, is hit, including one set while
    running ([[BUG-454]]).
-3. Step over, into and out land on the right lines ([[BUG-463]]).
-4. Stack frames and locals stay responsive on `Game` and `Memory` ([[BUG-450]]).
-5. Watches and Evaluate, including *Add to Watches* ([[BUG-447]]).
-6. Debugging every bot gives one thread per bot, all-stop: when one stops, the others stop at their next
-   line.
-7. Resume lets the tick finish; a disconnect from either side resumes the bots, and go-screeps redials
-   (Phase 5).
+4. Step over, into and out land on the right lines ([[BUG-463]]), across a `require`d module and over
+   Go-backed calls such as `creep:moveTo`.
+5. Stack frames and locals stay responsive on `Game` and `Memory` ([[BUG-450]]).
+6. Watches and Evaluate, including *Add to Watches* ([[BUG-447]]), on `Game.time` and `Memory` fields.
+   A runaway evaluation (`while true do end`) hits go-screeps' console cap and the session survives.
+7. Debugging every bot gives one thread per bot, all-stop: when one stops, the others stop at their next
+   line, and the bot cards read "stopped file:line" and "waiting".
+8. Thread selection, with two bots stopped: selecting the other bot's thread shows that bot's own stack
+   and locals; a watch or Evaluate runs in the selected bot; and step and resume from a non-current
+   thread act as the debugger documents (that bot only, or all), not on the wrong bot.
+9. While stopped, the tick holds and the map still draws; console, reload, script change, add/remove bot
+   and save are refused, not hung. After a 30 s or longer stop, resuming does not charge that time to the
+   bot's CPU or kill it on timeout.
+10. Resume lets the tick finish; a disconnect from either side resumes the bots, and go-screeps redials
+    (Phase 5). Reconnecting works. Killing the IDE while a bot is stopped: record whether the bot resumes
+    or stays held while it redials (go-screeps does not document it).
+11. A bot's own debug button attaches only that bot, and its `Memory` survives the reload into debug mode
+    and back out.
 
 Findings about go-screeps go to its maintainers; findings about Lunar are filed here as BUG reports.
 
