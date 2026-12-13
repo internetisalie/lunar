@@ -1254,6 +1254,82 @@ lands first.
   cases per order, with the `EVAL_CAP` share reported. **Fail:** stop before Phase 5; report each failing seed's
   shrunk case, its order and its mismatching cells.
 
+  **Phase 4 result: the fuzzer gate passes, with the settle and without it.** `LuaRelinkFuzzTest` (generator in
+  `LuaRelinkFuzzGen.kt` and `LuaRelinkFuzzEdits.kt`, shrinker in `LuaRelinkFuzzShrink.kt`) draws exactly DR-14's
+  widened random sequence in default mode: a copy of DR-14's generator, run against the port, gave the same
+  programs, edits and shapes for seeds 1 to 3000. A third mode, the structure mode (`LuaFuzzMoveEdits`,
+  `testStructureSeeds` over seeds 1 to 150, `-PrelinkFuzzStructure` for `testLongRun`), draws its own edit forms
+  on a generic-mode program, so the default and generic modes keep their programs and every pin.
+  - **Gate**, seeds 1 to 9853 (`testLongRun`) plus `testFixedSeeds` and `testGenericSeeds`, each order: 0 raw,
+    export, sound, answer and stale-watch mismatches, 0 crashes, 0 REBUILT (so no `EVAL_CAP` share), 60 NONE and
+    9793 RELINKED; closure p50/p99/max 10/47/66 cells. The `-PnoSettle` twin reads the same. Neither run is a
+    falsifier, so whether the settle stays is decided by Phase 5's two `-PnoSettle` runs. The fuzzer gives no sign
+    that the settle changes a value in these programs.
+  - **Generic mode beyond the gate**, seeds 1 to 9853 with `-PrelinkFuzzGeneric`, with and without the settle: 0
+    mismatches of every kind, 0 crashes, 0 REBUILT in both orders; closure p50/p99/max 11/49/73. `box`, and so
+    the generic class `Box<T>`, is called in 3131 cases, `item` in 3177, `run` in 3169 and `wrap` in 3142.
+  - **Structure mode**, seeds 1 to 9853, with and without the settle: 0 mismatches of every kind and 0 crashes
+    in both orders; 1411 NONE, 5212 RELINKED and 3230 REBUILT (2990 `OWNER_OUTSIDE`, 240 `URL_ORDER`); closure
+    p50/p99/max 2/45/70. A REBUILT case is compared by its answers (its cells are dropped). Its forms, with
+    cases and outcomes:
+
+    | Form | Cases | Outcomes |
+    |---|---|---|
+    | export made `nil`, a literal or no return, and back (the summary stays) | 519 lost, 519 gained | all RELINKED |
+    | a file renamed off Lua (`.txt`, no summary), and back | 517 lost, 486 gained | lost RELINKED; gained 485 REBUILT, 1 NONE |
+    | a file added whose `require` is already written | 873 | all REBUILT |
+    | a file deleted, still `require`d | 428 | all RELINKED |
+    | a file renamed; renamed to a name already `require`d | 328; 361 | 141 NONE, 77 RELINKED, 110 REBUILT; 231 RELINKED, 130 REBUILT |
+    | a target and its `require` created in one refresh, moves first or texts first | 510, 487 | all REBUILT |
+    | the same two removed in one refresh | 501, 460 | all RELINKED |
+    | a global, a global's field, the class `Box` or a local added to a file never queried | 467, 457, 527, 453 | 1904 of 1904 unlinked before the edit; NONE or REBUILT |
+    | a generic parameter type edited (`id`, `item`, `run`, `wrap`, `box`) | 566, 561, 370, 269, 194 | all RELINKED |
+
+    Removing a `return` does not lose the summary (`LuaSummaries.of` is null only off Lua, for a failed walk or
+    under `hiddenForTest`), so both are generated. Every case that brings a file with a wanted summary into a
+    module answer or an owner set drops `OWNER_OUTSIDE`, as design §3.5 step 3 says: a created target, a
+    gained `.lua` name, a declaration a queried key reads. The relink itself is therefore exercised by deletions,
+    losses, renames inside the state and parameter edits, and the drops by the answer check.
+  - **The cut.** Builder runs of `testFixedSeeds` over seeds 1 to 480 and the pins took 48.8 s and 46.2 s, past
+    45 s, so the range is cut to 1 to 400; every pinned seed stays. The 1 to 400 runs took 28 s to 46 s, the
+    spread following the builder's load (69 to 113 ms a case), so a further cut would chase that load. Seeds 1 to
+    9853 still run in the gate.
+  - **Mutants**, the unit seeds (`testFixedSeeds` and `testGenericSeeds`) before any new pin:
+
+    | Mutant | Unit seeds | 9853-seed run | Pinned |
+    |---|---|---|---|
+    | closure cells keep their old values | red (35 seeds) | | |
+    | DR-14's cutoff | red | | |
+    | HOLE keyed by entry number in `keyOf` | red | | |
+    | the linker absorbing in cells | green | red, first seed 2280 (8 seeds; generic mode 10) | 2280 in `testFixedSeeds`, red with it |
+    | the union env in place of monotone R5 | green | generic mode: red, first seed 547 (22 seeds) | 547 in `testGenericSeeds`, red with it |
+    | `Unknown("generic")` in the link | red (`testGenericSeeds`, seed 63) | | |
+    | no DECL hook | red, stale-watch only | | |
+    | no hook in `matchTable` | green | generic mode: green | structure seeds: red (4 seeds, `item` parameter edits) |
+    | no hook in `matchFunction` | green | generic mode: green | structure seeds: red (4 seeds, `run` parameter edits) |
+    | a `module` memo hit that replays nothing | green | green | structure seeds: red (10 seeds: renames, deletions, additions) |
+
+    The structure column is `testStructureSeeds`. Rerun with it, every mutant red before stays red in the same
+    tests, the closure, HOLE-key and `Unknown("generic")` mutants also on structure seeds; the absorbing and
+    union-env mutants are red through their pins. The shrunk `matchTable` case is one file: `item({ item = 1 })`
+    with the parameter `{ item: string }` edited to `{ item: T }`; the memo case is `m1` requiring `m2` and `m2`
+    renamed. "No DECL hook" goes red only because the fuzzer also queries the declaration paths the edit adds
+    (below).
+  - **Edge cases reached** over the 9853 default seeds: 908 cases add a declaration path to a linked file and 586
+    remove one, and every edit shape occurs (2015 chain closes, 167 cross-file cycles, 274 required-file returns).
+    Lost and gained summaries, structure moves, a `require` target appearing in the same refresh as its want,
+    declarations added to unlinked files and parameter edits are the structure mode's (above).
+  - **Deviations.** The fuzzer queries, besides every export, global and declaration path of the "before" files,
+    every class their summaries name and every declaration path and global the "after" texts will hold, read
+    from a summary of each new text, so a path the edit adds has a watch that read it as absent. "Sound" counts
+    a raw mismatch whose atoms differ by key, an upper bound of DR-08's definition, which needs DR-08's overlay
+    compute; the gate reads 0 raw, so the two agree. The live answer of every watched key is compared with the
+    fresh session's ("answer"). Watch freshness evaluates every digest in one fresh session through
+    `LuaLinkWatching.watch`, as `freshDigest` does in a session per key; a digest is the hash of the rendering
+    alone, so the shared session gives the same digests in about 2% of the time. The edit is written as
+    `refreshMany` writes it, then each order's service refreshes. The fuzzer holds every file it adds (Gap 2.10),
+    so it never takes the unloaded-PSI path.
+
 **Phase 5: the relink sweep (correctness and timing gates).**
 - `build.gradle.kts`: a sibling opt-in after `withLinkSweep`'s block: without `-PwithRelinkSweep`,
   `excludeTestsMatching("*RelinkSweep*")`; with it, `build/relink-sweep` is deleted first.

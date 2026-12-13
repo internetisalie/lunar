@@ -488,6 +488,18 @@ tasks {
         } else {
             systemProperty("lunar.coldGate.dir", project.findProperty("coldGateDir")?.toString() ?: "")
         }
+        // TYPE-25-04 Phase 4: the relink fuzzer's long run. Opt-in:
+        // `./gradlew test -PrelinkFuzzRuns=<n> [-PrelinkFuzzSeed=<first>] [-PrelinkFuzzGeneric|-PrelinkFuzzStructure] --tests '*RelinkFuzz*'`.
+        if (project.hasProperty("relinkFuzzRuns")) {
+            systemProperty("lunar.relinkFuzz.runs", project.property("relinkFuzzRuns").toString())
+            systemProperty("lunar.relinkFuzz.seed", (project.findProperty("relinkFuzzSeed") ?: "1").toString())
+            systemProperty("lunar.relinkFuzz.generic", project.hasProperty("relinkFuzzGeneric").toString())
+            systemProperty("lunar.relinkFuzz.structure", project.hasProperty("relinkFuzzStructure").toString())
+        }
+        // TYPE-25-04: the fuzzer and the relink sweep with every service built with no settle: `-PnoSettle`.
+        if (project.hasProperty("noSettle")) {
+            systemProperty("lunar.link.noSettle", "true")
+        }
         // MAINT-65: alone-read findings digests (MAINT-65-02). Opt-in:
         // `./gradlew test -PwithAloneDigest -PaloneDigestBase=<sweep.jsonl> -PaloneDigestChange=<sweep.jsonl> --tests '*LuaAloneDigestTest*'`.
         if (!project.hasProperty("withAloneDigest")) {

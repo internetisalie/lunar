@@ -66,6 +66,9 @@ abstract class LuaRelinkTestCase : BasePlatformTestCase() {
     /** Keeps [file]'s PSI loaded until tearDown (see [held]). */
     protected fun hold(file: PsiFile): PsiFile = file.also { held += it }
 
+    /** Lets every held file's PSI go, once the files are deleted (the fuzzer's cases, one after another). */
+    protected fun releaseHeld() = held.clear()
+
     protected fun lua(vararg lines: String): String = lines.joinToString("\n", postfix = "\n")
 
     protected fun idOf(file: VirtualFile): Int = FileBasedIndex.getFileId(file)
