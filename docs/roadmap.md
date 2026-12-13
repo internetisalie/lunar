@@ -200,6 +200,7 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-535 | Provisioning sets a progress fraction on an indeterminate indicator, which the platform logs as IllegalStateException | todo | S | — | — | ✓ |
 | MAINT-42 | Third-pass residue — P3 cleanups in the files the July review never covered (review §6) | todo | C | — | — | ✓ |
 | REDIS-07 | Reuse an IntelliJ Database Redis data source | planned | C | REDIS-01 *(connections, done)* | — | ✓ |
+| REDIS-08 | Local Redis script debug host — miniredis with a MobDebug-speaking gopher-lua, shipped from `lua-prebuilt` | todo | C | REDIS-01 *(done)*, DEBUG-05 *(attach configuration)*, TOOLING-09 | — | ✓ |
 | BUG-388 | Dimmed-text binding-state renderer | backlog | C | BUG-387 *(done)* | — | ✓ |
 | BUG-358 | Reformatting a read-only file throws a write-unsafe exception | todo | C | — | — | ✓ |
 | BUG-411 | Vertical tab and form feed are not treated as whitespace | todo | C | — | — | ✓ |
