@@ -1531,6 +1531,12 @@ test's first file. Test specs use `requireNotNull`, never `!!`.
   | `testDeepFileHasNoPaths` (DR-18) | `deep.lua`: 400 nested `do` blocks around `local x = 1`, configured on the test thread | on `Thread(null, r, "deep-paths", 128 * 1024)`, `r` = `runReadAction { declarationsOf(f) }`, the result is empty and the thread's uncaught-exception handler saw nothing; control: on the test thread the result's paths are `["local:x#0"]` | removing the catch: the handler records `StackOverflowError` |
   | `testIsCurrent` | `paths.lua`, `other.lua` = `local q = 1` | `isCurrent(paths, LuaSummaries.of(paths.vf, project))` true; with `other.lua`'s summary false; with null false | `isCurrent` returning true for a non-null summary |
 
+  **Phase 1 result: passed.** `LuaDeclPathsTest` green (6 tests); each new test turned red under its listed
+  mutation: no cache failed the first `assertSame`, `NEVER_CHANGED` left `find` null, removing the catch let the
+  handler record `StackOverflowError` on the 128 KiB thread, and the loosened `isCurrent` accepted `other.lua`'s
+  summary. The enumerated element of `local z = 1` is the name `z`, so the test checks `find`'s answer by its text
+  and offset. A path or element listed twice keeps its first entry, as the list scan it replaces did.
+
 **Phase 2: the switch, the rendering and the converter.** [Must] Nothing calls a linked door yet.
 - `plugin.xml`: design §4.1's `<registryKey …/>`, beside `LuaLinkService`'s `<projectService>` (`plugin.xml:593`).
 - `LuaTypeEngineSwitch.kt` (package `…lang.psi.types`): `object LuaTypeEngineSwitch { const val KEY =

@@ -1,13 +1,18 @@
 package net.internetisalie.lunar.type.link
 
+import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import net.internetisalie.lunar.lang.psi.LuaFile
 import net.internetisalie.lunar.lang.psi.LuaLocalVarDecl
 import net.internetisalie.lunar.lang.psi.types.link.LuaDeclPaths
+import net.internetisalie.lunar.lang.psi.types.link.LuaSummaries
+import java.util.concurrent.atomic.AtomicReference
 
-/** TYPE-25-01 phase 2: declaration paths (design §3.1, I13). */
+/** TYPE-25-01 phase 2 and TYPE-25-05 phase 1: declaration paths (design §3.1, I13). */
 class LuaDeclPathsTest : BasePlatformTestCase() {
     private val source =
         """
@@ -59,5 +64,52 @@ class LuaDeclPathsTest : BasePlatformTestCase() {
                 ).first()
 
         assertEquals("local:f#0", LuaDeclPaths.pathOf(name))
+    }
+
+    fun testTableCachedUntilEdit() {
+        val file = file()
+        val first = LuaDeclPaths.tableOf(file)
+        assertSame(first, LuaDeclPaths.tableOf(file))
+
+        val document = requireNotNull(PsiDocumentManager.getInstance(project).getDocument(file))
+        WriteCommandAction.runWriteCommandAction(project) {
+            document.insertString(document.textLength, "local z = 1\n")
+            PsiDocumentManager.getInstance(project).commitDocument(document)
+        }
+
+        val z = LuaDeclPaths.find(file, "local:z#0")
+        assertNotNull(z)
+        assertEquals("z", requireNotNull(z).text)
+        assertTrue(z.textOffset >= source.length)
+        assertNotSame(first, LuaDeclPaths.tableOf(file))
+    }
+
+    fun testDeepFileHasNoPaths() {
+        val depth = 400
+        val deep = "do ".repeat(depth) + "local x = 1 " + "end ".repeat(depth) + "\n"
+        val file = myFixture.configureByText("deep.lua", deep) as LuaFile
+        val result = AtomicReference<List<Pair<String, PsiElement>>>()
+        val uncaught = AtomicReference<Throwable>()
+        val walk = Runnable { result.set(runReadAction { LuaDeclPaths.declarationsOf(file) }) }
+        val thread = Thread(null, walk, "deep-paths", 128L * 1024)
+        thread.setUncaughtExceptionHandler { _, error -> uncaught.set(error) }
+        thread.start()
+        thread.join()
+
+        assertNull(uncaught.get())
+        assertEquals(emptyList<Pair<String, PsiElement>>(), result.get())
+        assertEquals(listOf("local:x#0"), LuaDeclPaths.declarationsOf(file).map { it.first })
+    }
+
+    fun testIsCurrent() {
+        val other = myFixture.addFileToProject("other.lua", "local q = 1\n")
+        val paths = file()
+
+        runReadAction {
+            assertTrue(LuaDeclPaths.isCurrent(paths, LuaSummaries.of(paths.virtualFile, project)))
+            val otherSummary = requireNotNull(LuaSummaries.of(other.virtualFile, project))
+            assertFalse(LuaDeclPaths.isCurrent(paths, otherSummary))
+            assertFalse(LuaDeclPaths.isCurrent(paths, null))
+        }
     }
 }
