@@ -149,6 +149,7 @@ class LuaTypeManagerImpl(
         context: PsiElement,
     ): LuaType? {
         LuaPrimitiveType.PRIMITIVES[name]?.let { return it }
+        if (LuaTypeEngineSwitch.isLinked()) return linkedType(name, context)
         // BUG-432: the same guard resolveGlobal has carried since BUG-395. doResolveType queries the
         // stub and file-based indexes, which throw IndexNotReadyException while the IDE is indexing —
         // and the catch below turned that into a user-visible internal-error report. A primitive is
@@ -183,10 +184,21 @@ class LuaTypeManagerImpl(
         }
     }
 
+    /**
+     * TYPE-25 design §3.7: a class or alias through its linked door, with no guard and no base forced, because
+     * bases are cut to a DAG before conversion (Cycle cut); design §3.8 states why this cannot deadlock. A name
+     * holding `<` keeps [resolveParameterized], whose head comes back through [resolveType].
+     */
+    private fun linkedType(
+        name: String,
+        context: PsiElement,
+    ): LuaType? = if ('<' in name) resolveParameterized(name, context) else LuaLinkedTypes.classType(name, context)
+
     override fun resolveModule(
         moduleName: String,
         context: PsiElement,
     ): LuaType? {
+        if (LuaTypeEngineSwitch.isLinked()) return LuaLinkedTypes.moduleType(moduleName, context)
         val cache = moduleCache.value
         cache[moduleName]?.let {
             LuaTypeSourceRecorder.replay(it.sourceFrame)
@@ -221,6 +233,7 @@ class LuaTypeManagerImpl(
         name: String,
         context: PsiElement,
     ): LuaType? {
+        if (LuaTypeEngineSwitch.isLinked()) return LuaLinkedTypes.globalType(name, context)
         if (DumbService.isDumb(project)) return null
         val cache = globalCache.value
         // §3.6: the replay carries the absence, because the stored value is the whole frame. Design

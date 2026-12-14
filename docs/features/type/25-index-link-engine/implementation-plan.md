@@ -1738,8 +1738,8 @@ test's first file. Test specs use `requireNotNull`, never `!!`.
 
   | Test (`LuaLinkedDoorsTest`, a `LuaLinkedTestCase`) | Given | Then | Mutation that turns it red |
   |---|---|---|---|
-  | `testCyclicHierarchyTerminates` | `a.lua` = `---@class A : B` / `---@field a integer` / `local A = {}`; `b.lua` = `---@class B : A` / `---@field b integer` / `local B = {}`; `t = requireNotNull(resolveType("A", ctx)) as LuaClassType`, `u` the same for `"B"`; then `linked.resetForTest()` and the same two reads with `B` first | `t.getMembers().keys == setOf("a", "b")`, `t.resolveMember("zz")` is null, `t.isAssignableTo(LuaPrimitiveType.STRING)` is false; `u.superTypes` is empty and `u.getMembers().keys == setOf("b")`, in both orders | no cut: `StackOverflowError` (executed with no cut and no forced bases, above); dropping by first-converted order rather than by name: the `B`-first round cuts `A → B` instead |
-  | `testConcurrentCycleResolution` | the same two files; 50 rounds, each `linked.resetForTest()`, then a `CountDownLatch(1)` released after two `AppExecutorUtil.getAppExecutorService()` tasks are submitted, one running `runReadAction { (resolveType("A", ctx) as LuaClassType).getMembers() }` after `await()`, the other the same for `"B"` | each round, both futures' `get(10, TimeUnit.SECONDS)` return, with `A`'s keys `{a, b}` and `B`'s `{b}` | the guard-in-lazy variant (a `resolvingTypes` guard with forced base resolution, no cut): a `TimeoutException` from a deadlock, where each thread holds one reference of the pair and waits on the other's, or a `StackOverflowError` |
+  | `testCyclicHierarchyTerminates` | `a.lua` = `---@class A : B` / `---@field a integer` / `local A = {}`; `b.lua` = `---@class B : A` / `---@field b integer` / `local B = {}`; `t = requireNotNull(resolveType("A", ctx)) as LuaClassType`, `u` the same for `"B"`; then `linked.resetForTest()` and the same two reads with `B` first | `t.getMembers().keys == setOf("a", "b")`, `t.resolveMember("zz")` is null, `t.isAssignableTo(LuaPrimitiveType.STRING)` is false; `t.superTypes` names `[B]`, `u.superTypes` is empty, `u.getMembers().keys == setOf("a", "b")` (design §3.7, Cycle cut: members are not cut), `t.isAssignableTo(u)` is true and `u.isAssignableTo(t)` is false, in both orders | no cut: `StackOverflowError` (executed with no cut and no forced bases, above); dropping by first-converted order rather than by name: the `B`-first round cuts `A → B` instead |
+  | `testConcurrentCycleResolution` | the same two files; 50 rounds, each `linked.resetForTest()`, then a `CountDownLatch(1)` released after two `AppExecutorUtil.getAppExecutorService()` tasks are submitted, one running `runReadAction { (resolveType("A", ctx) as LuaClassType).getMembers() }` after `await()`, the other the same for `"B"` | each round, both futures' `get(10, TimeUnit.SECONDS)` return, with `A`'s keys `{a, b}` and superTypes `[B]`, and `B`'s keys `{a, b}` and no superTypes | the guard-in-lazy variant (a `resolvingTypes` guard with forced base resolution, no cut): a `TimeoutException` from a deadlock, where each thread holds one reference of the pair and waits on the other's, or a `StackOverflowError` |
 
   `testConcurrentCycleResolution` cannot force the interleaving deterministically: that would need a hook inside
   `LuaTypeReference`'s lazy. So the test is a repeated run, released together by the latch, with a timeout. Its
@@ -1769,6 +1769,40 @@ test's first file. Test specs use `requireNotNull`, never `!!`.
   `testExportEditRebuilds` or `testClassChangeAfterBuild` red with the mutation absent → the watch was not bumped
   or the -1 was not taken as stale: design §3.5 Watches or the read tracker is revisited, and the story stops
   before Phase 4.
+
+  **Phase 3 result: passed; DR-16 passed.** `LuaLinkedDoorsTest` (7) and `LuaLinkedSnapshotTest` (6) are green,
+  and each row's mutation turned its test red:
+  - `testCyclicHierarchyTerminates`: no cut gave `StackOverflowError`. Cutting by shape order rather than by
+    name gave `A`'s bases `[]` in the `B`-first round.
+  - The first run found `B`'s members to be `{a, b}`, not `{b}`. The linker's class members already hold
+    inherited members (risks-and-gaps Gap 2.12). Design §3.7's Cycle cut now states that the cut acts on
+    `superTypes` only. Both rows assert `B`'s members `{a, b}`, the bases `[B]` and `[]`, and the assignability
+    in one direction only.
+  - `testConcurrentCycleResolution`: the guard-in-lazy mutation, which drops the cut, was red in 3 of 3 runs.
+    Each time the cause was round 0's assertion on `B`'s bases, at `LuaLinkedDoorsTest.kt:90`. There was no timeout and no overflow.
+    To test the deadlock itself, the mutation was run 3 more times with the test's assertions replaced by a
+    print. All 150 rounds returned in time (values transcribed from the printed output, which the kept logs do not
+    hold), with `A` and `B` each `{a, b}` and bases `[B]` and `[A]`. No
+    deadlock or overflow was seen, so the race stays argued by design §3.8, not shown. The guard-in-lazy
+    variant with the cut kept was not run. With the cut, no base reference points back to its holder.
+  - `testSameInstanceWithinState` and `testSelfReturningGlobalTerminates`: with no conversion cache,
+    `expected same` and `StackOverflowError`.
+  - `testEditedClassReconverted`: a hit served before `refresh()` returned `t1`.
+  - `testMemoizedReferenceReplaysKey`: when `absorb`, `absorbCovered` and `isEmpty` ignore `linkKeys`, the
+    frame's `linkKeys` is `[]`.
+  - `testDeclaredSignatureParity`: with the summarizer rule removed, `f1.declaredSignature` is false.
+  - `LuaLinkedSnapshotTest`, in table order:
+    - `resolveModule` with no linked branch added a `d.lua` record at depth 1.
+    - Adding `PsiModificationTracker` to `dependenciesFor` gave a new instance.
+    - Dropping the read tracker kept the old instance.
+    - `isLinked` without `engineChanged` kept the first instance.
+    - `engineResult` with no re-check kept the first instance.
+    - A door that reports no key kept the old instance.
+  - `LuaCatsDocumentationRendererSectionsTest.testCyclicInheritanceTerminates` passes with the switch on (set
+    in the test for one run, with `isLinked()` checked). The renderer calls no type door, so the no-cut
+    mutation leaves it green. It shows termination only, not the linked branch.
+  - With the switch off, `net.internetisalie.lunar.type.*` passes: 333 tests, which are Phase 2's 320 and
+    these 13.
 
 **Phase 4: consumers' cross-file reads.** [Must] A declaration in the file the consumer serves stays on `forFile`.
 - `LuaExpectedCallbackResolver.functionTypeOf` (`LuaExpectedCallbackResolver.kt:92`):

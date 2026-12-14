@@ -1,11 +1,13 @@
 package net.internetisalie.lunar.lang.psi.types
 
 import com.intellij.openapi.project.DumbService
+import com.intellij.openapi.util.ModificationTracker
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.PsiModificationTracker
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkService
 import net.internetisalie.lunar.settings.LuaProjectSettings
 
 /**
@@ -335,18 +337,33 @@ class LuaTypesSnapshot(
                 if (LuaTypeSourceRecorder.depth() > 0) LuaTypeSourceRecorder.reportInProgressHit(psiFile)
                 return inProgressTypes
             }
-            val cachedTypes =
-                CachedValuesManager.getCachedValue(psiFile, LuaTypesVisitor.KEY) {
-                    val (builtTypes, sourceFrame) =
-                        LuaTypeSourceRecorder.recordingFor(psiFile) { LuaTypesVisitor.buildSnapshot(psiFile) }
-                    LuaTypeSourceRecorder.snapshotFrames[builtTypes] = sourceFrame
-                    CachedValueProvider.Result.create(builtTypes, *dependenciesFor(psiFile, sourceFrame))
-                }
+            if (LuaTypeEngineSwitch.isLinked()) LuaLinkService.getInstance(psiFile.project).refresh()
+            val cachedTypes = CachedValuesManager.getCachedValue(psiFile, LuaTypesVisitor.KEY) { engineResult(psiFile) }
             if (LuaTypeSourceRecorder.depth() > 0) {
                 LuaTypeSourceRecorder.reportWarmSnapshot(psiFile, cachedTypes)
             }
             LuaSnapshotRetention.getInstance(psiFile.project).retain(psiFile)
             return cachedTypes
+        }
+
+        /**
+         * TYPE-25 design §3.7, Snapshot dependencies: the snapshot built by the engine the switch selects. A flip
+         * landing during the build stores the result as already stale, so a snapshot built under one engine is
+         * never kept as current under the other (`CachedValueBase` stamps the dependencies after computing).
+         */
+        private fun engineResult(psiFile: PsiFile): CachedValueProvider.Result<LuaTypes> {
+            val linked = LuaTypeEngineSwitch.isLinked()
+            val result = if (linked) LuaLinkedSnapshots.result(psiFile) else recursiveResult(psiFile)
+            if (LuaTypeEngineSwitch.isLinked() == linked) return result
+            return CachedValueProvider.Result.create(result.value, ModificationTracker.EVER_CHANGED)
+        }
+
+        /** The recursive engine's snapshot, recorded in a source frame and pinned or tracked by its sources. */
+        private fun recursiveResult(psiFile: PsiFile): CachedValueProvider.Result<LuaTypes> {
+            val (builtTypes, sourceFrame) =
+                LuaTypeSourceRecorder.recordingFor(psiFile) { LuaTypesVisitor.buildSnapshot(psiFile) }
+            LuaTypeSourceRecorder.snapshotFrames[builtTypes] = sourceFrame
+            return CachedValueProvider.Result.create(builtTypes, *dependenciesFor(psiFile, sourceFrame))
         }
 
         /**

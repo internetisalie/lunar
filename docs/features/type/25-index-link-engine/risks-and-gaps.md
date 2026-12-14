@@ -302,9 +302,10 @@ arguments (`---@class S : Box<string>`) are dropped, so `S` inherits `Box`'s mem
 `...`) does not make a declaration's signature declared in the summary, where the recursive engine counts it
 (design §3.2).
 
-A cyclic class hierarchy loses the base edges that close its cycles, by design §3.7's Cycle cut: within an SCC of
-the class-base graph only edges from a lower to a higher name survive. So for `@class A : B` / `@class B : A`,
-`B` inherits nothing from `A`. The recursive engine overflows the stack on such a hierarchy instead.
+A cyclic class hierarchy loses, from `superTypes`, the base edges that close its cycles, by design §3.7's Cycle
+cut: within an SCC of the class-base graph only edges from a lower to a higher name survive. Members are not cut.
+So for `@class A : B` / `@class B : A`, both classes have members `a` and `b`, but `B` is not assignable to `A`.
+The recursive engine overflows the stack on such a hierarchy instead.
 
 The prototype ran differences in a declared signature and in a `---@param self`-only method against the
 switch-off engine; they are listed in TYPE-25-05's plan, Executed before this plan.
@@ -312,6 +313,18 @@ switch-off engine; they are listed in TYPE-25-05's plan, Executed before this pl
 - **Measured by**: TYPE-25-05's findings agreement (Phase 5) on the corpus, whose traced differences that end at one
   of these limits are recorded here; classified by DR-11.
 - **Status**: open.
+
+### Gap 2.12: A converted class's members already hold its bases' members
+The cut acts only on `LuaLinkedClass.shape.bases`, which become `superTypes`. `localMembers` come from `LuaLinkedClass.members`, which
+`LuaLinkSession.linkedClass` (`LuaLinkSession.kt:84`) fills from `LuaLinkReader.classMembers` (`LuaLinkReader.kt:39`),
+and that reaches inherited members over the uncut bases (`LuaLinkMembers.kt:144`, `:155`, `:173`; `classMember`,
+`:71`).
+- **Executed** (TYPE-25-05 Phase 3, `LuaLinkedDoorsTest`, switch on): `B`'s `superTypes` was empty and nothing
+  overflowed, in both resolution orders, but `B.getMembers().keys` was `{a, b}`.
+- **Resolved**: the members stay the linker's flattened answer, which TYPE-25-04's fuzzer and sweep validated and
+  which terminates on a cycle; changing it would move class digests and watches. The cut keeps `superTypes`
+  acyclic, so the `LuaClassType` walks end. Design §3.7, Cycle cut, states the outcome, and Gap 2.11 its loss.
+- **Status:** resolved.
 
 ## Pre-Implementation De-risking Tasks
 DR-01 and DR-02 are the prototype spikes that motivated this item. DR-03 was run for a design
@@ -336,7 +349,7 @@ DR-19, which TYPE-25-05 runs in the phases its detailed plan names.
 | DR-13 | The new-cycle walk: does walking from every new read edge, at any rank, make the relink equal a from-scratch link | DR-12 | TYPE-25-04 | done: the walk is needed and sufficient for the four constructed cases and costs 1.45% of relink time; the new `swap` edit shape fails in every variant, the control reads 0 only with three fixes to DR-12's rule (A, A2, B) and history-free tie order; next step is a fuzzer |
 | DR-14 | DRed relink: wipe the reader closure of the changed definitions and entries, re-derive from empty | DR-13 | TYPE-25-04 | done: 0 raw and 0 sound mismatches on the fuzzer and five members once STRUCT and PATCHES entries are fine-grained, R5 is monotone and an unbound generic links as empty; relink p99 19.33 ms |
 | DR-15 | The switch in a forked test JVM: does the system property `lunar.types.linkedEngine=true` turn `isLinked()` on | the switch-on suite run | TYPE-25-05 | todo |
-| DR-16 | Linked snapshot invalidation: kept across a body edit, dropped on an export or class change and on a flip | TYPE-25-R-04, TYPE-25-R-06 | TYPE-25-05 | todo |
+| DR-16 | Linked snapshot invalidation: kept across a body edit, dropped on an export or class change and on a flip | TYPE-25-R-04, TYPE-25-R-06 | TYPE-25-05 | done: pass |
 | DR-17 | No nested builds on the corpus with the switch on: are the consumers of design §3.7 every cross-file read a build makes | TYPE-25-R-03 | TYPE-25-05 | todo |
 | DR-18 | Does a deep file overflow `LuaDeclPaths`' walk on a small stack before the parser fails | TYPE-25-05 Phase 1's test | TYPE-25-05 | done |
 | DR-19 | The cost of locating member source elements on the MAINT-60 sweep | Gap 2.2 | TYPE-25-05 | todo |
@@ -1711,6 +1724,8 @@ relink p99 at most 25 ms in differ and gitsigns.
   before Phase 4.
 - **Pass:** every row green, with each row's mutation red. **Fail:** the phase's fail actions; the story stops
   before Phase 4.
+- **Result: pass.** Every row of `LuaLinkedSnapshotTest` is green, and each row's mutation turned its test red
+  (TYPE-25-05's plan, Phase 3 result).
 
 ### DR-17: no nested builds on the corpus
 - **Question.** With the switch on, does building one corpus file's snapshot build no other file's? Phase 4

@@ -891,7 +891,9 @@ resolved later through `resolveType` and so through `classType`.
 `LuaTypeReference` (`LuaStructuredTypes.kt:61`, `:82`, `:109`), so `getMembers`, `resolveMember` and
 `isAssignableTo` on `@class A : B` / `@class B : A` recurse until the stack overflows: today's engine does so with
 the switch off (TYPE-25-05's plan, Executed before this plan). Under the switch no converted class has a cyclic
-base chain, because `classShape(n).bases` (Class shape, below) is already cut:
+base chain, because `classShape(n).bases` (Class shape, below) is already cut. The cut applies to a class's
+`superTypes` only. Its members are the linker's flattened answer (`LuaLinkReader.classMembers`, which reaches
+inherited members over the uncut bases and terminates on a cycle), so the cut changes no member set:
 - The class-base graph has an edge `a → b` for each name `b` in `a`'s uncut bases.
 - The edge `n → b` is dropped when `b` reaches `n` in that graph and `b < n` by `String.compareTo`.
 - `b` reaches `n` exactly when the edge closes a cycle, so `n` and `b` share an SCC. Within an SCC only edges
@@ -905,7 +907,8 @@ reads it makes are the reachable classes' shape reads, so they are in `Class(n)`
 moves the cut changes `n`'s digest rendering.
 
 The linked `resolveType` branch therefore has no guard and forces no resolution. `@class A : B` / `@class B : A`
-keeps `A → B` and drops `B → A`: `A`'s members are `a` and `b`, and `B`'s are `b`. A cyclic hierarchy is an error
+keeps `A → B` and drops `B → A`: both `A` and `B` have members `a` and `b`; `A`'s `superTypes` is `[B]` and `B`'s is
+empty, so `A.isAssignableTo(B)` is true and `B.isAssignableTo(A)` is false. A cyclic hierarchy is an error
 in the source; what it loses is risks-and-gaps Gap 2.11's.
 
 `toLuaType(value)` keeps a map from `LuaLinkAtom.key` to the `LuaType` it produced. A table registers its
