@@ -307,6 +307,13 @@ cut: within an SCC of the class-base graph only edges from a lower to a higher n
 So for `@class A : B` / `@class B : A`, both classes have members `a` and `b`, but `B` is not assignable to `A`.
 The recursive engine overflows the stack on such a hierarchy instead.
 
+A table whose metatable has `__call` converts to a table, not to something callable. The linker evaluates `__call`
+(`LuaLinkCalls.callTable`), so a call inside a summary links; a consumer that calls the converted table gets the
+recursive engine's answer for calling a table, `{ ... } is not assignable to fun(p)` as a `HYPOTHESIS` and an
+`unknown` result. This limit is shared by both engines: the recursive engine gives the same answer for a callable
+table in one file. It does not block TYPE-25-06's cutover, because both engines miss `__call` the same way. BUG-145
+tracks callable tables.
+
 The prototype ran differences in a declared signature and in a `---@param self`-only method against the
 switch-off engine; they are listed in TYPE-25-05's plan, Executed before this plan.
 - **Effect**: each shows up as a differing finding or export path under the switch. The arity limits do reach the

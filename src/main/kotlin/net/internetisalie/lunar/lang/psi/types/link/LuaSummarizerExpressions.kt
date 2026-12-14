@@ -202,6 +202,7 @@ internal class LuaSummarizerExpressions(
         if (method != null) return LuaSymType.MethodCall(base, method, args, 0)
         if (state.writes.isSetmetatable(base) && args.size >= 2) {
             state.writes.tablesOf(args[0]).forEach { it.bases += LuaSymType.Field(args[1], "__index") }
+            return args[0]
         }
         if (base is LuaSymType.Global && base.name == "require") {
             return requireLiteral(nameAndArgs)?.let { LuaSymType.Require(unquote(it)) }

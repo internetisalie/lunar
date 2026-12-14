@@ -179,12 +179,13 @@ class LuaLinkerTest : BasePlatformTestCase() {
     }
 
     /**
-     * `m.lua` reads a member of `setmetatable`'s declared `table` return directly, with no join; `n.lua`
+     * `m.lua` reads a member of `mk`'s declared `table` return directly, with no join; `n.lua`
      * reads it through `extend`'s base, so its one contribution is all `Unknown` and is kept.
      */
     fun testJoinAllUnknownKept() {
-        val m = add("m.lua", "local T = setmetatable({}, {})\nreturn T.k\n")
-        val n = add("n.lua", "local B = setmetatable({}, {})\nlocal T = B:extend()\nreturn T.k\n")
+        val mk = "---@return table\nlocal function mk() end\n"
+        val m = add("m.lua", "${mk}local T = mk()\nreturn T.k\n")
+        val n = add("n.lua", "${mk}local B = mk()\nlocal T = B:extend()\nreturn T.k\n")
 
         inSession { session ->
             assertEquals("{?field-of-table}", session.exportOf(m))

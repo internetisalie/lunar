@@ -32,4 +32,5 @@ cross-file callable module (for example awesome's `gears.timer`, `lib/gears/time
 ## 3. Where
 No production code outside `lang/psi/types/link/` reads `__call`. BUG-424 named `__call` among the unmodelled
 metamethods, but its fix covered the operator metamethods only. The linked converter's limit is recorded in TYPE-25
-risks-and-gaps Gap 2.11. A fix belongs in both engines, or in the linked one before TYPE-25-06's cutover.
+risks-and-gaps Gap 2.11. A fix belongs in both engines. It does not block TYPE-25-06: both engines miss `__call`
+the same way, so cutover changes nothing here.

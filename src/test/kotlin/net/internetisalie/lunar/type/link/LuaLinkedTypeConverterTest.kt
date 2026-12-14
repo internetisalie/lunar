@@ -80,8 +80,7 @@ class LuaLinkedTypeConverterTest : LuaLinkedTestCase() {
         file(
             "o.lua",
             "local M = { hit = 1 }",
-            "local o = { own = \"s\" }",
-            "setmetatable(o, { __index = M })",
+            "local o = setmetatable({ own = \"s\" }, { __index = M })",
             "return o",
         )
         val export = module("o")

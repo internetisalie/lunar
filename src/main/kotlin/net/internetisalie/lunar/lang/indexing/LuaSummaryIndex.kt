@@ -34,7 +34,7 @@ class LuaSummaryIndex : FileBasedIndexExtension<String, LuaSummaryEntry>() {
 
     override fun getIndexer(): DataIndexer<String, LuaSummaryEntry, FileContent> = indexer
 
-    override fun getVersion(): Int = 4
+    override fun getVersion(): Int = 5
 
     override fun dependsOnFileContent(): Boolean = true
 
