@@ -7,10 +7,24 @@ import com.intellij.openapi.vfs.VirtualFileManager
 import org.jetbrains.annotations.TestOnly
 import java.util.SortedMap
 
-/** A class's linked members, by name. */
+/** A class's linked members, by name, and its shape (design §3.7, Class shape). */
 class LuaLinkedClass(
     val name: String,
     val members: SortedMap<String, LuaLinkValue>,
+    val shape: LuaLinkedClassShape,
+)
+
+/** A class's bases, cut to a DAG (design §3.7, Cycle cut), its generics, and its alias target when it is an alias. */
+class LuaLinkedClassShape(
+    val bases: List<String>,
+    val generics: LuaLinkedGenerics,
+    val alias: LuaLinkValue?,
+)
+
+/** A class's generic names, and each field typed by one of them, as field to generic name. */
+class LuaLinkedGenerics(
+    val names: List<String>,
+    val fields: SortedMap<String, String>,
 )
 
 /**
@@ -67,7 +81,7 @@ internal class LuaLinkSession(
         val owners = files.owners("c:$name")
         if (owners.isEmpty()) return null
         owners.forEach { ensureLinked(it) }
-        return LuaLinkedClass(name, reader.classMembers(name))
+        return LuaLinkedClass(name, reader.classMembers(name), reader.classShape(name))
     }
 
     /** The linked value of declaration [path] of [file], or null when its summary holds no such path. */
@@ -90,7 +104,6 @@ internal class LuaLinkSession(
     }
 
     /** R1's answer for module [name]: its file id, or -1 for none. */
-    @TestOnly
     fun moduleFileId(name: String): Int = files.module(name)?.let { linkFileId(it) } ?: -1
 
     /** Every linked cell's raw value, not read out. */

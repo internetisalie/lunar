@@ -148,6 +148,11 @@ class LuaProjectSettings(
             target = TargetState.from(newTarget)
             languageLevel = newTarget.getImplicitLanguageLevel()
         }
+
+        /** The type engine switched (TYPE-25 design §4.1): every snapshot depending on the target rebuilds. */
+        fun engineChanged() {
+            (targetModificationTracker as SimpleModificationTracker).incModificationCount()
+        }
     }
 
     private var myState = State()

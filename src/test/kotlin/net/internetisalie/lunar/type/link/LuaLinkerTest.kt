@@ -125,7 +125,7 @@ class LuaLinkerTest : BasePlatformTestCase() {
             val square = requireNotNull(session.linkedClass("Square"))
             assertEquals(listOf("area", "id", "me", "name", "side"), square.members.keys.toList())
             assertEquals("{number}", session.render(square.members["id"]))
-            assertEquals("{F0()->D[{string}]I[{string}]}", session.render(square.members["name"]))
+            assertEquals("{F0S()->D[{string}]I[{string}]}", session.render(square.members["name"]))
             assertEquals("{C:Square}", session.render(session.reader.call(requireNotNull(square.members["me"]), 0)))
         }
     }

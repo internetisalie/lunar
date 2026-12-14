@@ -21,6 +21,12 @@ private class LuaLinkQuery<T>(
     val answer: (LuaLinkSession) -> T?,
 )
 
+/** A query's answer and the state it was answered over: the state it published, else the one it started from. */
+private class LuaQueryResult<T>(
+    val value: T?,
+    val state: LuaLinkState,
+)
+
 /**
  * One attempt's answer and the state to publish (null: publish nothing); [retry] repeats the query once
  * published; [report] is the refresh's, told to [LuaLinkMeter.relinkSink] once the state is published.
@@ -135,23 +141,53 @@ class LuaLinkService internal constructor(
         ThreadingAssertions.assertReadAccess()
         if (DumbService.isDumb(project)) return null
         return try {
-            attempts(query, overflowed = false)
+            attempts(query, overflowed = false).value
         } catch (_: IndexNotReadyException) {
             null
         }
     }
 
+    /**
+     * Design §3.7, Conversion and Conversion cache: [key]'s answer converted by [convert] in the session that
+     * answered it, cached on the state it was answered over. A hit on the published state's cache, after
+     * [refresh], is the answer with no query; null in dumb mode or with the index not ready.
+     */
+    internal fun converted(
+        key: LuaExportKey,
+        convert: (Any, LuaLinkReader) -> Any?,
+    ): Any? {
+        ThreadingAssertions.assertReadAccess()
+        if (DumbService.isDumb(project)) return null
+        refresh()
+        published.get().conversions[key]?.let { return it.value }
+        val answer = LuaLinkWatching.answerOf(key)
+        val query =
+            LuaLinkQuery(key) { session -> answer(session)?.let { LuaLinkMapped(it, convert(it, session.reader)) } }
+        val result =
+            try {
+                attempts(query, overflowed = false)
+            } catch (_: IndexNotReadyException) {
+                return null
+            }
+        val fresh = LuaLinkConverted(result.value?.mapped)
+        return (result.state.conversions.putIfAbsent(key, fresh) ?: fresh).value
+    }
+
+    /** R1's module file for [name], resolved by a query that publishes the lookup; null for none. */
+    internal fun moduleFile(name: String): VirtualFile? =
+        module(name)?.takeIf { it >= 0 }?.let { VirtualFileManager.getInstance().findFileById(it) }
+
     /** Attempts until one publishes or needs no publish; a lost `compareAndSet` retries after `checkCanceled()`. */
     private tailrec fun <T> attempts(
         query: LuaLinkQuery<T>,
         overflowed: Boolean,
-    ): T? {
+    ): LuaQueryResult<T> {
         val base = published.get()
         val attempt = LuaLinkAttempts(run, base, overflowed).run(query)
-        val state = attempt.state ?: return attempt.value
+        val state = attempt.state ?: return LuaQueryResult(attempt.value, base)
         val won = published.compareAndSet(base, state)
         if (won) attempt.report?.let { LuaLinkMeter.relinkSink?.invoke(it) }
-        if (won && !attempt.retry) return attempt.value
+        if (won && !attempt.retry) return LuaQueryResult(attempt.value, state)
         ProgressManager.checkCanceled()
         return attempts(query, overflowed || (won && attempt.retry))
     }
@@ -222,8 +258,14 @@ class LuaLinkService internal constructor(
     internal fun nameCount(): Int = published.get().names.size()
 
     /** R1's answer for module [name] (its file id, -1 for none), resolved by a query that publishes the lookup. */
-    @TestOnly
     internal fun module(name: String): Int? = query(LuaLinkQuery(null) { it.moduleFileId(name) })
+
+    @TestOnly
+    internal fun publishedState(): LuaLinkState = published.get()
+
+    /** Forgets every link: the project service is shared by the tests of one light project. */
+    @TestOnly
+    internal fun resetForTest() = published.set(LuaLinkState.empty())
 
     /** A reader over the published state, to render the service's answers. */
     @TestOnly

@@ -363,6 +363,7 @@ internal class LuaSummarizerStatements(
             frame.function.params += LuaSymParam(param.text, declared)
             frame.scope.vars[param.text] = state.variableWith(declared ?: LuaSymType.Unknown("parameter"))
         }
+        frame.function.declaredSignature = frame.function.params.any { it.type != null }
     }
 
     private fun bindSelf(frame: Frame) {

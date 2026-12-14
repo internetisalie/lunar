@@ -591,6 +591,9 @@
     <projectService serviceImplementation="net.internetisalie.lunar.lang.psi.types.LuaSourceChangeTracker"/>
     <!-- TYPE-25-02: the index-then-link engine's linker queries -->
     <projectService serviceImplementation="net.internetisalie.lunar.lang.psi.types.link.LuaLinkService"/>
+    <!-- TYPE-25-05: the type engine switch (design §4.1) -->
+    <registryKey key="lunar.types.linkedEngine" defaultValue="false" restartRequired="false"
+                 description="Type engine: answer cross-file types from linked summaries"/>
     <psi.treeChangePreprocessor implementation="net.internetisalie.lunar.lang.psi.types.LuaSourceChangePreprocessor"/>
     <!-- BUG-105: keeps recently read files' type snapshots past an ordinary GC -->
     <projectService serviceImplementation="net.internetisalie.lunar.lang.psi.types.LuaSnapshotRetention"/>

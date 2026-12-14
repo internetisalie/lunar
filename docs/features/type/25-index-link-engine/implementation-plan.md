@@ -1684,6 +1684,28 @@ test's first file. Test specs use `requireNotNull`, never `!!`.
   **Phase 2 gate:** `builder-run libvirt "test --rerun --no-build-cache --tests 'net.internetisalie.lunar.type.*'"`,
   0 failures, so the TYPE-25-04 relink and fuzzer tests hold under the new rendering.
 
+  **Phase 2 result: passed.** `LuaSummarizerTest`, `LuaLinkRenderingTest`, `LuaTypeEngineSwitchTest` and
+  `LuaLinkedTypeConverterTest` are green, and each row's mutation turned its test red. Four fixtures differ from the
+  tables, one row's mutation needs Phase 5, and one test dispatches the event queue first:
+  - `testBaseMembersMerged`: `local o = setmetatable({ own = "s" }, …)` links as `{table}`, the stub's declared return,
+    so the fixture is the statement form, `local o = { own = "s" }` / `setmetatable(o, { __index = M })`.
+  - `testClassArgsParameterized`: the summary reads `string` in `Box<string>` as `ClassRef("string")`, so the export
+    links as `{C:Box<{C:string}>}` and its argument converts to a `LuaTypeReference` named `string`; the test checks
+    the argument's and `value`'s type names. Its second mutation, `toClassType` ignoring `generics.fields`, stays
+    green through `value`, which resolves through `resolveType` and so reaches `classType` only in Phase 3; the test
+    also asserts that `classType("Box")`'s member `value` is a `LuaGenericType` named `T`, which the mutation turns
+    red (a `LuaPrimitiveType` where the `LuaGenericType` is expected).
+  - `testShapeInClassWatch`: with `classRendering` writing no shape the watch is still bumped, because the edit to
+    `: Q` drops the state (`OWNER_OUTSIDE`: `q.lua` was never linked), and a drop bumps every watch. The test calls
+    `classType("Q")` before reading `w`, which keeps the state; the mutation then leaves the watch unbumped.
+  - `testBareClassAtomIsReference`: with no file owning `K`, converting through `classType` stays green, because the
+    door answers null. The test adds `k.lua` = `---@class K` / `local K = {}`, and the mutation then gives a
+    `LuaClassType`.
+  - `testRunEngineMatchesProperty` (DR-15) passes in the plain run; its mutation needs Phase 5's `-PlinkedEngine`.
+  - `testFlipRestartsDaemon` dispatches the event queue after its first `isLinked()`, before replacing
+    `restartDaemon`: a flip left by an earlier test's registry restore schedules a restart that reads the seam
+    when it runs.
+
 **Phase 3: the doors and the linked snapshot.** [Must]
 - `LuaTypeManagerImpl`, each branch taken only when `LuaTypeEngineSwitch.isLinked()`, before any cache or
   recorder:

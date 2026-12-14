@@ -3,7 +3,7 @@ package net.internetisalie.lunar.lang.psi.types.link
 /**
  * Renders a linked value (design §3.5's rendering): a value is `{a|b}`; `Prim` is its kind, `Unknown`
  * is `?<reason>`, `Class` is `C:<name>` with `<…>` around its rendered arguments; a node's first visit
- * is `T<n>[:class]{k=v;…}B[bases][I<index>]` or `F<n>(p:type,…)->[D[…]]I[…]`, numbered by first visit
+ * is `T<n>[:class]{k=v;…}B[bases][I<index>]` or `F<n>[S][G[…]](p:type,…)->[D[…]]I[…]`, numbered by first visit
  * across the whole rendering, and a later visit is `#<n>`.
  */
 object LuaLinkRendering {
@@ -67,7 +67,10 @@ private class LuaLinkRenderer(
         number: Int,
         function: LuaSymFunction,
     ) {
-        out.append('F').append(number).append('(')
+        out.append('F').append(number)
+        if (function.implicitSelf) out.append('S')
+        if (function.generics.isNotEmpty()) out.append("G[").append(function.generics.joinToString(",")).append(']')
+        out.append('(')
         function.params.forEach { param ->
             out.append(param.name).append(':')
             param.type?.let { value(reader.evalAt(atom, it)) }

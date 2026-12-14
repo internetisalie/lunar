@@ -345,6 +345,38 @@ class LuaSummarizerTest : BasePlatformTestCase() {
         assertFalse(id2.implicitSelf)
     }
 
+    /** TYPE-25-05 Phase 2: a signature is declared when some non-self parameter has a `---@param` type. */
+    fun testDeclaredSignatureFromParamTags() {
+        val summary =
+            summarize(
+                """
+                local C = {}
+                ---@param a number
+                function C.f(a, b) end
+                function C.g(a) end
+                ---@param self C
+                function C:m(x) end
+                ---@param x number
+                function C:n(x) end
+                ---@param zz number
+                function C.h(a) end
+                return C
+                """.trimIndent() + "\n",
+                "c.lua",
+            )
+
+        val table = summary.tables[(summary.settled(summary.export) as LuaSymType.TableRef).local]
+        val declared =
+            listOf(
+                "f",
+                "g",
+                "h",
+                "m",
+                "n",
+            ).associateWith { summary.functionOfField(table, it).declaredSignature }
+        assertEquals(mapOf("f" to true, "g" to false, "h" to false, "m" to false, "n" to true), declared)
+    }
+
     private fun LuaFileSummary.globalFunction(name: String): LuaSymFunction =
         functions[(settled(globals.getValue(name)) as LuaSymType.FunctionRef).local]
 

@@ -2,6 +2,7 @@ package net.internetisalie.lunar.lang.psi.types
 
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFile
+import net.internetisalie.lunar.lang.psi.types.link.LuaExportKey
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -51,6 +52,7 @@ object LuaTypeSourceRecorder {
      * @property coveredLookups the index lookups made inside a type door.
      * @property doorReads the type-door answers consumed, each with its fingerprint and the counter
      *   values of the sources it consumed (MAINT-67 design §2.2).
+     * @property linkKeys the linker keys a linked door answered (TYPE-25 design §3.7, Snapshot dependencies).
      *
      * Every set is concurrent: a `LuaSourceSetTracker` reads a pending frame while another
      * thread's build may still be adding to it (MAINT-63 design §2.2).
@@ -68,8 +70,10 @@ object LuaTypeSourceRecorder {
         val coveredUrls: MutableSet<String> = ConcurrentHashMap.newKeySet()
         val coveredLookups: MutableSet<LuaIndexLookup> = ConcurrentHashMap.newKeySet()
         val doorReads: MutableSet<LuaDoorRead> = ConcurrentHashMap.newKeySet()
+        val linkKeys: MutableSet<LuaExportKey> = ConcurrentHashMap.newKeySet()
 
         fun absorb(other: SourceFrame) {
+            linkKeys.addAll(other.linkKeys)
             urls.addAll(other.urls)
             lookups.addAll(other.lookups)
             coveredUrls.addAll(other.coveredUrls)
@@ -83,6 +87,7 @@ object LuaTypeSourceRecorder {
          * covered. Its door reads are not copied; the enclosing door reports its own read instead.
          */
         fun absorbCovered(other: SourceFrame) {
+            linkKeys.addAll(other.linkKeys)
             coveredUrls.addAll(other.urls)
             coveredUrls.addAll(other.coveredUrls)
             coveredLookups.addAll(other.lookups)
@@ -109,7 +114,8 @@ object LuaTypeSourceRecorder {
                 lookups.isEmpty() &&
                 coveredUrls.isEmpty() &&
                 coveredLookups.isEmpty() &&
-                doorReads.isEmpty()
+                doorReads.isEmpty() &&
+                linkKeys.isEmpty()
     }
 
     private val openFrames = ThreadLocal.withInitial { ArrayDeque<SourceFrame>() }
@@ -225,6 +231,11 @@ object LuaTypeSourceRecorder {
             },
             covered = { it.coveredUrls.addAll(read.sources.keys) },
         )
+    }
+
+    /** TYPE-25 design §3.7, Snapshot dependencies: a linked door's key, added to every open frame. */
+    fun reportLinkKey(key: LuaExportKey) {
+        routed(raw = { it.linkKeys.add(key) }, covered = { it.linkKeys.add(key) })
     }
 
     private fun <T> recordingInto(

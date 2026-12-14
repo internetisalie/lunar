@@ -1,5 +1,7 @@
 package net.internetisalie.lunar.lang.psi.types.link
 
+import java.util.concurrent.ConcurrentHashMap
+
 /** Why a state was dropped (design §3.5 Drop). */
 internal enum class LuaDropCause {
     INPUTS,
@@ -177,6 +179,12 @@ internal class LuaLinkState(
     val seen: LuaLinkSeen,
     val byKey: Boolean,
 ) {
+    /**
+     * Design §3.7, Conversion cache: each key's converted answer over this state. No builder and no drop copies
+     * it, so every new state starts empty.
+     */
+    internal val conversions = ConcurrentHashMap<LuaExportKey, LuaLinkConverted>()
+
     /** Whether a drop would change nothing a reader can see: no file, and no watch with reads. */
     fun isBlank(): Boolean = files.isEmpty() && watches.all().values.none { it.reads != null }
 
@@ -219,3 +227,8 @@ internal class LuaLinkState(
             )
     }
 }
+
+/** A converted answer, null included: a [ConcurrentHashMap] holds no null value. */
+internal class LuaLinkConverted(
+    val value: Any?,
+)

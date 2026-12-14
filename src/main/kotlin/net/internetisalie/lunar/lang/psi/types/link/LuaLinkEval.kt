@@ -172,7 +172,7 @@ internal class LuaLinkEval(
     }
 
     /** Records [kind] of [owner] for [name] when a level is open and the owner has an index id. */
-    private fun recordNamed(
+    internal fun recordNamed(
         kind: LuaLinkEntryKind,
         owner: VirtualFile,
         name: String,

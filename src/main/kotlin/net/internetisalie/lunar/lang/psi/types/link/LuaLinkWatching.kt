@@ -9,6 +9,12 @@ internal class LuaRecorded<T>(
     val reads: LongArray,
 )
 
+/** A key's [answer] and its conversion [mapped]; the watch renders [answer] alone (design §3.7, Conversion). */
+internal class LuaLinkMapped<R>(
+    val answer: Any,
+    val mapped: R?,
+)
+
 /** A query's answer and the watch recorded while computing and rendering it, in one level. */
 internal class LuaAnswered<T>(
     val value: T?,
@@ -55,15 +61,6 @@ internal class LuaLinkWatching(
         return LuaRecorded(value, recorder.end())
     }
 
-    /** [key]'s answer, as the service's query computes it. */
-    private fun answerOf(key: LuaExportKey): (LuaLinkSession) -> Any? =
-        when (key) {
-            is LuaExportKey.Module -> { linked -> fileOf(key.fileId)?.let { linked.export(it) } }
-            is LuaExportKey.Global -> { linked -> linked.global(key.name) }
-            is LuaExportKey.Class -> { linked -> linked.linkedClass(key.name) }
-            is LuaExportKey.Declaration -> { linked -> fileOf(key.fileId)?.let { linked.declaration(it, key.path) } }
-        }
-
     /**
      * An answer's digest rendering: [LuaLinkRendering] of a value, a class as `name=rendering;` in name order;
      * none is empty.
@@ -72,17 +69,36 @@ internal class LuaLinkWatching(
         when (value) {
             is LuaLinkValue -> rendering(value)
             is LuaLinkedClass -> classRendering(value)
+            is LuaLinkMapped<*> -> renderingOf(value.answer)
             else -> ""
         }
 
-    private fun classRendering(linked: LuaLinkedClass): String =
-        linked.members.entries.joinToString("") { (name, value) -> "$name=${rendering(value)};" }
+    /** Design §3.5: the shape, `B[…]G[…]F[…]A<alias>;`, then `name=rendering;` per member in name order. */
+    private fun classRendering(linked: LuaLinkedClass): String {
+        val shape = linked.shape
+        val head =
+            "B[${shape.bases.joinToString(",")}]G[${shape.generics.names.joinToString(",")}]" +
+                "F[${shape.generics.fields.entries.joinToString("") { (field, generic) -> "$field=$generic;" }}]" +
+                "A${shape.alias?.let { rendering(it) }.orEmpty()};"
+        return head + linked.members.entries.joinToString("") { (name, value) -> "$name=${rendering(value)};" }
+    }
 
     private fun rendering(value: LuaLinkValue): String = LuaLinkRendering.render(value, session.reader)
 
-    private fun fileOf(fileId: Int): VirtualFile? = VirtualFileManager.getInstance().findFileById(fileId)
-
     companion object {
+        /** [key]'s answer, as the service's query computes it. */
+        internal fun answerOf(key: LuaExportKey): (LuaLinkSession) -> Any? =
+            when (key) {
+                is LuaExportKey.Module -> { linked -> fileOf(key.fileId)?.let { linked.export(it) } }
+                is LuaExportKey.Global -> { linked -> linked.global(key.name) }
+                is LuaExportKey.Class -> { linked -> linked.linkedClass(key.name) }
+                is LuaExportKey.Declaration -> { linked ->
+                    fileOf(key.fileId)?.let { linked.declaration(it, key.path) }
+                }
+            }
+
+        private fun fileOf(fileId: Int): VirtualFile? = VirtualFileManager.getInstance().findFileById(fileId)
+
         /**
          * Design §3.5 Watches, after a relink: answers again every watch whose reads hold a cell whose value
          * changed, a removed cell or a dirty entry, each in a session of its own over the state being built, in

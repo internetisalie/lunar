@@ -338,7 +338,7 @@ DR-19, which TYPE-25-05 runs in the phases its detailed plan names.
 | DR-15 | The switch in a forked test JVM: does the system property `lunar.types.linkedEngine=true` turn `isLinked()` on | the switch-on suite run | TYPE-25-05 | todo |
 | DR-16 | Linked snapshot invalidation: kept across a body edit, dropped on an export or class change and on a flip | TYPE-25-R-04, TYPE-25-R-06 | TYPE-25-05 | todo |
 | DR-17 | No nested builds on the corpus with the switch on: are the consumers of design §3.7 every cross-file read a build makes | TYPE-25-R-03 | TYPE-25-05 | todo |
-| DR-18 | Does a deep file overflow `LuaDeclPaths`' walk on a small stack before the parser fails | TYPE-25-05 Phase 1's test | TYPE-25-05 | todo |
+| DR-18 | Does a deep file overflow `LuaDeclPaths`' walk on a small stack before the parser fails | TYPE-25-05 Phase 1's test | TYPE-25-05 | done |
 | DR-19 | The cost of locating member source elements on the MAINT-60 sweep | Gap 2.2 | TYPE-25-05 | todo |
 
 ### DR-01: summary-link spike (formerly TYPE-23)
