@@ -292,7 +292,7 @@ defects, and each needs a bug filed against the LuaCATS reading the summarizer a
 ### Gap 2.11: What the linked conversion does not carry
 `LuaLinkedTypeConverter` (design §3.7) gives a `LuaFunctionType` one return type, the first slot, where the
 summary keeps every slot (Technical Debt, multiple returns); it marks no parameter optional, takes `...` as the
-only vararg, and leaves `countsArguments` false, so a cross-file call is never arity-checked under the switch.
+only vararg, and leaves `countsArguments` false; the Effect bullet states the arity checks that still run.
 A generic class's members are generic only where a part's field term is the class's own `Generic`; a member whose
 type merely mentions one (`T[]`, `fun(): T`) converts unbound as `unknown`. `methodTemplates` holds a member only
 when its function has a declared signature and its own generics. A class's bases are names only: a generic base's
@@ -309,9 +309,33 @@ The recursive engine overflows the stack on such a hierarchy instead.
 
 The prototype ran differences in a declared signature and in a `---@param self`-only method against the
 switch-off engine; they are listed in TYPE-25-05's plan, Executed before this plan.
-- **Effect**: each shows up as a differing finding or export path under the switch.
+- **Effect**: each shows up as a differing finding or export path under the switch. The arity limits do reach the
+  user. `countsArguments` is false, but `LuaTypeGraph.checkFunctionCompatibility` calls `reportArity`
+  (`LuaTypeGraph.kt:1242-1308`) for every function-to-function pair at `REPORT`. So a cross-file call is
+  arity-checked under the switch against the converted signature: `WARNING` when it is declared, `HYPOTHESIS`
+  otherwise.
 - **Measured by**: TYPE-25-05's findings agreement (Phase 5) on the corpus, whose traced differences that end at one
   of these limits are recorded here; classified by DR-11.
+- **Measured** (TYPE-25-05 Phase 5, at the story's head): `compared=2025 equal=1266 share=0.6252`. These traced sample
+  differences end here (evidence `traces.md`).
+  - **No parameter optional**, as `Too few arguments` (`WARNING`) or as a union of the converted and in-file forms
+    of a method:
+    - `ngx.ocsp`'s `max_len?` and `max_err_msg_len?` (kong `clustering/tls.lua`);
+    - `ngx.encode_base64`'s `no_padding?` (kong `clustering/utils.lua`);
+    - `uv_handle_t:close`'s `callback fun()?` (telescope `async_job.lua:260`);
+    - `table.insert`'s `pos?` and `value?` (awesome `gears/table.lua`);
+    - `LevelSequenceConfig:new`'s `path?` and the rest (opensmce `Configs/LevelSequence.lua:22`);
+    - gitsigns `DiffPanel` methods (`actions/diff.lua`).
+  - **A recursive-engine answer that is wrong**, so the switch-on result differs:
+    - Modules the recursive engine leaves `any` or `{ }` that the linked engine resolves: factoryplanner
+      `backend.data.Object`, and kong `pl.file`. The `pl.file` resolution is the builder's
+      `/usr/local/share/lua/5.1/pl/file.lua`, outside the corpus.
+    - In-file hypotheses the switch removes: telescope `:close`/`:iter`, and opensmce `self.sequence`'s 71
+      `{ } | { }[]` findings.
+
+  Two traced causes are not limits named here; they are candidate defects. A function's `...` never reaches the
+  summary (`LuaSummarizerStatements.kt:361` reads `nameList` only), so the converter's `...` rule never fires. And
+  `return setmetatable(t, mt)` links as the stub's `table`, not `t` (`LuaSummarizerExpressions.kt:203-210`).
 - **Status**: open.
 
 ### Gap 2.12: A converted class's members already hold its bases' members
@@ -348,11 +372,11 @@ DR-19, which TYPE-25-05 runs in the phases its detailed plan names.
 | DR-12 | Monotone generic instantiation, and what makes the cell-level relink equal a from-scratch link | DR-08 follow-up | TYPE-25-04 | done: the equality needs a settled link and a settled relink; monotone instantiation is not needed |
 | DR-13 | The new-cycle walk: does walking from every new read edge, at any rank, make the relink equal a from-scratch link | DR-12 | TYPE-25-04 | done: the walk is needed and sufficient for the four constructed cases and costs 1.45% of relink time; the new `swap` edit shape fails in every variant, the control reads 0 only with three fixes to DR-12's rule (A, A2, B) and history-free tie order; next step is a fuzzer |
 | DR-14 | DRed relink: wipe the reader closure of the changed definitions and entries, re-derive from empty | DR-13 | TYPE-25-04 | done: 0 raw and 0 sound mismatches on the fuzzer and five members once STRUCT and PATCHES entries are fine-grained, R5 is monotone and an unbound generic links as empty; relink p99 19.33 ms |
-| DR-15 | The switch in a forked test JVM: does the system property `lunar.types.linkedEngine=true` turn `isLinked()` on | the switch-on suite run | TYPE-25-05 | todo |
+| DR-15 | The switch in a forked test JVM: does the system property `lunar.types.linkedEngine=true` turn `isLinked()` on | the switch-on suite run | TYPE-25-05 | done: pass; the flip tests run in the switch-off suite only |
 | DR-16 | Linked snapshot invalidation: kept across a body edit, dropped on an export or class change and on a flip | TYPE-25-R-04, TYPE-25-R-06 | TYPE-25-05 | done: pass |
-| DR-17 | No nested builds on the corpus with the switch on: are the consumers of design §3.7 every cross-file read a build makes | TYPE-25-R-03 | TYPE-25-05 | todo |
+| DR-17 | No nested builds on the corpus with the switch on: are the consumers of design §3.7 every cross-file read a build makes | TYPE-25-R-03 | TYPE-25-05 | done: pass |
 | DR-18 | Does a deep file overflow `LuaDeclPaths`' walk on a small stack before the parser fails | TYPE-25-05 Phase 1's test | TYPE-25-05 | done |
-| DR-19 | The cost of locating member source elements on the MAINT-60 sweep | Gap 2.2 | TYPE-25-05 | todo |
+| DR-19 | The cost of locating member source elements on the MAINT-60 sweep | Gap 2.2 | TYPE-25-05 | done: fail on cold p99 (+50 ms), one run each |
 
 ### DR-01: summary-link spike (formerly TYPE-23)
 - **Question.** Would per-file export summaries, linked with a fixpoint per `require` SCC, match the
@@ -1715,6 +1739,15 @@ relink p99 at most 25 ms in differ and gitsigns.
 - **Pass:** green in both. **Fail** (blocking): TYPE-25-05 does not merge. The failing run's
   `Registry.get(KEY).asBoolean()` and `System.getProperty(KEY)` are printed from the test, and the story stops at
   Phase 5 until this plan names how the forked JVM sets the switch; the run is then repeated.
+- **Result: pass** (TYPE-25-05 Phase 5, at the story's head). `testRunEngineMatchesProperty` passed in the switch-off
+  suite and in `test -PlinkedEngine`.
+  - **The converse does not hold.** In that JVM a test cannot set the switch off.
+    `Registry.get(KEY).setValue(false, …)` stores `false` and then drops it, because it equals the bundle default
+    (`RegistryValue.kt:278-279`). Resolution then falls through to `System.getProperty(KEY)` (`:208`).
+  - A probe under `-PlinkedEngine` printed `property=true before=true afterSetFalse=true isLinked=true`.
+  - So `LuaLinkedSnapshotTest.testFlipRebuilds` and `testFlipDuringBuild` failed in the switch-on run (`expected
+    not same`). They now run only in the switch-off suite: `build.gradle.kts` excludes them when `linkedEngine` is
+    set (TYPE-25-05 Phase 5's switch-on bar).
 
 ### DR-16: linked snapshot invalidation
 - **Question.** A snapshot that depends on `LuaLinkReadTracker` (design §3.5) and the target tracker: is it reused
@@ -1734,6 +1767,8 @@ relink p99 at most 25 ms in differ and gitsigns.
 - **Pass:** all empty. **Fail:** for each named `topDep`, the member's file is read alone in a throwaway test whose
   `LuaSnapshotBuildMeter.sink` prints the stack of a depth-1 record; the read it shows is routed through a door
   or `LuaCrossFileTypes`, and the sweep runs again. TYPE-25-05 does not merge until this passes.
+- **Result: pass** (TYPE-25-05 Phase 5, at the story's head). Of the on sweep's 2026 rows, none has a `topDep` or an
+  `editTopDep`, and every row's `builds` is 1. In the switch-off sweep at the same commit, 356 rows have one.
 
 ### DR-18: a deep file on a small stack
 - **Question.** Does `LuaSummarizer.declarationsOf` overflow on a 128 KiB thread for 400 nested `do` blocks that
@@ -1750,6 +1785,18 @@ relink p99 at most 25 ms in differ and gitsigns.
 - **Pass:** each p99 within 10 ms of the no-sources run, and no more misses. **Fail:** the numbers are recorded
   here, and design §3.7's `sourceOf` is revisited before TYPE-25-06 turns the switch on by default. Neither outcome
   blocks TYPE-25-05's merge.
+- **Result: fail on cold p99** (TYPE-25-05 Phase 5, at the story's head, one run each):
+
+  | Run | p99 cold | p99 edit | misses |
+  |---|---|---|---|
+  | `-PlinkedEngine` | 481 ms | 263 ms | 70 |
+  | `-PlinkedEngine -PlinkedNoSources` | 431 ms | 258 ms | 77 |
+
+  - Cold p99 is 50 ms above the no-sources run, which is outside the bar. Edit p99 is within it (+5 ms), and
+    misses are fewer (70 against 77).
+  - Both runs give the same digest for all 2025 rows read `ok`.
+  - No repeat run measured run-to-run spread, so the 50 ms is not separated from noise.
+  - Design §3.7's `sourceOf` is to be revisited before TYPE-25-06.
 
 ## Technical Debt & Future Work
 - **TBD: dynamic `require(expr)`.** A hole with no module name stays unknown (design §3.6). Resolving

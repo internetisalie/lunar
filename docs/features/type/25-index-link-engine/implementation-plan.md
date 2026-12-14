@@ -1409,6 +1409,7 @@ gates; and the settle either has `testSettleFalsifier` or is deleted (Phase 3, T
 - **Size:** L. **Depends on:** TYPE-25-02, TYPE-25-04.
 - **DRs before its detailed plan:** none of its own; TYPE-25-04's relink sweep must have passed (it did, TYPE-25-04 Phase 5).
 - **DRs it runs:** DR-15 to DR-19, each in the phase its row names (risks-and-gaps).
+- **Status:** done. Phases 1 to 5 landed; the switch defaults off. The switch-on sweep holds the release (Phase 5 result), and BUG-142, BUG-143 and BUG-144 block planning TYPE-25-06.
 
 #### Detailed plan
 New production code is in `net.internetisalie.lunar.lang.psi.types.link` unless a bullet names another package;
@@ -1908,13 +1909,71 @@ tooling/corpus/type-corpus.json`).
   and their outcome in the PR body. Neither outcome blocks the merge.
 - **Switch-on unit suite** (DR-15): `builder-run libvirt "test -PlinkedEngine --rerun --no-build-cache"`. Blocking:
   `testRunEngineMatchesProperty`, every class in `net.internetisalie.lunar.type.link`, and
-  `LuaCatsDocumentationRendererSectionsTest.testCyclicInheritanceTerminates` pass. Every other failing test is
+  `LuaCatsDocumentationRendererSectionsTest.testCyclicInheritanceTerminates` pass.
+  - `LuaLinkedSnapshotTest.testFlipRebuilds` and `testFlipDuringBuild` run only in the switch-off suite.
+    `build.gradle.kts` excludes them when `linkedEngine` is set.
+  - The reason: in that JVM the system property pins the switch on. `RegistryValue.setValue` drops a stored value
+    equal to the bundle default `false` (`RegistryValue.kt:278-279`), and resolution then returns the property
+    (`:208`), so a test cannot set the switch off there. Every other failing test is
   listed in `<evidence>/linked-suite-failures.txt` for TYPE-25-06, unclassified and non-blocking.
   `testRunEngineMatchesProperty` failing in either run is DR-15's fail, which blocks the merge.
 
 **Exit.** Phases 1 to 4's tests and every existing test green with the switch off; the blocking bars above met;
 the on-sweep verdict, DR-17 and DR-19 results, the agreement share and the trace outcomes recorded in the PR body
 and in their DR rows.
+
+  **Phase 5 result: every blocking bar passes: the switch-off bars, the on sweep's, DR-17's and the switch-on
+  suite's.** The gates ran on the libvirt builder at the story's head, before the flip-test exclusion was added.
+  That exclusion applies only when `linkedEngine` is set, so the switch-off results stand.
+  `digest_agreement.py`'s two mutations turned `test_digest_agreement` red: dropping the `ok` filter gave
+  `compared=4 equal=3 share=0.7500`, and pairing by `file` alone gave `compared=2 equal=1 share=0.5000`.
+  - **Corpus fetch:** exit 0, every member already at its pin.
+  - **Switch off:**
+    - `test --rerun --no-build-cache`, run through `unit_gate.sh suite`: `class=green`, 4192 tests, 4188 passed,
+      0 failed, 4 skipped. Its CTRF record is stored against `56f799f9`, the code commit before the exclusion was amended in.
+    - `test -PwithCorpus --rerun --no-build-cache`: `BUILD SUCCESSFUL`, 4201 tests, 0 failures.
+    - `ktlintCheck`: `BUILD SUCCESSFUL`.
+    - `python3 -m unittest test_digest_agreement`: 3 tests OK.
+  - **Off sweep:** 2026 rows. `verdict.txt`: `engine recursive`, `p99 cold 482 ms: FAIL`, `p99 edit unmeasured:
+    FAIL`, `misses 144: FAIL`, `checks 0: PASS`, `release HOLD`.
+  - **On sweep:** 2026 rows; no `coldStatus` or `editStatus` starts `exception:`. One row is not `ok`:
+    `fallo lua/fallo/init.lua`, cold `timeout` at 60233 ms (cold `ok` in 1448 ms in the off sweep).
+    - `verdict.txt`: `engine linked`, `p99 cold 481 ms: FAIL`, `p99 edit 263 ms: FAIL`, `misses 70: FAIL`,
+      `checks 0: PASS`, `release HOLD`.
+    - `ranked.tsv`'s first rows: fallo's two rows (`timeout` and `not-run`, item BUG-96), then `cold-250` rows of
+      3459 ms (`blinkcmp lua/blink-cmp.lua`) down to 608 ms, all `own build`.
+  - **DR-17:** pass. No row of `on/sweep.jsonl` has a `topDep` or `editTopDep`, and every row's `builds` is 1. In
+    the off sweep, 356 rows have one.
+  - **DR-19:**
+    - `-PlinkedNoSources` gives `p99 cold 431 ms`, `p99 edit 258 ms`, `misses 77`, and the same 2025 digests as
+      the on sweep.
+    - Against the on sweep, cold p99 is 50 ms higher, edit p99 5 ms higher, and misses 7 fewer.
+    - The cold p99 is outside the 10 ms bar, so DR-19 fails on one run each. That does not block the merge.
+  - **Findings agreement:** `compared=2025 equal=1266 share=0.6252`, so 759 files differ.
+    - The 10 sampled files were each read alone under both engines by a throwaway probe whose digests equal the
+      sweep's, and traced to source lines.
+    - Expected differences: five samples have findings that end at Gap 2.11's no-optional-parameter limit, and five
+      at a recursive-engine answer that is wrong (Gap 2.11, Measured).
+    - Candidate linked-engine defects, for filing (TYPE-25-06 is not planned while they are open):
+      - Seven samples have a function's `...` dropped by `LuaSummarizerStatements.bindParams`, so every vararg
+        callee converts fixed-arity.
+      - One sample has `return setmetatable(t, mt)` linking as the stub's `table` rather than `t`.
+      - Two samples hold findings whose trace stops before a door.
+    - The fallo timeout is a further candidate. Its stack samples are all in the root file's own graph fixed point,
+      not in the linker.
+  - **Switch-on suite (DR-15):** `test -PlinkedEngine --rerun --no-build-cache`: 4192 tests, 123 failed.
+    - `testRunEngineMatchesProperty` passes in this run and in the switch-off run, so DR-15 passes.
+    - `testCyclicInheritanceTerminates` passes.
+    - In that full run, `net.internetisalie.lunar.type.link` passed 187 of 189. `LuaLinkedSnapshotTest.testFlipRebuilds`
+      and `testFlipDuringBuild` failed with `expected not same`, because the property pins the switch on (the bar
+      above).
+    - A probe run under `-PlinkedEngine` printed `property=true before=true afterSetFalse=true isLinked=true`.
+    - So the two tests are excluded from the switch-on run. With the exclusion, `test -PlinkedEngine --rerun
+      --no-build-cache --tests 'net.internetisalie.lunar.type.link.*'` and `--tests '*testRunEngineMatchesProperty*'`
+      have 0 failures, and neither flip test is in the report.
+    - The other 121 failures of the full run are listed, unclassified, in the evidence's `linked-suite-failures.txt`.
+  - Evidence: `~/.cache/claude-scratch/type-25-05/evidence/`, holding `off/`, `on/`, `on-nosources/`,
+    `agreement.txt`, `traces.md` and `linked-suite-failures.txt`.
 
 ### TYPE-25-06: Cutover, with the parity gate and deletion
 - **Scope:** the parity gate first, then default on, re-recorded corpus baselines, live verification of every surface, and deletion of the switch and the recursive cross-file machinery (design §4.2 to §4.4). It lands as two PRs: the gate with default on, then the deletion.

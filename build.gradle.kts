@@ -466,6 +466,10 @@ tasks {
             systemProperty("lunar.snapshotCost.oracle", project.hasProperty("withSnapshotOracle").toString())
             // MAINT-61: the pair-scan differential over a sweep: `-PwithPairScanDifferential`.
             systemProperty("lunar.pairScan.differential", project.hasProperty("withPairScanDifferential").toString())
+            // TYPE-25-05 Phase 5: the sweep under the linked engine (`-PlinkedEngine`), and without member source
+            // locations (`-PlinkedNoSources`, DR-19).
+            systemProperty("lunar.snapshotCost.linkedEngine", project.hasProperty("linkedEngine").toString())
+            systemProperty("lunar.snapshotCost.noSources", project.hasProperty("linkedNoSources").toString())
         }
         // TYPE-25-02: the linker's export sweep over the type corpus. Its own opt-in (BUG-418):
         // `./gradlew test -PwithLinkSweep --tests '*LinkExportSweep*'`.
@@ -510,6 +514,12 @@ tasks {
         // TYPE-25-04: the fuzzer and the relink sweep with every service built with no settle: `-PnoSettle`.
         if (project.hasProperty("noSettle")) {
             systemProperty("lunar.link.noSettle", "true")
+        }
+        // TYPE-25-05: every test JVM with the linked type engine on: `-PlinkedEngine` (DR-15).
+        if (project.hasProperty("linkedEngine")) {
+            systemProperty("lunar.types.linkedEngine", "true")
+            // The property pins the switch on: setValue(false) drops back to it (RegistryValue.kt:278-279).
+            filter { excludeTestsMatching("*LuaLinkedSnapshotTest.testFlip*") }
         }
         // MAINT-65: alone-read findings digests (MAINT-65-02). Opt-in:
         // `./gradlew test -PwithAloneDigest -PaloneDigestBase=<sweep.jsonl> -PaloneDigestChange=<sweep.jsonl> --tests '*LuaAloneDigestTest*'`.

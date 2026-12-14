@@ -5,6 +5,7 @@ import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.SimpleModificationTracker
+import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiManager
@@ -23,8 +24,10 @@ import net.internetisalie.lunar.lang.psi.LuaFuncDecl
 import net.internetisalie.lunar.lang.psi.LuaFuncDef
 import net.internetisalie.lunar.lang.psi.LuaLocalFuncDecl
 import net.internetisalie.lunar.lang.psi.types.LuaSnapshotBuildMeter
+import net.internetisalie.lunar.lang.psi.types.LuaTypeEngineSwitch
 import net.internetisalie.lunar.lang.psi.types.LuaTypePairScanDifferential
 import net.internetisalie.lunar.lang.psi.types.LuaTypesVisitor
+import net.internetisalie.lunar.lang.psi.types.link.LuaLinkedTypeConverter
 import net.internetisalie.lunar.settings.LuaProjectSettings
 import org.junit.FixMethodOrder
 import org.junit.Test
@@ -93,11 +96,14 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
         LuaProjectSettings.getInstance(project).state.enabledDefinitionLibraries = mutableListOf()
         memberFixture = CorpusMemberFixture(project, repoRoot)
         if (PAIR_SCAN_ON && !LuaTypePairScanDifferential.enabled) LuaTypePairScanDifferential.start()
+        if (LINKED_ON) Registry.get(LuaTypeEngineSwitch.KEY).setValue(true, testRootDisposable)
+        if (NO_SOURCES_ON) LuaLinkedTypeConverter.locateSources = false
     }
 
     override fun tearDown() {
         try {
             LuaSnapshotBuildMeter.sink = null
+            LuaLinkedTypeConverter.locateSources = true
             memberFixture?.restoreMember()
         } finally {
             super.tearDown()
@@ -222,8 +228,10 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
         File(outputDir, "ranked.tsv").writeText(SnapshotCostVerdict.rankedLines(rows).joinToString("\n"))
         val release = SnapshotCostVerdict.releaseLines(rows, checks.size)
         val counts = if (ORACLE_ON) listOf(SnapshotCostVerdict.oracleCounts(rows)) else emptyList()
-        File(outputDir, "verdict.txt").writeText((checks.map { "check: $it" } + counts + release).joinToString("\n"))
-        (checks + release).forEach { println("[snapshot-cost] $it") }
+        val engine = if (LuaTypeEngineSwitch.isLinked()) "engine linked" else "engine recursive"
+        val lines = listOf(engine) + checks.map { "check: $it" } + counts + release
+        File(outputDir, "verdict.txt").writeText(lines.joinToString("\n"))
+        (listOf(engine) + checks + release).forEach { println("[snapshot-cost] $it") }
         assertTrue(
             "${checks.size} snapshot cost check(s) failed; first ${FAILURES_SHOWN}:\n" +
                 checks.take(FAILURES_SHOWN).joinToString("\n"),
@@ -404,6 +412,8 @@ class LuaSnapshotCostSweepTest : BasePlatformTestCase() {
         val REBUILD_MS = AtomicLong()
         val ORACLE_ON: Boolean = System.getProperty("lunar.snapshotCost.oracle") == "true"
         val PAIR_SCAN_ON: Boolean = System.getProperty("lunar.pairScan.differential") == "true"
+        val LINKED_ON: Boolean = System.getProperty("lunar.snapshotCost.linkedEngine") == "true"
+        val NO_SOURCES_ON: Boolean = System.getProperty("lunar.snapshotCost.noSources") == "true"
 
         const val OUTPUT_DIR = "build/snapshot-cost"
         const val FAILURES_SHOWN = 40
