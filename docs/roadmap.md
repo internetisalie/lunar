@@ -99,6 +99,7 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-137 | `@field package _f number` declares a field named `package` of type `_f` | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-139 | Every LuaCATS comment opens folded, hiding a definition file's declarations | todo | S | — | — | ✓ |
 | BUG-138 | A LuaCATS block directly after a plain `--` line is not read | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-141 | A cyclic class hierarchy across two files overflows the stack in member lookup and assignability | todo | S | — | found by a TYPE-25-05 planning probe; editor surface unconfirmed | ✓ |
 | TYPE-15 | Too many arguments to an unannotated function, as a weak warning from its own inspection (today a hidden hypothesis), with an *Add parameter* fix | todo | S | BUG-74 | withdraws MAINT-55's `undeclared-arity` deviation | ✓ |
 | TYPE-16 | `@overload` signatures in the type engine: a call fitting any overload is accepted and typed by it, one fitting none is reported | todo | M | — | TYPE-18; seen on go-screeps (12 false *Too many arguments* errors on `getRangeTo(x, y)`) | ✓ |
 | TYPE-17 | Inline generic function types `fun<T>(...)` in `@field` and `@type` (LuaLS #1170, 3.17.0) | todo | S | TYPE-14 *(done)* | — | ✓ |
