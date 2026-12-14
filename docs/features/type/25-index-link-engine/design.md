@@ -97,21 +97,22 @@ All new code is in `net.internetisalie.lunar.lang.psi.types.link`, except the in
 | `LuaLinkReadOut`, `LuaLinkTermText`, `LuaLinkRanking` | internal objects | `fun of(value: LuaLinkValue): LuaLinkValue` (§3.3 Read-out absorption); `fun of(term: LuaSymType, holeIds: IntArray, entryOf: (LuaSymType) -> Int?): String` (§3.5 Hole keys); `fun of(closure: Collection<Long>, readsOf: (Long) -> LongArray?, order: Comparator<Long>): LuaLinkRanks` (§3.5 Ranks) | TYPE-25-04 |
 | `LuaLinkChanges`, `LuaLinkStateBuilder`, `LuaLinkWatching` | internal classes, one per attempt | `fun seeds(): LuaRelinkSeeds?` (§3.5 steps 2 and 3); `fun build(generation: Long): LuaLinkState`; `fun watch(key: LuaExportKey): LuaLinkWatch` and `fun rewatch(outcome: LuaRelinkOutcome, seeds: LuaRelinkSeeds)` (§3.5 Watches) | TYPE-25-04 |
 | `LuaLinkMeter` | internal object | `@Volatile var sink: ((IntArray) -> Unit)?`, called with an SCC's file ids each time that SCC is linked; `@Volatile var relinkSink: ((LuaRelinkReport) -> Unit)?`, called after each publish that went past §3.5 step 1 | TYPE-25-02, TYPE-25-04 |
-| `LuaLinkService` | project service | `fun export(file: VirtualFile): LuaLinkValue?`; `fun global(name: String): LuaLinkValue?`; `fun linkedClass(name: String): LuaLinkedClass?`; `fun declaration(file: VirtualFile, path: String): LuaLinkValue?`; `fun refresh(): Long` (the published generation); `fun readTracker(keys: Set<LuaExportKey>, generation: Long): ModificationTracker`; `@TestOnly fun linkedFileIds(): IntArray` | TYPE-25-02, TYPE-25-04 |
+| `LuaLinkService` | project service | `fun export(file: VirtualFile): LuaLinkValue?`; `fun global(name: String): LuaLinkValue?`; `fun linkedClass(name: String): LuaLinkedClass?`; `fun declaration(file: VirtualFile, path: String): LuaLinkValue?`; `fun refresh(): Long` (the published generation); `fun readTracker(keys: Set<LuaExportKey>, generation: Long): ModificationTracker`; `internal fun converted(key: LuaExportKey, convert: (Any, LuaLinkReader) -> Any?): Any?` and `internal fun moduleFile(name: String): VirtualFile?` (§3.7); `@TestOnly fun linkedFileIds(): IntArray` | TYPE-25-02, TYPE-25-04, TYPE-25-05 |
 | `LuaCallArgs`, `LuaBindCallee` | internal classes `(file: LuaLinkFile?, env: LuaGenericEnv, leading: List<LuaLinkValue>, terms: List<LuaSymType>)` with `withLeading(value)` and `NONE`, a call's self-inclusive arguments; `(file: LuaLinkFile, function: LuaSymFunction)`, a called function | read by R5 (§3.3 R4, Receiver alignment) | TYPE-25-03 |
 | `LuaHoleKey` | internal data class `(fileId: Int, term: LuaSymType, envKey: String)`, `term` compared by identity | the key of a recorded re-evaluation (§3.3 Cells) | TYPE-25-03 |
 | `LuaGenericBinder`, `LuaBindArg`, `LuaBindResult` | internal class, one per `LuaLinkEval` (it reads a table argument's members and calls a function argument); data class `(value: LuaLinkValue, literal: String?)`; class `(bound: Map<String, LuaLinkValue>, pending: Set<String>)` | `fun bind(callee: LuaBindCallee, args: LuaCallArgs): LuaBindResult`; `fun mentioned(file: LuaLinkFile, term: LuaSymType): Set<String>`; `fun mentionedByValue(file: LuaLinkFile, term: LuaSymType): Set<String>` (§3.3 R5) | TYPE-25-03 |
 | `LuaExportKey` | sealed class: `Module(fileId)`, `Global(name)`, `Class(name)`, `Declaration(fileId, path: String)` | — | TYPE-25-04 |
 | `LuaLinkReadTracker` | `ModificationTracker` | `getModificationCount()` (§3.5) | TYPE-25-04 |
-| `LuaLinkedTypeConverter` | internal class, one per conversion | `fun toLuaType(value: LuaLinkValue): LuaType` | TYPE-25-05 |
-| `LuaLinkedTypes` | object | `fun moduleType(name: String, context: PsiElement): LuaType?`; `fun globalType(name: String, context: PsiElement): LuaType?`; `fun classType(name: String, context: PsiElement): LuaType?`; `fun declarationType(decl: PsiElement): LuaType?` | TYPE-25-05 |
-| `LuaTypeEngineSwitch` | object | `fun isLinked(): Boolean` = `Registry.is("lunar.types.linkedEngine")` | TYPE-25-05 |
+| `LuaLinkedTypeConverter` | internal class `(reader: LuaLinkReader, context: PsiElement)`, one per door call | `fun toLuaType(value: LuaLinkValue): LuaType`; `fun toClassType(linked: LuaLinkedClass): LuaType` (§3.7 Conversion) | TYPE-25-05 |
+| `LuaLinkedTypes` | object | `fun moduleType(name: String, context: PsiElement): LuaType`; `fun globalType(name: String, context: PsiElement): LuaType?`; `fun classType(name: String, context: PsiElement): LuaType?`; `fun declarationType(decl: PsiElement): LuaType?` | TYPE-25-05 |
+| `LuaLinkedSnapshots`, `LuaCrossFileTypes` | internal object; object | `fun result(psiFile: PsiFile): CachedValueProvider.Result<LuaTypes>`; `fun valueTypeOf(decl: PsiElement, from: PsiFile): LuaType?` | TYPE-25-05 |
+| `LuaTypeEngineSwitch` | object | `const val KEY = "lunar.types.linkedEngine"`; `fun isLinked(): Boolean` (§4.1) | TYPE-25-05 |
 
 TYPE-25-01's internal helpers (`LuaCanonicalForm`, `LuaRawSummary` with its raw nodes, and the
 summarizer's statement and expression halves) are defined in its detailed plan.
 
 Fields-only holders seen only in these signatures (`LuaSummaryTypeScope`, `NodeKind`, `LuaLinkScc`,
-`LuaLinkInputs`, `LuaLinkedScc`, `LuaLinkedClass`, `LuaLinkPass`, `LuaSettle`, `LuaLinkEntryKind`, `LuaLinkWatch`, `LuaRelinkSeeds`,
+`LuaLinkInputs`, `LuaLinkedScc`, `LuaLinkedClass`, `LuaLinkedClassShape`, `LuaLinkedGenerics`, `LuaLinkMapped`, `LuaDeclTable`, `LuaLinkPass`, `LuaSettle`, `LuaLinkEntryKind`, `LuaLinkWatch`, `LuaRelinkSeeds`,
 `LuaRelinkOutcome`, `LuaRelinkReport`, `LuaRelinkKind`, `LuaDropCause`, `LuaHoleMemo`, `LuaModuleMemo`, `LuaOwnersMemo`, `LuaLinkLookups`, `LuaLinkSemantics`) are defined by the owning story's detailed plan.
 
 Apart from `LuaLinkService`, which is constructed with its `Project` as `LuaSourceChangeTracker` is, no
@@ -155,7 +156,12 @@ members attached to a class by name.
 `LuaSymFunction(local, generics: List<String>, params: List<LuaSymParam>, declaredReturns:
 List<LuaSymType>?, inferredReturns: List<LuaSymType>, declaredSignature: Boolean, implicitSelf: Boolean)`.
 Return lists are per slot. `implicitSelf` is true for a function declared `function a:m()`, whose `params`
-exclude `self`; TYPE-25-03 adds it. `inferredReturns[i]` is the `Union` of slot `i` over every `return` in the body.
+exclude `self`; TYPE-25-03 adds it. `declaredSignature` is true for a `fun(...)` type, and, from TYPE-25-05, for
+a declared function when some entry of its `params` has a type, that is, a `---@param` tag names one of its
+parameters. That is the recursive engine's rule (`declaredSignature = params.isNotEmpty()` over the tag
+parameters less an implicit `self`, `LuaTypeManagerImpl.kt:841`, `:736`), except for a tag that names no
+parameter (risks-and-gaps Gap 2.11), and it is derivable from the digest rendering's parameter types (§3.5).
+TYPE-25-05's `testDeclaredSignatureFromParamTags` is what separates it from a rule counting every tag. `inferredReturns[i]` is the `Union` of slot `i` over every `return` in the body.
 
 `LuaFileSummary(export: LuaSymType, globals: Map<String, LuaSymType>, classParts: Map<String,
 List<Int>>, classGenerics: Map<String, List<String>>, aliases: Map<String, LuaSymType>, patches:
@@ -821,8 +827,15 @@ TYPE-25-R-13 tests the result.
 
 An export digest is SHA-256 over the key's **digest rendering**: its atoms in canonical order, and
 for each reachable table or function node its fields, bases, parameters and returns, followed through
-nodes with a visited set and no depth limit, numbered in first-visit order. A `Class` atom renders as
+nodes with a visited set and no depth limit, numbered in first-visit order. A function node also renders its
+implicit `self` and its own generic names, which `toLuaType` converts (§3.7): `F<n>`, then `S` when
+`implicitSelf` is true, then `G[<generics joined by ,>]` when it has any, then `(<params>)->…`. Both are
+omitted at their defaults, so a function with neither renders as before. A `Class` atom renders as
 its name and arguments only, because a reader of a class's members records `LuaExportKey.Class`.
+A `LuaLinkedClass` (the answer of `Class(n)`) renders its shape and then its members:
+`B[<bases joined by ,>]G[<generic names joined by ,>]F[<field>=<generic>; …]A<alias rendering, or nothing>;`,
+then `name=rendering;` per member in name order. The shape is what `classType` converts besides the members
+(§3.7), so a change to it bumps the watch.
 
 `refresh()` in dumb mode, or when `LuaSummaries.of` throws `IndexNotReadyException`, publishes nothing
 and returns the published generation; the snapshot then answers from the published state, and the
@@ -847,32 +860,137 @@ and returns the published generation; the snapshot then answers from the publish
 |---|---|
 | `resolveModule(name, context)` | `LuaLinkedTypes.moduleType`: R1's module file, `LuaLinkService.export`, converted |
 | `resolveGlobal(name, context)` | `LuaLinkedTypes.globalType`: `LuaLinkService.global(name)`, converted |
-| `resolveType(name, context)` for a class or alias | `LuaLinkedTypes.classType`: `linkedClass(name)` converted to a `LuaClassType` with `superTypes`, members, `typeParameters` and `methodTemplates`; an alias converts its target |
-| `functionTypeOf(decl)`, decl in another file | `LuaLinkedTypes.declarationType(decl)`: `LuaLinkService.declaration(fileOf(decl), LuaDeclPaths.pathOf(decl))`, converted; null when the path is null |
+| `resolveType(name, context)` for a class or alias | `LuaLinkedTypes.classType`: `linkedClass(name)` converted by `toClassType`, with no guard, since a class's bases are cut to a DAG before conversion (Cycle cut, below); a name holding `<` keeps `resolveParameterized`, whose head comes back through this door |
+| `functionTypeOf(decl)`, decl in another file | `LuaCrossFileTypes.valueTypeOf(decl, from)` → `LuaLinkedTypes.declarationType(decl)`: the `Declaration(fileOf(decl), LuaDeclPaths.pathOf(decl))` answer, converted; null when the path is null or `LuaDeclPaths.isCurrent` is false (the summary's declaration keys differ from the file's paths) |
 | `functionTypeOf(decl)`, decl in the same file | unchanged: `forFile` serves the in-progress snapshot |
-| `LuaMemberResolution.requiredModuleType`, `LuaMethodChainInlayHintProvider.inferredReturnNames`, `LuaParameterInlayHintsProvider` declaration reads, declaration in another file | `LuaLinkedTypes.moduleType` or `declarationType`; a same-file declaration stays on `forFile` |
+| `LuaMemberResolution.requiredModuleType`, `LuaMethodChainInlayHintProvider.inferredReturnNames`, `LuaParameterInlayHintsProvider` declaration reads, declaration in another file | `LuaLinkedTypes.moduleType`, or `LuaCrossFileTypes.valueTypeOf`; a same-file declaration stays on `forFile`; `inferredReturnNames` reads return slot 0 only |
 
-**Conversion.** `LuaLinkedTypeConverter` keeps a map from atom to the `LuaType` it produced, and
-registers each table placeholder before filling its members, as `LuaTypes.tableToLuaType` does, so a
-cyclic value converts to a cyclic object graph in one pass:
-- `Prim` → the matching `LuaPrimitiveType` constant;
-- a table node → `LuaClassType` named `n` when `names(t) = {n}`; a `LuaUnionType` of one `LuaClassType`
-  per name, in name order, when it has several; else `LuaTableLiteralType`;
-- a function node → `LuaFunctionType` with `declaredSignature` copied;
-- `Class(n, args)` → `LuaTypeReference(n)`, instantiated by `LuaGenericSubstitution.instantiate` when
-  `args` is non-empty, so class members are resolved lazily through `classType`;
-- several atoms → `LuaUnionType`;
-- `Unknown`, or an empty value → `LuaPrimitiveType.UNKNOWN`.
+**Conversion.** A door converts in the `LuaLinkSession` that answered it: `LuaLinkService.converted(key,
+convert)` runs the key's own answer (`LuaLinkWatching.answerOf`) and then `convert(answer, session.reader)`,
+inside the watch's read level when the watch is new. The watch renders the unconverted answer.
 
-A member's `sourceElement` is found from `locations` (risks-and-gaps Gap 2.2). The **parity rendering**
-writes the converted structure as text, with members in name order, for comparison with the recursive
-engine only; digests use §3.5's rendering.
+**Conversion cache.** Converted answers are cached on the `LuaLinkState` they were answered over, keyed by
+`LuaExportKey`. The state is immutable, so a cached answer is valid exactly as long as its state is published, and
+it is dropped with the state. `converted` first calls `refresh()`, so a hit is never served over a state an edit
+has outdated; then a hit on the published state's cache is the answer, with no query. On a miss the query runs,
+and its converted answer is stored in the cache of the state the query answered over (the state it published, or
+the one it started from when it published none); when an entry is already there, that entry is the answer. So,
+within one published state, every door call for a key returns the same instance, and every `LuaTypeReference` to a
+class `n` resolves to the same `LuaClassType`. `LuaGraphType.fromLuaType`'s `visited` map and the `LuaClassType`
+walks are keyed by instance, and a converted named table is a class whose base is a reference to its own name
+(Per atom, below), so without that identity each resolution yields a new instance and those walks do not end
+(executed: TYPE-25-05's plan, Executed before this plan). Every reference held by a cached type, `context`
+and `sourceElement` included, therefore lives no longer than the state, which the next source change replaces, as
+today's `typeCache` entry lives until the next `PsiModificationTracker` tick (`LuaTypeReference.kt`, Lifetime). The converter
+reads only through `reader.evalAt`, `reader.names` and `reader.fileOf`, on a node's fields, bases, index value,
+parameters and returns, which are the reads §3.5's digest rendering makes, so a stored watch's reads cover its
+conversion. A conversion calls no door and no `LuaLinkService` query: a class is a lazy `LuaTypeReference`,
+resolved later through `resolveType` and so through `classType`.
 
-**Snapshot dependencies.** Under the switch, `LuaTypesSnapshot.forFile` records the `LuaExportKey`s that
-its build read and depends on `psiFile`, `LuaLinkReadTracker(keys, generation)` (§3.5) and the
-target-modification tracker.
-It does not open a `LuaTypeSourceRecorder` frame. `LuaTypeManagerImpl`'s answer caches are bypassed,
-because the link state is the cache.
+**Cycle cut.** This paragraph is the rule's one home. `LuaClassType`'s `visited` sets restart at each
+`LuaTypeReference` (`LuaStructuredTypes.kt:61`, `:82`, `:109`), so `getMembers`, `resolveMember` and
+`isAssignableTo` on `@class A : B` / `@class B : A` recurse until the stack overflows: today's engine does so with
+the switch off (TYPE-25-05's plan, Executed before this plan). Under the switch no converted class has a cyclic
+base chain, because `classShape(n).bases` (Class shape, below) is already cut:
+- The class-base graph has an edge `a → b` for each name `b` in `a`'s uncut bases.
+- The edge `n → b` is dropped when `b` reaches `n` in that graph and `b < n` by `String.compareTo`.
+- `b` reaches `n` exactly when the edge closes a cycle, so `n` and `b` share an SCC. Within an SCC only edges
+  from a lower to a higher name survive, and those cannot form a cycle. An edge between SCCs is never dropped.
+
+Every name `n`'s SCC is reachable from `n`, so the cut computed from `n`'s reachable bases equals the cut of the
+whole graph. It depends only on the published state, never on which class was converted first. The state links
+closures on demand and holds no complete class graph, so the cut is computed per class, inside the query that
+answers `Class(n)`. It is stored with the state as part of that answer, which the conversion cache holds. The
+reads it makes are the reachable classes' shape reads, so they are in `Class(n)`'s watch, and a change that
+moves the cut changes `n`'s digest rendering.
+
+The linked `resolveType` branch therefore has no guard and forces no resolution. `@class A : B` / `@class B : A`
+keeps `A → B` and drops `B → A`: `A`'s members are `a` and `b`, and `B`'s are `b`. A cyclic hierarchy is an error
+in the source; what it loses is risks-and-gaps Gap 2.11's.
+
+`toLuaType(value)` keeps a map from `LuaLinkAtom.key` to the `LuaType` it produced. A table registers its
+placeholder before its fields are converted, as `LuaTypes.tableToLuaType` does, and a function registers
+`LuaPrimitiveType.FUNCTION` until it is built, so a cyclic value converts to a cyclic object graph in one pass.
+A value's atoms convert one by one, in atom order, into a set of distinct types: no type is
+`LuaPrimitiveType.UNKNOWN`, one is that type, and several are a `LuaUnionType` of them in that order. Per atom:
+- `Prim(k)` → `LuaPrimitiveType.PRIMITIVES[k] ?: UNKNOWN`; `Unknown` → `UNKNOWN`.
+- `Class(n, [])` → `LuaTypeReference(n, context)`; `Class(n, args)` → `LuaParameterizedType(LuaTypeReference(n,
+  context), args.map(toLuaType))`, instantiated lazily (`LuaComplexTypes.kt:112`).
+- A TABLE node `t` with members map `m`:
+  - `names(t) = [n]` → `LuaClassType(n, superTypes = [LuaTypeReference(n, context)], localMembers = m)`. The
+    reference brings the class's members and bases from every part; `m` holds `t`'s own fields, which win.
+  - several names → a `LuaUnionType` of one such `LuaClassType` per name, in name order, sharing `m`.
+  - no name, no fields, no bases, an index value `i` → `LuaArrayType(toLuaType(evalAt(t, i)))`.
+  - otherwise → `LuaTableLiteralType(m)`; after its own fields, each base value's converted
+    `LuaTableLiteralType` or `LuaClassType` members are added where `m` has no such name (a `LuaTypeReference` base
+    is not expanded, since that would call a door).
+
+  `m` holds, for each field `f` in name order, `LuaTypeMember(f, toLuaType(evalAt(t, term)), sourceElement =
+  sourceOf(value))`.
+- A FUNCTION node with summary function `fn` → `LuaFunctionType(params, returnType, typeParameters,
+  declaredSignature = fn.declaredSignature, implicitSelf = fn.implicitSelf)`: each `LuaSymParam(p, type)` is
+  `LuaParameter(p, type?.let { termType(node, it) } ?: UNKNOWN, isVararg = p == "...")`; `returnType` is
+  `termType` of the first of `fn.declaredReturns ?: fn.inferredReturns`, else `LuaPrimitiveType.VOID`;
+  `typeParameters` is `fn.generics.map { LuaGenericType(it) }`. `countsArguments` stays false.
+- `termType(node, term)`: a `Generic` or `Capture` term whose `evalAt` is exactly `{Unknown("generic")}` (unbound)
+  is `LuaGenericType(term.name, capture = term is Capture)`; a `LuaSymType.Union` is the `LuaUnionType` of its
+  members' `termType`s; any other term is `toLuaType(evalAt(node, term))`.
+- `sourceOf(value)` (risks-and-gaps Gap 2.2): for the first FUNCTION node atom of `value`, the element at offset
+  `fileOf(ref).summary.locations.functions[ref.local]` of its file (`PsiManager.findFile` then `findElementAt`),
+  its `LuaFuncDecl` ancestor-or-self when that starts at the offset, else null; null when `value` has no
+  function node or `locateSources` is false (a test switch).
+
+`toClassType(linked)`: when `linked.shape.alias` is non-null, `LuaAliasType(name, toLuaType(alias))`. Otherwise
+`LuaClassType(name, superTypes = shape.bases.map { LuaTypeReference(it, context) }, localMembers, typeParameters =
+shape.generics.names.map { LuaGenericType(it) }, methodTemplates)`. `localMembers` holds, for each `(f, value)` of
+`linked.members` in name order, `LuaTypeMember(f, type, sourceElement = sourceOf(value))`, where `type` is
+`LuaGenericType(g)` when `shape.generics.fields[f] = g`, so a generic class instantiates
+(`LuaGenericSubstitution.instantiate`), and `toLuaType(value)` otherwise. `methodTemplates` holds each `localMembers`
+entry whose type is a `LuaFunctionType` with `declaredSignature` and non-empty `typeParameters`. What this
+conversion does not carry is risks-and-gaps Gap 2.11.
+
+**Class shape.** `LuaLinkReader.classShape(n)` computes a `LuaLinkedClass`'s shape in its session, over
+`parts = eval.members.classParts(n)` (`LuaLinkMembers.kt:92`), the class's tables from every owner of `c:<n>`:
+- `bases`: for each part `(file, table)` and each term `b` of `table.bases`, the atoms of
+  `readOut(eval.eval(file, b, LuaGenericEnv.EMPTY))`; a `Class` atom gives its name, a TABLE `Node` gives
+  `names(node)`. Names are kept first-seen, with duplicates and `n` itself dropped, so the
+  `setmetatable(M, { __index = M })` idiom does not make a class its own base. Then the Cycle cut (above) drops
+  each `b` with `b < n` that reaches `n`. Reachability is a breadth-first walk over the same uncut base lists of
+  the names it meets, each computed once per call. `LuaLinkReader.uncutBases(name)` is this bullet before the
+  cut.
+- `generics.names`: the first non-empty `file.summary.classGenerics[n]` over the parts, else empty.
+- `generics.fields`: each `(field, term)` of each part's `table.fields` with `term` a `LuaSymType.Generic` whose
+  `scope == classScope(n)` (`LuaSymType.kt:106`), as `field → term.name`; the first part's entry wins.
+- `alias`: R6's pre-filter as `classRef` runs it (`LuaLinkEval.kt:207-227`): for every file of
+  `eval.inputs.files.owners("c:$n")`, an ALIAS read is recorded (`recordNamed(LuaLinkEntryKind.ALIAS, owner, n)`,
+  made `internal`), then the owners whose `eval.cells.summaryOf(owner).summary.aliases` holds `n` are kept. None
+  kept: null. Otherwise `readOut(eval.eval(first, LuaSymType.ClassRef(n, emptyList()), LuaGenericEnv.EMPTY))`,
+  which is R6 with its cycle guard. Recording every owner, not only the alias holders, is what bumps the watch when
+  an alias is added to a file that already owns the class name: that edit moves no OWNERS or CLASS entry.
+
+The parity rendering writes the converted structure as text, with members in name order, for comparison with the
+recursive engine only; digests use §3.5's rendering.
+
+**Snapshot dependencies.** Both engines store their snapshot under `LuaTypesVisitor.KEY`. `forFile`'s provider
+reads the switch when it computes, and again after (§4.1): under it, `LuaLinkedSnapshots.result` takes `generation =
+refresh()`, builds the snapshot inside `LuaTypeSourceRecorder.recordingFor(psiFile)`, registers the frame in
+`LuaTypeSourceRecorder.snapshotFrames` as `forFile` does today, and depends on `psiFile`,
+`LuaLinkReadTracker(frame.linkKeys, generation)` (§3.5) and the target-modification tracker. A flip bumps the target
+tracker (§4.1), so whatever the other engine stored is recomputed; one key keeps `forFile`'s in-progress and
+retention handling, and the MAINT-60 sweep's prebuilt probe, engine-independent. `LuaTypeManagerImpl`'s answer
+caches and type-door frames are bypassed: the link state and its conversion cache are the cache.
+
+The keys ride the source frames `LuaTypeReference` already memoizes and replays (`LuaTypeReference.kt:43`, `:53`).
+`LuaTypeSourceRecorder.SourceFrame` gains `linkKeys: MutableSet<LuaExportKey>`, copied by `absorb` and
+`absorbCovered` and counted by `isEmpty`; `LuaTypeSourceRecorder.reportLinkKey(key)` adds a key to every open
+frame. Every door reports its key before it consults the conversion cache, so a hit reports too. A reference
+resolves inside a frame of its own and replays that frame on every read, so a reference resolved once, in an
+earlier build or outside any build, still delivers `Class(n)` and the keys its resolution read to each later build
+that reads through it. With the conversion cache, references are shared across every build over one state, so a key
+recorded only on a reference's first resolution would leave every later build without it (risks-and-gaps Gap 2.4).
+Each reported key was queried by a door, so each has a watch. A door in dumb mode returns before reporting anything;
+the `DumbService` term of the tracker moves when indexing ends. With the switch off no door reports a key, and
+`linkKeys` stays empty.
 
 ### 3.8 Threading, read actions and cancellation
 - The indexer runs on the platform's indexing threads with the file's PSI from `FileContent.psiFile`,
@@ -888,16 +1006,48 @@ because the link state is the cache.
 - `ProgressManager.checkCanceled()` runs before each fixpoint pass, each SCC, each closure step and each
   re-evaluation under a non-empty env (§3.3 Cells). A
   `ProcessCanceledException` propagates, and the published state is unchanged.
-- No new EDT work: the linker runs wherever the snapshot build runs today.
+- The conversion cache (§3.7) is read and written inside the caller's read action, with a
+  `ConcurrentHashMap` per state; two threads that miss on one key both convert, and the first stored entry is
+  what both return.
+- `LuaTypeReference` keeps its synchronized `by lazy` (`LuaTypeReference.kt:43`). A reference the converter made
+  is shared, through the conversion cache, by every thread reading the state, so its lock is the one that could
+  deadlock. While a thread holds it, the lazy body runs `resolveType(n)`, then `classType(n)`, then a cache hit or
+  one query and its conversion. None of these reads a `LuaTypeReference`, and none waits for another thread:
+  - the conversion calls no door (§3.7);
+  - the linked branch forces no base, because bases are cut before conversion (§3.7, Cycle cut);
+  - the cache is a `ConcurrentHashMap.putIfAbsent`, and publication is a `compareAndSet`;
+  - neither holds a lock while it calls out.
+
+  So a holder of a converter reference's lock takes no other lock and always finishes, and no wait-for cycle can
+  form. A guard plus forced bases inside the lazy is what would deadlock: two threads would each hold one
+  reference of a cyclic pair and wait on the other's. `LazyThreadSafetyMode.PUBLICATION` is not needed, and it
+  would change the switch-off engine's concurrency.
+- No new EDT work: the linker runs wherever the snapshot build runs today. The one EDT task is a flip's daemon
+  restart (§4.1): `LuaTypeEngineSwitch.isLinked()` runs wherever `forFile` runs, often inside a read action and
+  inside a `CachedValue` provider, so it never restarts the daemon itself. It schedules
+  `ApplicationManager.getApplication().invokeLater({ DaemonCodeAnalyzer.getInstance(p).restart(reason) },
+  p.disposed)` per project, as `LuaRockspecTrustListener.kt:17-20` schedules its restart, with the
+  non-deprecated `restart(Object reason)` (`DaemonCodeAnalyzer.java:64`; the no-argument `restart()` at `:55` is
+  `@Deprecated`).
 
 ## 4. Migration
 
 ### 4.1 The switch
 `<registryKey key="lunar.types.linkedEngine" defaultValue="false" restartRequired="false"
 description="Type engine: answer cross-file types from linked summaries"/>` in `plugin.xml`. Tests set it
-with `Registry.get("lunar.types.linkedEngine").setValue(true, testRootDisposable)`. Changing the value
-increments `LuaProjectSettings`' `targetModificationTracker` for every open project, so every snapshot
-rebuilds under the new engine. Both engines stay complete and selectable until TYPE-25-06.
+with `Registry.get("lunar.types.linkedEngine").setValue(true, testRootDisposable)`; a test JVM started with the
+system property `lunar.types.linkedEngine=true` (`-PlinkedEngine`) reads it on (DR-15). **Flip detection.**
+`LuaTypeEngineSwitch.isLinked()` compares the registry value with the last value it stored. On a difference it
+first increments `LuaProjectSettings`' `targetModificationTracker` for every open project, so every snapshot
+rebuilds under the new engine, and schedules a restart of each project's `DaemonCodeAnalyzer` on the EDT (§3.8),
+so open editors re-highlight; only then does it store the new value. A thread that finds the stored value already equal to the registry's returns
+without bumping, and it can find it equal only after some thread has bumped. `forFile` calls `isLinked()` before it
+consults the cache, so every `forFile` that answers under the new value reads the cache after the bump, with no
+registry listener to deliver. Two threads that both see the difference both bump, which costs one extra
+recomputation. A build already running when the flip lands would otherwise be stored as current, because
+`CachedValueBase` stamps the dependencies after computing (`CachedValueBase.java:50-52`), after the bump; so
+`forFile`'s provider reads the switch again after the build and, when it changed, stores the result with
+`ModificationTracker.EVER_CHANGED`, which the next read recomputes. Both engines stay complete and selectable until TYPE-25-06.
 
 ### 4.2 The parity measure
 The parity measurement is TYPE-25-06's first step and its acceptance gate (DR-11). It runs both engines
@@ -932,7 +1082,9 @@ corpus baselines with every change classified, and verifies each surface live.
 
 ### 4.4 Deletion
 Deletion is the second half of TYPE-25-06, after the default is on. It removes the switch and, with it:
-- `LuaTypeSourceRecorder` and `LuaDoorRead`;
+- `LuaTypeSourceRecorder`, except what linked snapshots record their keys through (§3.7 Snapshot dependencies):
+  `SourceFrame` with `linkKeys` only, the frame stack, `recording`, `recordingFor`, `replay`, `reportLinkKey` and
+  `snapshotFrames`; and `LuaDoorRead`;
 - every part of `LuaSourceChangeTracker` except `fileChanged`, `structureChanged`, `countOf`, `counts` and
   `structureCount`;
 - `LuaTypeFingerprint`;

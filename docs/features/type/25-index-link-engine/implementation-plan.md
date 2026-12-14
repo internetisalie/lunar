@@ -1405,9 +1405,432 @@ two `-PwithLinkSweep` runs passing their gates; the fuzzer gate passed; two `-Pw
 gates; and the settle either has `testSettleFalsifier` or is deleted (Phase 3, The settle's falsifier).
 
 ### TYPE-25-05: Linked lookups behind the switch
-- **Scope:** the switch `lunar.types.linkedEngine` and, behind it, `LuaLinkedTypes`, `LuaLinkedTypeConverter`, `refresh()` before the snapshot `CachedValue`, the snapshot dependency under the switch, and the consumers' cross-file reads (design §3.7, §4.1); settles Gap 2.2 and Gap 2.4. `LuaDeclPaths.pathOf`/`find` run a whole walk per call and `declarationsOf` does not catch `StackOverflowError` as the indexer does: cache per file stamp, check the summary's stamp before trusting a path (DR-03), and guard deep files.
+- **Scope:** the switch `lunar.types.linkedEngine` and, behind it, `LuaLinkedTypes`, `LuaLinkedTypeConverter`, `refresh()` before the snapshot `CachedValue`, the snapshot dependency under the switch, and the consumers' cross-file reads (design §3.7, §4.1); settles Gap 2.2 and Gap 2.4. `LuaDeclPaths.pathOf`/`find` run a whole walk per call and `declarationsOf` does not catch `StackOverflowError` as the indexer does: cache per file stamp, check the summary's stamp before trusting a path (DR-03), and guard deep files. A function node's digest rendering gains its implicit `self` and generic names (design §3.5).
 - **Size:** L. **Depends on:** TYPE-25-02, TYPE-25-04.
-- **DRs before its detailed plan:** none of its own; TYPE-25-04's relink sweep must have passed.
+- **DRs before its detailed plan:** none of its own; TYPE-25-04's relink sweep must have passed (it did, TYPE-25-04 Phase 5).
+- **DRs it runs:** DR-15 to DR-19, each in the phase its row names (risks-and-gaps).
+
+#### Detailed plan
+New production code is in `net.internetisalie.lunar.lang.psi.types.link` unless a bullet names another package;
+unit tests go in `src/test/kotlin/net/internetisalie/lunar/type/link/`. The story extends `LuaDeclPaths`,
+`LuaLinkService`, `LuaLinkState`, `LuaLinkSession`, `LuaLinkReader`, `LuaLinkEval`, `LuaLinkRendering`,
+`LuaLinkWatching`, `LuaSummarizerStatements`, `LuaSummaryIndex`, `LuaTypeSourceRecorder`,
+`LuaTypesSnapshot.forFile`, `LuaTypeManagerImpl`'s doors, `LuaProjectSettings.State`, the consumers of design §3.7
+and the MAINT-60 sweep, and replaces nothing. With the switch off every changed path takes its existing branch,
+except the digest rendering and the summary's `declaredSignature`, which only the linker reads; a source frame's
+`linkKeys` stays empty, because no door reports a key.
+
+**Executed before this plan**, on the libvirt builder, each probe reverted afterwards. This block is the one home
+for their values, which are transcribed from the probes' printed output; that output was not preserved.
+- A probe at `0de720c7`, switch off, instrumenting each consumer site of Phase 4.
+- A prototype at `8571142d`, switch on, of:
+  - the converter and the `globalType`, `moduleType` and `classType` doors;
+  - a linked `resolveType` branch that used a `resolvingTypes` guard with forced bases, since replaced by design
+    §3.7's Cycle cut, which no probe ran;
+  - the conversion cache;
+  - a summarizer `declaredSignature` rule.
+
+The results:
+- **Cyclic hierarchy**: `@class A : B` / `---@field a integer` in `a.lua` and `@class B : A` / `---@field b
+  integer` in `b.lua`, then `resolveType("A")`'s `getMembers()`, `resolveMember("zz")` and `isAssignableTo(STRING)`.
+  - Switch off (`0de720c7`): `A`'s base `B` resolves back to the same `A` instance, and all three throw
+    `StackOverflowError`.
+  - Switch on with the cache, no cut and no forced bases, the guard never firing: all three throw
+    `StackOverflowError`. That is the no-cut case the Phase 3 mutation reproduces.
+  - Switch on with the guard and forced bases: `members=[a, b] missing=null assignable=false`, and `B`'s base was
+    `unknown`, with the cut edge depending on resolution order. That is the order-dependence and the in-lazy
+    resolution the Cycle cut removes.
+- **The conversion cache**: `lib.lua` = `local _ = 0` / `---@class Builder` / `Builder = {}` /
+  `function Builder:m() return self end`, and `use.lua` = `local b = Builder` / `local r = b:m():m()`.
+  - With the cache: `materialize=Table sameGlobal=true sameClass=true r=Builder`.
+  - Without it: `sameGlobal=false sameClass=false`, and `materialize` and `r` threw `StackOverflowError`.
+  - An edit and a `refresh()` published a new state: `same=true afterRelinkSame=false generation=1 b=number`.
+- **Link keys in a second build**: `r1.lua` and `r2.lua`, each `local k = require("k")` / `local z = k.z`, with
+  `K`'s parts in `k.lua` and `x.lua`. Both builds recorded `Global(name=require),Module(…),Class(name=K)`. After
+  `x.lua` gained `X.z = 1`, `r2.lua` rebuilt with `z` as `number` (`afterEditSame=false z2after=number`). The same
+  held with keys kept outside the source frames, so this fixture does not show the replay (risks-and-gaps Gap 2.4).
+- **Declared signature**: two summarizer rules were run on the fixtures below, the plan's
+  `params.any { it.type != null }` and one counting every tag but an implicit `self`. Their output was identical,
+  because every tag named a parameter. These fixtures do not separate the rules; `testDeclaredSignatureFromParamTags`
+  and `testDeclaredSignatureParity` test the plan's rule.
+  - `lib.lua` = `---@class L` / `local L = {}` / `---@param a number` / `---@param b number` /
+    `function L.f(a, b) end` / `return L`, called from `use.lua` through `require("lib")` as `L.f(1)`,
+    `L.f("x", 2)` and `L.f(1, 2, 3)`:
+    - Off: `f=declared=true … params=[a:number, b:number] returns=unknown`. Errors are only hypotheses:
+      `Too many arguments … got 3`, and `fun(a, b) | fun(a, b) is not assignable to fun(p)`.
+    - On: `f=declared=true … params=[a:number, b:number] returns=void`. Errors: `ERROR:string is not assignable
+      to number`, `WARNING:Too few arguments…`, `WARNING:Too many arguments…`.
+    - On, without the rule: `declared=false`, and all three are `HYPOTHESIS`.
+  - `---@param self S` on `function S:m(a)`:
+    - Off: `declared=false … params=[] returns=unknown`.
+    - On: `declared=false … params=[a:unknown] returns=void`.
+- **Method templates.** `t.lua` = `---@class T` / `local T = {}` / `---@generic V` / `---@param v V` /
+  `---@return V` / `function T:keep(v) return v end` / `return T`, with `use.lua` = `local T = require("t")` /
+  `local r = T:keep("s")`:
+  - With either summarizer rule: `templates=[keep] genericMethod=true keep=declared=true self=true generics=[V]
+    params=[v:V] returns=V`, and `r=string`, as with the switch off.
+  - Without the rule: `templates=[] genericMethod=false keep=declared=false`, and `r=V`.
+- **Rendering**, switch off.
+  - Today's rendering is unchanged by both of these edits, so the module's watch is not bumped; Phase 2's `S` and
+    `G[…]` markers are what change it:
+    - `local M = {}` / `function M:run(a) end` and the same file with `M.run` both render
+      `{T0{run={F1(a:,)->I[]};}B[]}`;
+    - `---@generic T` renamed to `U` in a generic member renders the same.
+  - With Phase 2's rendering change applied and `LuaLinkerTest.kt:128` updated as that bullet says, every test
+    class in `net.internetisalie.lunar.type.link` ran green, the TYPE-25-04 relink and fuzzer tests among them.
+- **Consumer reach, cross-file, with the switch off and on:**
+  - `LuaExpectedCallbackResolver.functionTypeOf` is reached by `lib.lua` = `lib = {}` /
+    `---@param cb fun(n: number)` / `function lib.each(cb) end` with `test.lua` = `local lib = require(modname)` /
+    `lib.each(function(x) end)`; `x` infers `number` both ways.
+  - It is not reached by a colon call through a literal `require` (`m:each(fn)`, with and without `---@class`),
+    nor by a global table's colon call (`M:each(fn)`). The `---@class` and global-table forms infer `x` as
+    `number` without it.
+  - `LuaMethodChainInlayHintProvider.inferredReturnNames` is reached by Phase 4's chain fixture both ways. There,
+    `---@field setName any` shadows `function Builder:setName`, and the linker answers that member as
+    `{any|F0(n:,)->I[…]}`.
+  - `LuaParameterInlayHintsProvider.resolveStandardCall`'s declaration fallback, switch off, is reached only by a
+    global function declared inside another function's body (`paramStandard lib.lua from test.lua`). Switch on, it
+    is reached by nothing tried: the linker answers that callee as `{F0(a:,b:,)->I[]}`, so the callee's type
+    answers first.
+  - Its `resolveMethodCall` fallback is reached by no fixture tried, either way: colon calls through a literal
+    `require`, an unknown local, an undeclared global, and a dynamic `require` with a nested or a bare receiver.
+
+Every other runtime premise is one of DR-15 to DR-19, and every value in a test table is confirmed only by the
+production test, which the row's mutation must turn red.
+
+**Switch-on tests** extend the new `abstract class LuaLinkedTestCase : LuaRelinkTestCase()` (`type/link/`). Its
+`setUp` calls `LuaLinkService.getInstance(project).resetForTest()` and
+`Registry.get(LuaTypeEngineSwitch.KEY).setValue(true, testRootDisposable)`, and exposes
+`linked = LuaLinkService.getInstance(project)`, the service snapshots read (`LuaRelinkTestCase.service` is a
+separate instance). It inherits `add`, which holds every file's PSI so an edit is never a structure move
+(Gap 2.10), and `refreshEdit`, after which a test calls `runReadAction { linked.refresh() }`. "Case 5's files"
+are `c.lua` = `local d = require("d")` / `local n = d.name` and `d.lua` = `local function helper() return 1 end` /
+`return { name = "s" }`; "read `c.lua`" is `runReadAction { LuaTypesSnapshot.forFile(c) }`, and "`n`" is
+`graphTypeToLuaType(getValueType(<n's name in local n>))` of that read. A door's `ctx` is the PSI file of the
+test's first file. Test specs use `requireNotNull`, never `!!`.
+
+**Phase 1: declaration paths.** [Must] Independent of the switch; lands first.
+- `LuaDeclPaths` (`LuaDeclPaths.kt:15`) gets `internal fun tableOf(file: LuaFile): LuaDeclTable` =
+  `CachedValuesManager.getCachedValue(file) { CachedValueProvider.Result.create(LuaDeclTable(declarationsOf(file)), file) }`:
+  one walk per PSI modification of the file. New `internal class LuaDeclTable(entries: List<Pair<String, PsiElement>>)`
+  with `val paths: Set<String>`, `fun pathOf(element: PsiElement): String?` (an `IdentityHashMap`) and
+  `fun find(path: String): PsiElement?` (a `HashMap`), both built in its constructor. `pathOf` (`:19`) becomes
+  `tableOf(file).pathOf(enumeratedForm(decl))` and `find` (`:25`) `tableOf(file).find(path)`; their contracts
+  are unchanged.
+- `declarationsOf` (`:16`) catches `StackOverflowError`, logs
+  `LOG.warn("No declaration paths for ${file.name}: the walk overflowed the stack", overflow)` and returns an
+  empty list, as the indexer does (`LuaSummaryIndex.kt:50-55`); `LOG` is `logger<LuaDeclPaths>()`.
+- New `fun isCurrent(file: LuaFile, summary: LuaFileSummary?): Boolean`: `summary != null &&
+  summary.declarations.keys == tableOf(file).paths`. A summary carries no stamp; its declaration keys are the
+  check. DR-03 found the index and PSI both answer for the committed document, so this is false only while the
+  index lags the PSI, and `LuaLinkedTypes.declarationType` then answers null.
+
+  | Test (`LuaDeclPathsTest`) | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testTableCachedUntilEdit` | `paths.lua` (the class's `source`) | `assertSame(tableOf(f), tableOf(f))`; after appending `local z = 1` in a write command and committing, `assertNotSame` the earlier table, and `find(f, "local:z#0")` is the new declaration | no cache: the first `assertSame` fails; a provider depending on `ModificationTracker.NEVER_CHANGED`: `find` is null |
+  | `testDeepFileHasNoPaths` (DR-18) | `deep.lua`: 400 nested `do` blocks around `local x = 1`, configured on the test thread | on `Thread(null, r, "deep-paths", 128 * 1024)`, `r` = `runReadAction { declarationsOf(f) }`, the result is empty and the thread's uncaught-exception handler saw nothing; control: on the test thread the result's paths are `["local:x#0"]` | removing the catch: the handler records `StackOverflowError` |
+  | `testIsCurrent` | `paths.lua`, `other.lua` = `local q = 1` | `isCurrent(paths, LuaSummaries.of(paths.vf, project))` true; with `other.lua`'s summary false; with null false | `isCurrent` returning true for a non-null summary |
+
+**Phase 2: the switch, the rendering and the converter.** [Must] Nothing calls a linked door yet.
+- `plugin.xml`: design §4.1's `<registryKey …/>`, beside `LuaLinkService`'s `<projectService>` (`plugin.xml:593`).
+- `LuaTypeEngineSwitch.kt` (package `…lang.psi.types`): `object LuaTypeEngineSwitch { const val KEY =
+  "lunar.types.linkedEngine"; fun isLinked(): Boolean }` and `@Volatile private var lastSeen = Registry.is(KEY,
+  false)`. `isLinked()`: `now = Registry.is(KEY, false)`; when `now != lastSeen`, for each `p` of
+  `ProjectManager.getInstance().openProjects` with `!p.isDefault && !p.isDisposed`, call
+  `LuaProjectSettings.getInstance(p).state.engineChanged()`, then
+  `ApplicationManager.getApplication().invokeLater({ restartDaemon(p, REASON) }, p.disposed)` (design §3.8: never
+  a restart inside the caller's read action), and only then `lastSeen = now`; return `now`. Design §4.1, Flip
+  detection, states what this ordering guarantees. `const val REASON = "Lunar type engine switched"`, and
+  `@Volatile internal var restartDaemon: (Project, String) -> Unit = { p, reason ->
+  DaemonCodeAnalyzer.getInstance(p).restart(reason) }`, with a `@TestOnly` setter: the one seam a test replaces.
+  `restart(Object)` is public and non-deprecated (`DaemonCodeAnalyzer.java:64`). The daemon's own signals do not
+  serve a test: `DaemonCodeAnalyzerImpl.restart` (`:637`) marks every file dirty and calls `stopProcess`, which
+  publishes `DAEMON_EVENT_TOPIC`'s `daemonCanceled` only when a highlighting pass is in progress
+  (`DaemonCodeAnalyzerImpl.java:740`, `:1545`), and `FileStatusMap` is `@ApiStatus.Internal`.
+- `LuaProjectSettings.State.engineChanged()`, beside `setTarget` (`LuaProjectSettings.kt:146`):
+  `(targetModificationTracker as SimpleModificationTracker).incModificationCount()`.
+- `LuaSummarizerStatements.bindParams` (`LuaSummarizerStatements.kt:358`), after its parameter loop:
+  `frame.function.declaredSignature = frame.function.params.any { it.type != null }` (design §3.2). A
+  `:`-method's `params` exclude `self`, so a `---@param self` tag alone leaves it false, as the recursive engine's
+  `withoutImplicitSelf` does. `LuaSummaryIndex.getVersion()` (`LuaSummaryIndex.kt:37`) goes from `2` to `3`, so
+  stored summaries are rebuilt: every Lua file is reindexed once, at the first start after the upgrade. The digest rendering needs no change: the flag is true exactly when some parameter
+  renders a type.
+
+  | Test (`LuaSummarizerTest`) | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testDeclaredSignatureFromParamTags` | `c.lua` = `local C = {}` / `---@param a number` / `function C.f(a, b) end` / `function C.g(a) end` / `---@param self C` / `function C:m(x) end` / `---@param x number` / `function C:n(x) end` / `---@param zz number` / `function C.h(a) end` / `return C`; the export table as `testImplicitSelf` reads it | `functionOfField` gives `declaredSignature` true for `f` and `n`, false for `g`, `m` and `h` | no assignment: `f` false; a rule counting every tag but an implicit `self` (the one the prototype also ran): `h` true; `tags.isNotEmpty()`: `m` and `h` true |
+
+- `LuaLinkRendering` (`function`, `LuaLinkRendering.kt:65`; the `F` is appended at `:70`): after `F<number>`, append `S` when
+  `function.implicitSelf` and `G[<function.generics joined by ,>]` when `function.generics` is non-empty, then
+  `(`; the KDoc's function form becomes `F<n>[S][G[…]](p:type,…)->[D[…]]I[…]` (design §3.5). The one literal
+  function rendering in the tests, `LuaLinkerTest.kt:128`, becomes `{F0S()->D[{string}]I[{string}]}`, because
+  `Shape:name` has an implicit self.
+- `LuaLinkedClass` (`LuaLinkSession.kt:11`) gains a third property, `val shape: LuaLinkedClassShape`. New holders
+  `class LuaLinkedClassShape(val bases: List<String>, val generics: LuaLinkedGenerics, val alias: LuaLinkValue?)`
+  and `class LuaLinkedGenerics(val names: List<String>, val fields: SortedMap<String, String>)`. New member
+  `internal fun classShape(name: String): LuaLinkedClassShape` of `LuaLinkReader` implements design §3.7, Class
+  shape, with its bases cut by design §3.7's Cycle cut. A private helper `uncutBases(name: String): List<String>`
+  computes the bases bullet before the cut. `cut(name, bases)` keeps `b` unless `b < name` and
+  `reaches(b, name)`; `reaches(from, to)` is a breadth-first walk over `uncutBases`, with a `HashMap` memo of
+  `uncutBases` for the call and a visited set. `LuaLinkEval.recordNamed` (`LuaLinkEval.kt:175`) becomes `internal` for it. `LuaLinkSession.linkedClass`
+  (`:66`) returns `LuaLinkedClass(name, reader.classMembers(name), reader.classShape(name))`.
+- `LuaLinkWatching`: `classRendering` (`:78`) writes the shape before the members (design §3.5, the
+  digest rendering); `answerOf` (`:59`) moves unchanged to the companion as `internal fun answerOf(key: LuaExportKey):
+  (LuaLinkSession) -> Any?`, and `fileOf` (`:83`), which it calls and which reads no instance state, moves with it
+  as a `private` companion function, so the instance's `rewatch` code and `answerOf` both reach it; `renderingOf` (`:71`) gains `is LuaLinkMapped<*> -> renderingOf(value.answer)`.
+  New `internal class LuaLinkMapped<R>(val answer: Any, val mapped: R?)` in the same file.
+- `LuaLinkState` (`LuaLinkState.kt:170`) gains, in its body, `internal val conversions =
+  ConcurrentHashMap<LuaExportKey, LuaLinkConverted>()`, with `internal class LuaLinkConverted(val value: Any?)` in the
+  same file (a `ConcurrentHashMap` holds no null). It is not copied by `dropped()` or any builder: every new state
+  starts empty (design §3.7, Conversion cache).
+- `LuaLinkService`:
+  - `attempts` (`:145`) returns `LuaQueryResult<T>`, a new `private class LuaQueryResult<T>(val value: T?, val state:
+    LuaLinkState)`: `LuaQueryResult(attempt.value, base)` where it returned `attempt.value` with no state, and
+    `LuaQueryResult(attempt.value, state)` after a winning, non-retry publish. `query` (`:134`) returns
+    `attempts(query, overflowed = false).value`.
+  - `internal fun converted(key: LuaExportKey, convert: (Any, LuaLinkReader) -> Any?): Any?`: assert read access;
+    null in dumb mode; `refresh()`; `published.get().conversions[key]?.let { return it.value }`; then, catching
+    `IndexNotReadyException` as `query` does (null), `result = attempts(LuaLinkQuery(key) { session ->
+    LuaLinkWatching.answerOf(key)(session)?.let { LuaLinkMapped(it, convert(it, session.reader)) } }, false)`,
+    `fresh = LuaLinkConverted(result.value?.mapped)`, and `(result.state.conversions.putIfAbsent(key, fresh) ?:
+    fresh).value`. The conversion runs in the session that answered (design §3.7).
+  - `@TestOnly internal fun publishedState(): LuaLinkState = published.get()`.
+  - `internal fun moduleFile(name: String): VirtualFile?` = `module(name)` (`:226`, `@TestOnly` removed)
+    `?.takeIf { it >= 0 }?.let { VirtualFileManager.getInstance().findFileById(it) }`.
+  - `@TestOnly internal fun resetForTest()` = `published.set(LuaLinkState.empty())`.
+- `LuaTypeSourceRecorder` (`LuaTypeSourceRecorder.kt`): `SourceFrame` (`:58`) gains `val linkKeys:
+  MutableSet<LuaExportKey> = ConcurrentHashMap.newKeySet()`; `absorb` (`:72`) and `absorbCovered` (`:85`) each
+  begin `linkKeys.addAll(other.linkKeys)`; `isEmpty` (`:102`) adds `&& linkKeys.isEmpty()`. New `fun
+  reportLinkKey(key: LuaExportKey)` = `routed(raw = { it.linkKeys.add(key) }, covered = { it.linkKeys.add(key) })`
+  (`routed`, `:210`), beside `reportDoorRead`. Design §3.7, Snapshot dependencies.
+- `LuaLinkedTypeConverter.kt`: `internal class LuaLinkedTypeConverter(private val reader: LuaLinkReader, private val
+  context: PsiElement)`, one per door call: `fun toLuaType(value: LuaLinkValue): LuaType`, `fun toClassType(linked:
+  LuaLinkedClass): LuaType`, a `HashMap<String, LuaType>` keyed by `LuaLinkAtom.key`, and `@TestOnly @Volatile
+  internal var locateSources = true` in its companion (DR-19). The rules are design §3.7 Conversion; it calls no
+  door and no `LuaLinkService` query.
+- `LuaLinkedTypes.kt` (package `…lang.psi.types`): `object LuaLinkedTypes` with the doors of design §2. Each first
+  returns its no-answer value when `DumbService.isDumb(project)`, before reporting anything; otherwise it calls
+  `LuaTypeSourceRecorder.reportLinkKey(key)`, and its answer is `service.converted(key) { answer, reader ->
+  LuaLinkedTypeConverter(reader, context).<toLuaType|toClassType>(answer as <LuaLinkValue|LuaLinkedClass>) } as
+  LuaType?`:
+  - `moduleType(name, context): LuaType`: `service.moduleFile(name)`, key `Module(linkFileId(file))`;
+    `LuaPrimitiveType.ANY` when there is no file, no id, or no known atom (as `doResolveModule`,
+    `LuaTypeManagerImpl.kt:345`).
+  - `globalType(name, context): LuaType?`: key `Global(name)`; null when the value has no known atom.
+  - `classType(name, context): LuaType?`: key `Class(name)`; null when `linkedClass` is null.
+  - `declarationType(decl): LuaType?`: `file = decl.containingFile as? LuaFile`, `path = LuaDeclPaths.pathOf(decl)`,
+    `LuaDeclPaths.isCurrent(file, LuaSummaries.of(vf, project))`, key `Declaration(linkFileId(vf), path)`, context
+    `decl`; null when any step fails.
+
+  A known atom is any atom but `LuaLinkAtom.Unknown`.
+- `LuaCrossFileTypes.kt` (package `…lang.psi.types`): `object LuaCrossFileTypes { fun valueTypeOf(decl: PsiElement,
+  from: PsiFile): LuaType? }`: `declFile = decl.containingFile as? LuaFile ?: return null`; when
+  `LuaTypeEngineSwitch.isLinked() && declFile != from`, `LuaLinkedTypes.declarationType(decl)`; else
+  `LuaTypesSnapshot.forFile(declFile)` and `graphTypeToLuaType(getValueType(decl))`, today's read.
+
+  The switch (`LuaTypeEngineSwitchTest`, `src/test/kotlin/net/internetisalie/lunar/type/`, a `BasePlatformTestCase`;
+  each test first calls `isLinked()` once, so `lastSeen` matches the registry whatever ran before):
+
+  | Test | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testFlipBumpsTargetOnce` | `isLinked()`; then `c0 = targetModificationTracker.modificationCount`; `setValue(!isLinked(), testRootDisposable)` | `isLinked()` twice; the count is `c0 + 1` | no `engineChanged` call: `c0`; bumping on every call: `c0 + 2` |
+  | `testFlipRestartsDaemon` | `calls = mutableListOf<Pair<Project, String>>()`; `LuaTypeEngineSwitch.restartDaemon` set to `{ p, r -> calls += p to r }`, restored in `finally`; control: `isLinked()` with no change, then `PlatformTestUtil.dispatchAllEventsInIdeEventQueue()`, and `calls` is empty | after `setValue(!isLinked(), testRootDisposable)` and `isLinked()`, `calls` is still empty; after `dispatchAllEventsInIdeEventQueue()`, `calls == listOf(project to REASON)` | no scheduled restart: `calls` empty after the dispatch; calling `restartDaemon` inside `isLinked()` rather than through `invokeLater`: non-empty before the dispatch; restarting on every call: the control is non-empty |
+  | `testRunEngineMatchesProperty` (DR-15) | — | `isLinked() == (System.getProperty(KEY) == "true")` | (DR-15) a run under `-PlinkedEngine` whose registry ignores the property |
+
+  The rendering (`LuaLinkRenderingTest`, a `LuaRelinkTestCase`; `m.lua` is added, `key = Module(idOf(m))`,
+  `runReadAction { service.export(m) }` stores its watch, and `w = requireNotNull(service.watches()[key]).bumpedAt`):
+
+  | Test | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testSelfEditBumpsWatch` | `m.lua` = `local M = {}` / `function M:run(a) end` / `return M`; `refreshEdit(m, …)` with `M:run` changed to `M.run` | the export renders `{T0{run={F1(a:,)->I[]};}B[]}` (it rendered `{T0{run={F1S(a:,)->I[]};}B[]}`), and the watch's `bumpedAt` is the edit's generation, above `w` | no `S`: both renderings equal and `bumpedAt == w` (the executed baseline) |
+  | `testGenericRenameBumpsWatch` | `m.lua` = `local M = {}` / `---@generic T` / `---@param x T` / `---@return T` / `function M.id(x) return x end` / `return M`; `refreshEdit` renaming `T` to `U` in all three tags | the watch's `bumpedAt` is the edit's generation, above `w`; the export's rendering holds `G[U]` | no `G[…]`: `bumpedAt == w` (the executed baseline) |
+
+  The TYPE-25-04 relink tests compare a relinked rendering with a fresh link's, both under the new rendering; the
+  executed run above found them green, and Phase 2's gate runs them again.
+
+  The converter (`LuaLinkedTypeConverterTest`, a `LuaLinkedTestCase`; each door is called in a read action):
+
+  | Test | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testStringExport` | `p.lua` = `return "s"`; `moduleType("p", ctx)` | `LuaPrimitiveType.STRING` | `Prim` mapped to `UNKNOWN` |
+  | `testTableExportMembers` | `t.lua` = `return { a = "s", f = function(x) return x end }` | a `LuaTableLiteralType`; member `a` is `STRING`; member `f` is a `LuaFunctionType` with one parameter `x` | converting a table without its fields: no member `a` |
+  | `testArrayExport` | `r.lua` = `return { "a", "b" }` | a `LuaArrayType` whose `elementType` is `STRING` | dropping the array branch: a `LuaTableLiteralType` |
+  | `testBaseMembersMerged` | `o.lua` = `local M = { hit = 1 }` / `local o = setmetatable({ own = "s" }, { __index = M })` / `return o` | a `LuaTableLiteralType`; `own` is `STRING` and `hit` is `NUMBER` | no base merge: `resolveMember("hit")` is null |
+  | `testNamedTableIsClass` | `k.lua` = `---@class K` / `local K = {}` / `K.v = 1` / `return K` | a `LuaClassType` named `K` whose `superTypes` is one `LuaTypeReference` named `K`; `resolveMember("v")` is non-null | dropping the named branch: a `LuaTableLiteralType` |
+  | `testSeveralNamesUnion` | `x.lua` = `---@class A` / `local A = {}` / `---@class B` / `local B = {}` / `local base = A` / `if math.random() > 0.5 then base = B end` / `return base:extend()` | a `LuaUnionType` of two `LuaClassType`s named `A` and `B`, in that order | converting only the first name: a single `LuaClassType` `A` |
+  | `testClassArgsParameterized` | `b.lua` = `---@class Box<T>` / `---@field value T` / `local Box = {}` / `return Box`; `u.lua` = `---@type Box<string>` / `local x` / `return x` | `moduleType("u")` is a `LuaParameterizedType` over `LuaTypeReference("Box")` with arguments `[STRING]`, and `requireNotNull(resolveMember("value")).type` is `STRING` | `Class(n, args)` as the bare reference: not parameterized; `toClassType` ignoring `generics.fields`: `value` is `UNKNOWN` |
+  | `testAliasTarget` | `a.lua` = `---@alias Id string`; `classType("Id")` | a `LuaAliasType` named `Id` whose `targetType` is `STRING` | ignoring `shape.alias`: a memberless `LuaClassType` |
+  | `testAliasAddedToOwner` | `x.lua` = `---@class K` / `local K = {}` / `return K`; `classType("K")`; `w = linked.watchOf(Class("K"))`; `refreshEdit(x, …)` prepending `---@alias K string` and a blank line; `linked.refresh()` | `watchOf(Class("K")).bumpedAt > w.bumpedAt`, and `classType("K")` is a `LuaAliasType` | recording ALIAS only for the owners that hold the alias: the watch is not bumped, and the old `LuaClassType` is the answer |
+  | `testShapeInClassWatch` | `s.lua` = `---@class S : P` / `local S = {}`, `p.lua` = `---@class P` / `local P = {}`, `q.lua` = `---@class Q` / `local Q = {}`; `classType("S")`; `w = linked.watchOf(Class("S"))` | `superTypes` names `[P]`; after `refreshEdit` of `: P` to `: Q` and `linked.refresh()`, `watchOf(Class("S")).bumpedAt > w.bumpedAt` | `classRendering` without the shape: the watch is not bumped |
+  | `testGenericFunction` | `g.lua` = `---@generic T` / `---@param x T` / `---@return T` / `local function id(x) return x end` / `return { id = id }` | member `id` is a `LuaFunctionType`; its parameter `x` and its `returnType` are `LuaGenericType` named `T` with `capture` false; `typeParameters` names `[T]` | evaluating a generic term like any other: `UNKNOWN` |
+  | `testCaptureParameter` | `c.lua` = `---@generic T` / ``---@param name `T` `` / `---@return T` / `local function make(name) end` / `return { make = make }` | member `make`'s parameter `name` is a `LuaGenericType` named `T` with `capture` true | `capture = term is Capture` replaced by `false` |
+  | `testMethodTemplate` | `t.lua` = `---@class T` / `local T = {}` / `---@generic V` / `---@param v V` / `---@return V` / `function T:keep(v) return v end` / `return T`; `classType("T")` | `genericMethod("keep")` is non-null, with `typeParameters` naming `[V]` | `methodTemplates` left empty: null; no `declaredSignature` from `bindParams`: null (executed, above) |
+  | `testReturnSlots` | `f.lua` = `local function none() end` / `local function inferred() return "s" end` / `---@return number` / `local function declared() return "s" end` / `return { none = none, inferred = inferred, declared = declared }` | the members' `returnType`s are `VOID`, `STRING` and `NUMBER` | ignoring `inferredReturns`: `inferred` is `VOID`; ignoring `declaredReturns`: `declared` is `STRING`; `UNKNOWN` in place of `VOID`: `none` is `UNKNOWN` |
+  | `testCyclicTable` | `c.lua` = `local t = {}` / `t.self = t` / `return t` | member `self`'s type is the export instance (`assertSame`) | filling fields before registering the placeholder: `StackOverflowError` |
+  | `testFunctionMemberSource` (Gap 2.2) | `m.lua` = `local M = {}` / `function M.run() end` / `M.n = 1` / `return M` | `run`'s `sourceElement` is the `LuaFuncDecl` of `function M.run()`; `n`'s is null | no location lookup: null; the leaf at the offset without the `LuaFuncDecl` parent: not a `LuaFuncDecl` |
+  | `testDumbDoorRecordsNothing` | `DumbModeTestUtils.runInDumbModeSynchronously(project) { … }` around `LuaTypeSourceRecorder.recording { globalType("g", ctx) }` in a read action | the answer is null and the frame's `linkKeys` is empty | reporting before the dumb check: `linkKeys` holds `Global("g")` |
+  | `testAtomsDistinctTypes` | `conv = LuaLinkedTypeConverter(linked.publishedReader(), ctx)` in a read action; `conv.toLuaType(LuaLinkValue.of(listOf(LuaLinkAtom.Prim("number"), LuaLinkAtom.Prim("string"))))` | a `LuaUnionType` whose `types` are `[NUMBER, STRING]` in that order | the first atom only: `NUMBER` |
+  | `testAtomsSameTypeDeduped` | as above, over `LuaLinkValue.of(listOf(LuaLinkAtom.Unknown("a"), LuaLinkAtom.Unknown("b")))` | `LuaPrimitiveType.UNKNOWN`, not a `LuaUnionType` | choosing the union by atom count: a `LuaUnionType` of one member |
+  | `testBareClassAtomIsReference` | as above, over `LuaLinkValue.of(LuaLinkAtom.Class("K", emptyList()))` | a `LuaTypeReference` named `K` | converting through `classType`: a `LuaClassType` |
+  | `testUnknownAtom` | as above, over `LuaLinkValue.of(LuaLinkAtom.Unknown("x"))` | `LuaPrimitiveType.UNKNOWN` | `Unknown` mapped to `ANY`: `ANY` |
+  | `testUnionTermKeepsGeneric` | `o.lua` = `---@generic T` / `---@param x T\|nil` / `---@return T` / `local function opt(x) return x end` / `return { opt = opt }` | member `opt`'s parameter `x` is a `LuaUnionType` holding a `LuaGenericType` named `T` and `NIL` | no `Union` branch in `termType`: `x` holds `UNKNOWN`, not `T` |
+
+  **Phase 2 gate:** `builder-run libvirt "test --rerun --no-build-cache --tests 'net.internetisalie.lunar.type.*'"`,
+  0 failures, so the TYPE-25-04 relink and fuzzer tests hold under the new rendering.
+
+**Phase 3: the doors and the linked snapshot.** [Must]
+- `LuaTypeManagerImpl`, each branch taken only when `LuaTypeEngineSwitch.isLinked()`, before any cache or
+  recorder:
+  - `resolveModule` (`LuaTypeManagerImpl.kt:186`): `return LuaLinkedTypes.moduleType(moduleName, context)`.
+  - `resolveGlobal` (`:220`): `return LuaLinkedTypes.globalType(name, context)`.
+  - `resolveType` (`:147`), after its `PRIMITIVES` line: `return linkedType(name, context)`. New
+    `private fun linkedType(name: String, context: PsiElement): LuaType?`: when `'<' in name`,
+    `resolveParameterized(name, context)` (`:402`), whose head comes back through `resolveType`; else
+    `LuaLinkedTypes.classType(name, context)`. It takes no `resolvingTypes` guard and resolves no base: bases are
+    cut before conversion (design §3.7, Cycle cut), and design §3.8 states why this cannot deadlock.
+- `LuaTypesSnapshot.forFile` (`LuaTypes.kt:332`): after the in-progress check, `if (LuaTypeEngineSwitch.isLinked())
+  LuaLinkService.getInstance(psiFile.project).refresh()`; the provider becomes `{ engineResult(psiFile) }`. New
+  `private fun engineResult(psiFile: PsiFile): CachedValueProvider.Result<LuaTypes>`: `linked = isLinked()`;
+  `result = if (linked) LuaLinkedSnapshots.result(psiFile) else recursiveResult(psiFile)`; when `isLinked() !=
+  linked`, `CachedValueProvider.Result.create(result.value, ModificationTracker.EVER_CHANGED)`, else `result`.
+  `private fun recursiveResult(psiFile: PsiFile)` is today's lambda body, unchanged. The re-check keeps a
+  snapshot built under one value from being stored as current under the other: `CachedValueBase` stamps the
+  dependencies after computing (`CachedValueBase.java:50-52`), after any bump made during the build. Both engines
+  share `LuaTypesVisitor.KEY` (design §3.7, Snapshot dependencies).
+- `LuaLinkedSnapshots.kt` (package `…lang.psi.types`): `internal object LuaLinkedSnapshots`:
+  - `fun result(psiFile: PsiFile): CachedValueProvider.Result<LuaTypes>`: `generation = service.refresh()`;
+    `(types, frame) = LuaTypeSourceRecorder.recordingFor(psiFile) { LuaTypesVisitor.buildSnapshot(psiFile) }`;
+    `LuaTypeSourceRecorder.snapshotFrames[types] = frame`;
+    `CachedValueProvider.Result.create(types, *dependenciesFor(psiFile, frame.linkKeys.toSet(), generation))`.
+  - `internal fun dependenciesFor(psiFile: PsiFile, keys: Set<LuaExportKey>, generation: Long): Array<Any>` =
+    `arrayOf(psiFile, service.readTracker(keys, generation), LuaProjectSettings.getInstance(psiFile.project).state.targetModificationTracker)`.
+
+  In `LuaLinkedDoorsTest`, `resolveType` and `resolveGlobal` are `LuaTypeManager.getInstance(project)`'s, called in a
+  read action, and a local's type is read as `n` is.
+
+  | Test (`LuaLinkedDoorsTest`, a `LuaLinkedTestCase`) | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testCyclicHierarchyTerminates` | `a.lua` = `---@class A : B` / `---@field a integer` / `local A = {}`; `b.lua` = `---@class B : A` / `---@field b integer` / `local B = {}`; `t = requireNotNull(resolveType("A", ctx)) as LuaClassType`, `u` the same for `"B"`; then `linked.resetForTest()` and the same two reads with `B` first | `t.getMembers().keys == setOf("a", "b")`, `t.resolveMember("zz")` is null, `t.isAssignableTo(LuaPrimitiveType.STRING)` is false; `u.superTypes` is empty and `u.getMembers().keys == setOf("b")`, in both orders | no cut: `StackOverflowError` (executed with no cut and no forced bases, above); dropping by first-converted order rather than by name: the `B`-first round cuts `A → B` instead |
+  | `testConcurrentCycleResolution` | the same two files; 50 rounds, each `linked.resetForTest()`, then a `CountDownLatch(1)` released after two `AppExecutorUtil.getAppExecutorService()` tasks are submitted, one running `runReadAction { (resolveType("A", ctx) as LuaClassType).getMembers() }` after `await()`, the other the same for `"B"` | each round, both futures' `get(10, TimeUnit.SECONDS)` return, with `A`'s keys `{a, b}` and `B`'s `{b}` | the guard-in-lazy variant (a `resolvingTypes` guard with forced base resolution, no cut): a `TimeoutException` from a deadlock, where each thread holds one reference of the pair and waits on the other's, or a `StackOverflowError` |
+
+  `testConcurrentCycleResolution` cannot force the interleaving deterministically: that would need a hook inside
+  `LuaTypeReference`'s lazy. So the test is a repeated run, released together by the latch, with a timeout. Its
+  mutation goes red only when an interleaving deadlocks, so it is evidence, not proof; design §3.8's argument is
+  the proof.
+
+  | `testSameInstanceWithinState` | `testSelfReturningGlobalTerminates`'s `lib.lua`; in one read action, `resolveGlobal("Builder", ctx)` twice and `resolveType("Builder", ctx)` twice | `assertSame` for each pair (executed, above) | no conversion cache: `assertNotSame` (executed, above) |
+  | `testSelfReturningGlobalTerminates` | `lib.lua` = `local _ = 0` / `---@class Builder` / `Builder = {}` / `function Builder:m() return self end` (an assignment that is a file's first statement hosts no comment, design §3.2's assignment row, so the class needs a line before it); `use.lua` = `local b = Builder` / `local r = b:m():m()` | `LuaGraphType.materialize(requireNotNull(resolveGlobal("Builder", ctx)), ctx)` returns; `r` is `Builder` (executed, above) | no conversion cache: `StackOverflowError` from both (executed, above) |
+  | `testEditedClassReconverted` | `k.lua` = `---@class K` / `local K = {}` / `K.a = 1` / `return K`; `t1 = resolveType("K", ctx)`; `refreshEdit(k, …)` appending `K.b = 2`, with no `refresh()` call | `resolveType("K", ctx)` is not `t1`, and resolves member `b` to `NUMBER` | a hit served before `converted`'s `refresh()`: `t1`, with no `b` |
+  | `testMemoizedReferenceReplaysKey` | `s.lua` = `---@class S : P` / `local S = {}`, `p.lua` = `---@class P` / `local P = {}`; `ref = (requireNotNull(resolveType("S", ctx)) as LuaClassType).superTypes.single() as LuaTypeReference`, all in read actions; `ref.resolved` once outside any frame | `LuaTypeSourceRecorder.recording { ref.resolved }`'s frame has `Class("P")` in `linkKeys` | keys kept in a thread-local set beside the source frames: the frame is empty, because `ref` is memoized |
+  | `testDeclaredSignatureParity` | `lib.lua` = `---@class L` / `local L = {}` / `---@param a number` / `---@param b number` / `function L.f(a, b) end` / `return L`; `use.lua` = `local L = require("lib")` / `L.f(1)` / `L.f("x", 2)` / `L.f(1, 2, 3)`; with the switch set off, `f0 = resolveType("L", ctx)`'s member `f` as a `LuaFunctionType`; switch back on, `f1` the same | `f0` and `f1` agree on `declaredSignature` (true) and on their parameters' names and type names (`a:number`, `b:number`); `use.lua`'s `getErrors()` holds `string is not assignable to number` as `ERROR` and both arity messages as `WARNING` (executed, above) | the summarizer rule removed: `f1.declaredSignature` false, and the three messages are `HYPOTHESIS` (executed, above) |
+
+  These tests are DR-16, run before Phase 4 starts:
+
+  | Test (`LuaLinkedSnapshotTest`) | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testNoNestedBuild` (case 11) | case 5's files; `LuaSnapshotBuildMeter.sink` collects each `BuildRecord`; read `c.lua` | the records are one, `c.lua` at depth 0; `n` is `STRING` | `resolveModule` without its linked branch: a `d.lua` record at depth 1 |
+  | `testBodyEditKeepsSnapshot` (case 12) | case 5's files; read `c.lua`; `refreshEdit(d, …)` inserting `local _ = 0;` at the start of `helper`'s body; read again | `assertSame` | adding `LuaSourceChangeTracker.getInstance(project).trackerFor(…)` of `d.lua`, or `PsiModificationTracker.MODIFICATION_COUNT`, to `dependenciesFor`: a new instance |
+  | `testExportEditRebuilds` (case 13) | as above, the edit `name = "s"` to `name = 1` | `assertNotSame`; `n` is `NUMBER` | `dependenciesFor` without the read tracker: the old instance, `STRING` |
+  | `testFlipRebuilds` (case 14) | case 5's files; `setValue(false, testRootDisposable)`; read; `setValue(true, testRootDisposable)`; read | `assertNotSame`; the second `n` is `STRING` | `isLinked` without `engineChanged`: the first instance |
+  | `testFlipDuringBuild` | case 5's files; a sink that, on its first record only, calls `setValue(false, testRootDisposable)` and then `isLinked()` (another reader's bump, landing inside the build); read `c.lua`; clear the sink and install a collecting one; read again | `assertNotSame`, and the second read's records hold `d.lua` at depth 1 (the recursive engine built it) | `engineResult` without its re-check: the first instance, and no record |
+  | `testClassChangeAfterBuild` (Gap 2.4) | `k.lua` = `---@class K` / `local K = {}` / `return K`; `x.lua` = `---@class K` / `local X = {}` / `X.w = true`; `r.lua` = `local k = require("k")` / `local z = k.z`; read `r.lua` | after `refreshEdit(x, …)` appending `X.z = 1`: a new instance, and `z` is `NUMBER` (it was `UNKNOWN`) | the door not reporting its key: the old instance, `UNKNOWN` |
+
+  **DR-16 fail actions:** `testBodyEditKeepsSnapshot` red → print each dependency's count before and after the edit
+  (`CachedValueBase` reads them through `ModificationTracker.getModificationCount`); if the read tracker moved
+  without a bump, design §3.5's tracker count is revisited and the story stops before Phase 4.
+  `testExportEditRebuilds` or `testClassChangeAfterBuild` red with the mutation absent → the watch was not bumped
+  or the -1 was not taken as stale: design §3.5 Watches or the read tracker is revisited, and the story stops
+  before Phase 4.
+
+**Phase 4: consumers' cross-file reads.** [Must] A declaration in the file the consumer serves stays on `forFile`.
+- `LuaExpectedCallbackResolver.functionTypeOf` (`LuaExpectedCallbackResolver.kt:92`):
+  `LuaCrossFileTypes.valueTypeOf(decl, call.containingFile)?.let(::extractFunctionType)`.
+- `LuaParameterInlayHintsProvider.resolveMethodCall` (`:113`, read at `:130`) and `resolveStandardCall` (`:134`,
+  read at `:149`): `LuaCrossFileTypes.valueTypeOf(decl, callee.containingFile)?.let(::extractFunctionType)`.
+- `LuaMethodChainInlayHintProvider.inferredReturnNames` (`:226`) gains `file: LuaFile` (call site `:158`); when
+  `LuaTypeEngineSwitch.isLinked() && funcDecl.containingFile != file`, its names are
+  `(LuaCrossFileTypes.valueTypeOf(funcDecl, file) as? LuaFunctionType)?.returnType?.name`, as `emptyList()` when
+  null or in `UNRESOLVED_NAMES`, else `listOf(name)`; slot 0 only (Gap 2.11). Otherwise today's graph read.
+- `LuaMemberResolution.requiredModuleType` (`LuaMemberResolution.kt:169`): when linked, after
+  `requiredModuleName`, `return LuaLinkedTypes.moduleType(moduleName, binding).takeIf(::isKnown)`; the
+  under-construction guard is not needed, since nothing is built.
+
+  | Test | Given | Then | Mutation that turns it red |
+  |---|---|---|---|
+  | `testValueTypeOfCrossFile` (`LuaLinkedConsumersTest`, a `LuaLinkedTestCase`, as are the next two) | `lib.lua` = `local function f(a) return a end` / `return f`; `use.lua` = `return 1`; sink installed | `valueTypeOf(<f's LuaLocalFuncDecl>, use)` is a `LuaFunctionType`; no record | the linked branch removed: a `lib.lua` record |
+  | `testCallbackCrossFile` | `lib.lua` = `lib = {}` / `---@param cb fun(n: number)` / `function lib.each(cb) end`; `use.lua` = `local lib = require(modname)` / `lib.each(function(x) end)` (the executed reaching fixture); sink installed; read `use.lua` | `x` is `NUMBER`; the only record is `use.lua` | `functionTypeOf` reading `forFile(declFile)`: a `lib.lua` record at depth 1 |
+  | `testRequiredModuleMember` | `lib.lua` = `local M = {}` / `function M.run() end` / `return M`; `use.lua` = `local m = require("lib")` / `m.run()`; sink installed | `LuaMemberResolution.typedTargets(<run in use.lua>)` is `[lib.lua's LuaFuncDecl]`; no `lib.lua` record | `requiredModuleType` reading `forFile(module)`: a `lib.lua` record |
+  | `testChainInferredCrossFile` (`LuaLinkedChainHintTest`, a `LuaInlayHintsTestCase` whose `setUp` isolates the chain provider as `LuaMethodChainInlayHintsTest.setUp` does, sets the switch on and calls `resetForTest()`) | `lib.lua` = `---@class Builder` / `---@field setName any` / `local Builder = {}` / `function Builder:setName(n) return self end` / `function Builder:setAge(a) return self end` / `return Builder` (the executed reaching fixture); sink installed; `doLuaTestProvider("test.lua", …, LuaMethodChainInlayHintProvider())` over `local B = require("lib")` / `local b = B` / `b:setName("x")` / `    :setName("y")` / `    :setAge(3)` | the dump has `:setName("y")/*<# : Builder #>*/` and `:setAge(3)/*<# : Builder #>*/`; no `lib.lua` record | `inferredReturnNames` reading `forFile(declFile)` under the switch: a `lib.lua` record |
+  | `testChainInferredCrossFileSwitchOff` (control, same class) | the same, with the switch set off | the same dump | — (it fixes the expected dump: if it differs, both rows take this row's actual dump) |
+
+  Each mutation is the evidence that its fixture still reaches its site under the switch. A row whose mutation
+  stays green is a fixture that no longer reaches it; the implementer stops and reports it rather than changing
+  the assertion.
+
+  `LuaParameterInlayHintsProvider`'s two sites have no reaching fixture under the switch (executed with the switch
+  on, above). Their
+  change is the one-line call of `LuaCrossFileTypes.valueTypeOf`, whose rule `testValueTypeOfCrossFile` covers.
+
+**Phase 5: the sweep under the switch and the gates.** [Must]
+- `build.gradle.kts`, in the `test` task (`:359`): in the `withSnapshotSweep` block (`:456`),
+  `systemProperty("lunar.snapshotCost.linkedEngine", project.hasProperty("linkedEngine").toString())` and
+  `systemProperty("lunar.snapshotCost.noSources", project.hasProperty("linkedNoSources").toString())`; outside it,
+  beside `noSettle` (`:511`), `if (project.hasProperty("linkedEngine")) systemProperty("lunar.types.linkedEngine",
+  "true")` (DR-15).
+- `LuaSnapshotCostSweepTest.setUp`: when `lunar.snapshotCost.linkedEngine` is `true`,
+  `Registry.get(LuaTypeEngineSwitch.KEY).setValue(true, testRootDisposable)`; when `lunar.snapshotCost.noSources`
+  is `true`, `LuaLinkedTypeConverter.locateSources = false`, restored in `tearDown`. `testZzVerdict` writes
+  `engine linked` or `engine recursive` (from `isLinked()`) as `verdict.txt`'s first line and prints it.
+- `tooling/corpus/digest_agreement.py` (new): `digest_agreement.py <off.jsonl> <on.jsonl>` pairs rows by
+  `(member, file)` where both `coldStatus` are `ok`, prints `compared=<n> equal=<e> share=<e/n>` to four places,
+  then `differs <member> <file>` for each pair whose `digest` differs, sorted, then `sample <member> <file>` for
+  each of `random.Random(25).sample(differs, min(10, len(differs)))` over that sorted list. Python's generator is
+  enough here: the sample feeds a trace, not an estimate shared with DR-11, and the sorted population and seed are
+  in the output; DR-11's samples stay on `java.util.Random(25)` (design §4.2). `test_digest_agreement.py` beside it
+  (`unittest`) feeds two in-memory files: member `m1` with `init.lua` equal and `a.lua` differing, member `m2` with
+  `init.lua` equal, and `b.lua` whose on-side `coldStatus` is `exception:x`; it expects `compared=3 equal=2
+  share=0.6667`, one line `differs m1 a.lua`, and one `sample m1 a.lua`. Mutations: dropping the `ok` filter
+  gives `compared=4`; pairing by `file` alone gives one `init.lua` pair, `compared=2`.
+- Evidence goes to `~/.cache/claude-scratch/type-25-05/evidence/`; each sweep's `build/snapshot-cost/` is copied
+  from `builder:/home/builder/lunar/build/snapshot-cost/` into the subfolder its gate names.
+
+Gates, all at the story's head. The corpus is fetched first (`tooling/corpus/fetch-corpus.py --manifest
+tooling/corpus/type-corpus.json`).
+- **Switch off: nothing changes** (blocking). `builder-run libvirt "test --rerun --no-build-cache"` and
+  `builder-run libvirt "test -PwithCorpus --rerun --no-build-cache"`: each 0 failures, so every committed corpus
+  baseline holds (`BaselineRatchetTest`, `LuaCorpusSweepTest`); `tooling/gce-builder/gce-builder.sh run
+  ktlintCheck` green; and `cd tooling/corpus && python3 -m unittest test_digest_agreement` passes.
+- **Off sweep** (no bar of its own): `builder-run libvirt "test -PwithSnapshotSweep --rerun --no-build-cache --tests
+  '*SnapshotCostSweep*'"` → `off/`. It is the agreement measure's base.
+- **On sweep, the v0.21.23 verdict** (recorded): `builder-run libvirt "test -PwithSnapshotSweep -PlinkedEngine
+  --rerun --no-build-cache --tests '*SnapshotCostSweep*'"` → `on/`. Blocking: `verdict.txt` starts `engine
+  linked`, and no row of `sweep.jsonl` has a `coldStatus` or `editStatus` starting `exception:`. Recorded in the PR
+  body: `verdict.txt`'s p99 cold, p99 edit, misses, checks and release lines, and `ranked.tsv`'s header and first
+  20 rows. `release READY` meets TYPE-25-R-12 early. `release HOLD`, or a failing `testZzVerdict` check, is
+  reported with those deciding numbers and every named miss with its item, and **does not block the merge**: the
+  switch defaults off, and TYPE-25-06 owns R-12.
+- **No nested builds on the corpus** (DR-17, blocking): in `on/sweep.jsonl`, every row has `topDep` and `editTopDep`
+  empty, the sweep's mark for a pass with no build at depth 1 or more (`LuaSnapshotCostSweepTest.kt:415-417`).
+- **Source-location cost** (DR-19): `builder-run libvirt "test -PwithSnapshotSweep -PlinkedEngine -PlinkedNoSources
+  --rerun --no-build-cache --tests '*SnapshotCostSweep*'"` → `on-nosources/`, compared with `on/`.
+- **Correctness with the switch on: findings agreement** (measured, with a trace that always runs). `python3
+  tooling/corpus/digest_agreement.py <evidence>/off/sweep.jsonl <evidence>/on/sweep.jsonl > <evidence>/agreement.txt`
+  is design §4.2's Findings measure over the whole type corpus; its share is recorded in the PR body. Each
+  `sample` file is traced: both engines' findings for it are listed, and each difference is followed to the
+  door, conversion rule or recursive-engine read that produced it, citing source lines. A difference is
+  **expected** when the trace ends at a limit Gap 2.11 names, or at a recursive-engine answer that is wrong under
+  Lua semantics; it is recorded in Gap 2.11 under its limit. Any other difference is a **linked-engine defect**:
+  it is filed as a BUG, and TYPE-25-06 is not planned while it is open. The traces go in `<evidence>/traces.md`
+  and their outcome in the PR body. Neither outcome blocks the merge.
+- **Switch-on unit suite** (DR-15): `builder-run libvirt "test -PlinkedEngine --rerun --no-build-cache"`. Blocking:
+  `testRunEngineMatchesProperty`, every class in `net.internetisalie.lunar.type.link`, and
+  `LuaCatsDocumentationRendererSectionsTest.testCyclicInheritanceTerminates` pass. Every other failing test is
+  listed in `<evidence>/linked-suite-failures.txt` for TYPE-25-06, unclassified and non-blocking.
+  `testRunEngineMatchesProperty` failing in either run is DR-15's fail, which blocks the merge.
+
+**Exit.** Phases 1 to 4's tests and every existing test green with the switch off; the blocking bars above met;
+the on-sweep verdict, DR-17 and DR-19 results, the agreement share and the trace outcomes recorded in the PR body
+and in their DR rows.
 
 ### TYPE-25-06: Cutover, with the parity gate and deletion
 - **Scope:** the parity gate first, then default on, re-recorded corpus baselines, live verification of every surface, and deletion of the switch and the recursive cross-file machinery (design §4.2 to §4.4). It lands as two PRs: the gate with default on, then the deletion.
@@ -1430,6 +1853,10 @@ story:
 - TYPE-25-04's Gate 1 fails: it stops before Phase 3, and design §3.3's settle or §3.5's state is revised (TYPE-25-04 Phase 2, Gate 1).
 - TYPE-25-04's fuzzer gate fails: it stops before Phase 5, and design §3.5 is revisited.
 - TYPE-25-04's relink sweep fails: TYPE-25-05 waits, and design §3.5 is revisited.
+- DR-16 fails: TYPE-25-05 stops before Phase 4, and design §3.5's read tracker or watches are revisited.
+- DR-17 fails: TYPE-25-05 does not merge until each nested build is routed through a door (its row).
+- DR-15 fails: TYPE-25-05 does not merge (its row).
+- A traced agreement difference is a linked-engine defect: TYPE-25-06 is not planned while its BUG is open (TYPE-25-05 Phase 5).
 - DR-11 fails: TYPE-25-06 stops before turning the switch on by default, and nothing is deleted.
 
 ## Value on the v0.21.23 sweep

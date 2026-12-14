@@ -118,10 +118,11 @@ unaffected. It is not filed. TARGET-13 adds LuaJIT `const` to the grammar.
 ### Gap 2.2: A linked member's source element
 `LuaTypeMember.sourceElement` is a `PsiElement`. `LuaOverrideLineMarkerProvider` navigates to it. A
 summary holds offsets in its `locations` side table, outside the digest (design §3.1), not PSI.
-- **Leaning**: the converter sets `sourceElement` to the element at the node's `locations` offset in the declaring
-  file, found through `PsiManager.findFile` and `findElementAt`. That loads the declaring file's AST
-  or stub when a member is converted, not when the class is linked.
-- **Resolved by**: TYPE-25-05's plan. It must measure the cost of the leaning on the MAINT-60 sweep.
+- **Resolved**: a member whose value has a function node gets the `LuaFuncDecl` at that node's `locations`
+  offset, found through `PsiManager.findFile` and `findElementAt`; any other member gets null (design §3.7,
+  `sourceOf`). That loads the declaring file's AST when a member is converted, not when the class is linked. A
+  function assigned to a field (`M.f = function() end`) and a table-valued member get null, so member navigation
+  to them falls back to text resolution. The cost is DR-19.
 
 ### Gap 2.3: Engine defects inflate the parity denominator
 [[BUG-131]] (fields assigned after construction) and [[BUG-136]] (classes merged by host-local name)
@@ -131,9 +132,23 @@ them by sample (requirements TYPE-25-R-05). Fixing them in the engine before cut
 ### Gap 2.4: Keys read after a snapshot is built
 A snapshot records the `LuaExportKey`s its build read (design §3.7). A `LuaTypeReference` in a
 converted type resolves its class lazily, possibly after the build, so that read would not be recorded.
-- **Leaning**: `LuaLinkedTypeConverter` records the `Class` key of every `Class` atom it converts, at
-  conversion time, whether or not the reference is ever resolved.
-- **Resolved by**: TYPE-25-05's plan, with a test whose class changes after a reader's build.
+- **Resolved**: no key needs recording at conversion, because every class read reaches the snapshot through one
+  route, and that route records. A `LuaTypeReference` resolves through `resolved` (`LuaTypeReference.kt:53`) →
+  `LuaTypeManagerImpl.resolveType` → its linked branch → `LuaLinkedTypes.classType` →
+  `LuaTypeSourceRecorder.reportLinkKey`, which adds `Class(n)` to every open source frame, the reference's own
+  included; the reference replays that frame on every later read (design §3.7 Snapshot dependencies). When that happens while a build's frame is open, the build's
+  snapshot depends on the key (design §3.7 Snapshot dependencies). A reference is resolved during a build whenever
+  the build reads through it: `LuaGraphType.fromLuaType` resolves each reference it converts
+  (`LuaGraphType.kt:354`), and a member lookup on a converted class resolves its bases.
+- The conversion cache shares one converted type, and so one memoized reference, among every build over a
+  published state (design §3.7, Conversion cache). The replay is what records the key in the second and later
+  builds; the reference's first resolution records it only in the frames open then. A reader holding a converted
+  type past a bump keeps the older answer until it reads a new snapshot.
+- The prototype's two-build fixture recorded `Class(K)` in both builds with and without the replay, because the graph
+  resolves `K` by name in each (TYPE-25-05's plan, Executed before this plan). `testMemoizedReferenceReplaysKey`
+  therefore tests the replay directly.
+- `testClassChangeAfterBuild` (TYPE-25-05 Phase 3) changes a class part in a third file after a reader's build
+  and expects a new snapshot; it goes red when the door does not record its key. It runs as part of DR-16.
 
 ### Gap 2.5: A method call's receiver and a method's parameters
 Design §3.3 evaluates `MethodCall(r, m, args, i)` as `Call(Field(r, m), [r] + args, i)`. A summary of
@@ -274,10 +289,35 @@ defects, and each needs a bug filed against the LuaCATS reading the summarizer a
   TYPE-25-04. The relink sweep (Phase 5) measures how often an edit takes this path.
 - **Status**: open.
 
+### Gap 2.11: What the linked conversion does not carry
+`LuaLinkedTypeConverter` (design §3.7) gives a `LuaFunctionType` one return type, the first slot, where the
+summary keeps every slot (Technical Debt, multiple returns); it marks no parameter optional, takes `...` as the
+only vararg, and leaves `countsArguments` false, so a cross-file call is never arity-checked under the switch.
+A generic class's members are generic only where a part's field term is the class's own `Generic`; a member whose
+type merely mentions one (`T[]`, `fun(): T`) converts unbound as `unknown`. `methodTemplates` holds a member only
+when its function has a declared signature and its own generics. A class's bases are names only: a generic base's
+arguments (`---@class S : Box<string>`) are dropped, so `S` inherits `Box`'s members unbound. A generic's bound
+(`---@generic T : Base`) is dropped, because `LuaSymFunction.generics` holds names only, so the converted
+`LuaGenericType` has no `bound` and answers no member. A `---@param` tag that names no parameter (a stray tag, or
+`...`) does not make a declaration's signature declared in the summary, where the recursive engine counts it
+(design §3.2).
+
+A cyclic class hierarchy loses the base edges that close its cycles, by design §3.7's Cycle cut: within an SCC of
+the class-base graph only edges from a lower to a higher name survive. So for `@class A : B` / `@class B : A`,
+`B` inherits nothing from `A`. The recursive engine overflows the stack on such a hierarchy instead.
+
+The prototype ran differences in a declared signature and in a `---@param self`-only method against the
+switch-off engine; they are listed in TYPE-25-05's plan, Executed before this plan.
+- **Effect**: each shows up as a differing finding or export path under the switch.
+- **Measured by**: TYPE-25-05's findings agreement (Phase 5) on the corpus, whose traced differences that end at one
+  of these limits are recorded here; classified by DR-11.
+- **Status**: open.
+
 ## Pre-Implementation De-risking Tasks
 DR-01 and DR-02 are the prototype spikes that motivated this item. DR-03 was run for a design
 decision. The others are measurements owned by the story named in each row. Each must be run
-before that story is planned in detail, except DR-11, which is TYPE-25-06's own acceptance gate.
+before that story is planned in detail, except DR-11, which is TYPE-25-06's own acceptance gate, and DR-15 to
+DR-19, which TYPE-25-05 runs in the phases its detailed plan names.
 
 | ID | Action | Resolves | Owner | Status |
 |----|--------|----------|-------|--------|
@@ -295,6 +335,11 @@ before that story is planned in detail, except DR-11, which is TYPE-25-06's own 
 | DR-12 | Monotone generic instantiation, and what makes the cell-level relink equal a from-scratch link | DR-08 follow-up | TYPE-25-04 | done: the equality needs a settled link and a settled relink; monotone instantiation is not needed |
 | DR-13 | The new-cycle walk: does walking from every new read edge, at any rank, make the relink equal a from-scratch link | DR-12 | TYPE-25-04 | done: the walk is needed and sufficient for the four constructed cases and costs 1.45% of relink time; the new `swap` edit shape fails in every variant, the control reads 0 only with three fixes to DR-12's rule (A, A2, B) and history-free tie order; next step is a fuzzer |
 | DR-14 | DRed relink: wipe the reader closure of the changed definitions and entries, re-derive from empty | DR-13 | TYPE-25-04 | done: 0 raw and 0 sound mismatches on the fuzzer and five members once STRUCT and PATCHES entries are fine-grained, R5 is monotone and an unbound generic links as empty; relink p99 19.33 ms |
+| DR-15 | The switch in a forked test JVM: does the system property `lunar.types.linkedEngine=true` turn `isLinked()` on | the switch-on suite run | TYPE-25-05 | todo |
+| DR-16 | Linked snapshot invalidation: kept across a body edit, dropped on an export or class change and on a flip | TYPE-25-R-04, TYPE-25-R-06 | TYPE-25-05 | todo |
+| DR-17 | No nested builds on the corpus with the switch on: are the consumers of design §3.7 every cross-file read a build makes | TYPE-25-R-03 | TYPE-25-05 | todo |
+| DR-18 | Does a deep file overflow `LuaDeclPaths`' walk on a small stack before the parser fails | TYPE-25-05 Phase 1's test | TYPE-25-05 | todo |
+| DR-19 | The cost of locating member source elements on the MAINT-60 sweep | Gap 2.2 | TYPE-25-05 | todo |
 
 ### DR-01: summary-link spike (formerly TYPE-23)
 - **Question.** Would per-file export summaries, linked with a fixpoint per `require` SCC, match the
@@ -1647,6 +1692,49 @@ relink p99 at most 25 ms in differ and gitsigns.
     `declaration`; a second run.
   - *Verdict.* Read-out absorption is value-level (design §3.3), and a `ClassRef` always emits the bare class;
     TYPE-25-04's Gate 0 bars come from these figures.
+
+### DR-15: the switch in a forked test JVM
+- **Question.** `RegistryValue.resolveNotRequiredValue` reads stored values, then `System.getProperty(key)`, then
+  the bundle default. Does a test JVM given `-Dlunar.types.linkedEngine=true` read the switch on in every test
+  that does not set it?
+- **Method.** `LuaTypeEngineSwitchTest.testRunEngineMatchesProperty`, in the switch-on suite run and in the plain
+  one (TYPE-25-05 Phase 5).
+- **Pass:** green in both. **Fail** (blocking): TYPE-25-05 does not merge. The failing run's
+  `Registry.get(KEY).asBoolean()` and `System.getProperty(KEY)` are printed from the test, and the story stops at
+  Phase 5 until this plan names how the forked JVM sets the switch; the run is then repeated.
+
+### DR-16: linked snapshot invalidation
+- **Question.** A snapshot that depends on `LuaLinkReadTracker` (design §3.5) and the target tracker: is it reused
+  after an edit that leaves its keys' digests alone, and recomputed after one that bumps a key, or after a flip?
+  `CachedValueBase.isDependencyOutOfDate` treating -1 as stale is read, not run.
+- **Method.** TYPE-25-05 Phase 3's `LuaLinkedSnapshotTest` (requirements cases 11 to 14 and Gap 2.4's case), run
+  before Phase 4.
+- **Pass:** every row green, with each row's mutation red. **Fail:** the phase's fail actions; the story stops
+  before Phase 4.
+
+### DR-17: no nested builds on the corpus
+- **Question.** With the switch on, does building one corpus file's snapshot build no other file's? Phase 4
+  switches the cross-file reads design §3.7 names; this asks whether those are all the reads a build makes.
+- **Method.** The switch-on MAINT-60 sweep (TYPE-25-05 Phase 5): `topDep` and `editTopDep` of every row.
+- **Pass:** all empty. **Fail:** for each named `topDep`, the member's file is read alone in a throwaway test whose
+  `LuaSnapshotBuildMeter.sink` prints the stack of a depth-1 record; the read it shows is routed through a door
+  or `LuaCrossFileTypes`, and the sweep runs again. TYPE-25-05 does not merge until this passes.
+
+### DR-18: a deep file on a small stack
+- **Question.** Does `LuaSummarizer.declarationsOf` overflow on a 128 KiB thread for 400 nested `do` blocks that
+  the test thread parses and walks without overflow?
+- **Method.** `LuaDeclPathsTest.testDeepFileHasNoPaths` with the catch removed must go red (TYPE-25-05 Phase 1).
+- **Pass:** red without the catch, green with it, and the control green. **Fail:** double the nesting until the
+  walk overflows, at most 6400 blocks, or halve the stack to 64 KiB; if the parser overflows first on the test
+  thread, the guard is tested by a file whose overflow comes from the walk alone, found the same way.
+
+### DR-19: source-location cost
+- **Question.** What does Gap 2.2's lookup add to snapshot time under the switch?
+- **Method.** The switch-on MAINT-60 sweep twice at one commit, once with `-PlinkedNoSources` (TYPE-25-05 Phase 5),
+  comparing p99 cold, p99 edit and the miss count.
+- **Pass:** each p99 within 10 ms of the no-sources run, and no more misses. **Fail:** the numbers are recorded
+  here, and design §3.7's `sourceOf` is revisited before TYPE-25-06 turns the switch on by default. Neither outcome
+  blocks TYPE-25-05's merge.
 
 ## Technical Debt & Future Work
 - **TBD: dynamic `require(expr)`.** A hole with no module name stays unknown (design §3.6). Resolving
