@@ -7,6 +7,7 @@ import com.intellij.psi.util.PsiTreeUtil
 import net.internetisalie.lunar.lang.psi.LuaAssignmentStatement
 import net.internetisalie.lunar.lang.psi.LuaBlock
 import net.internetisalie.lunar.lang.psi.LuaDoStatement
+import net.internetisalie.lunar.lang.psi.LuaElementTypes
 import net.internetisalie.lunar.lang.psi.LuaExpr
 import net.internetisalie.lunar.lang.psi.LuaExprStatement
 import net.internetisalie.lunar.lang.psi.LuaFinalStatement
@@ -363,8 +364,13 @@ internal class LuaSummarizerStatements(
             frame.function.params += LuaSymParam(param.text, declared)
             frame.scope.vars[param.text] = state.variableWith(declared ?: LuaSymType.Unknown("parameter"))
         }
+        if (hasVararg(frame.site.parList)) frame.function.params += LuaSymParam("...", null)
         frame.function.declaredSignature = frame.function.params.any { it.type != null }
     }
+
+    /** The grammar keeps `...` outside `nameList`, as a bare child of the parameter list. */
+    private fun hasVararg(parList: LuaParList?): Boolean =
+        parList?.node?.findChildByType(LuaElementTypes.ELLIPSIS) != null
 
     private fun bindSelf(frame: Frame) {
         val self = frame.site.self ?: return

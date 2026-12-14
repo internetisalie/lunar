@@ -377,6 +377,37 @@ class LuaSummarizerTest : BasePlatformTestCase() {
         assertEquals(mapOf("f" to true, "g" to false, "h" to false, "m" to false, "n" to true), declared)
     }
 
+    /** BUG-142: a `...` in the parameter list is a trailing untyped `...` parameter. */
+    fun testVarargIsATrailingParameter() {
+        val summary =
+            summarize(
+                """
+                local C = {}
+                ---@param a number
+                function C.f(a, ...) end
+                function C.g(...) end
+                function C.h(a) end
+                return C
+                """.trimIndent() + "\n",
+                "c.lua",
+            )
+
+        val table = summary.tables[(summary.settled(summary.export) as LuaSymType.TableRef).local]
+        val params =
+            listOf("f", "g", "h").associateWith { name ->
+                summary.functionOfField(table, name).params.map { it.name to (it.type != null) }
+            }
+        val expected =
+            mapOf(
+                "f" to listOf("a" to true, "..." to false),
+                "g" to listOf("..." to false),
+                "h" to listOf("a" to false),
+            )
+        assertEquals(expected, params)
+        assertTrue(summary.functionOfField(table, "f").declaredSignature)
+        assertFalse(summary.functionOfField(table, "g").declaredSignature)
+    }
+
     private fun LuaFileSummary.globalFunction(name: String): LuaSymFunction =
         functions[(settled(globals.getValue(name)) as LuaSymType.FunctionRef).local]
 

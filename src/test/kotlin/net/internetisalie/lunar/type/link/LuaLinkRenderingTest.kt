@@ -50,4 +50,17 @@ class LuaLinkRenderingTest : LuaRelinkTestCase() {
         val rendered = exportOf(m)
         assertTrue(rendered, "G[U]" in rendered)
     }
+
+    /** BUG-142: adding `...` to a function's parameters changes its rendering and bumps the watch. */
+    fun testAddedVarargBumpsWatch() {
+        val m = add("m.lua", "local M = {}", "function M.run(a) end", "return M")
+        assertEquals("{T0{run={F1(a:,)->I[]};}B[]}", exportOf(m))
+        val w = bumpedAt(m)
+
+        val generation = refreshEdit(m, lua("local M = {}", "function M.run(a, ...) end", "return M"))
+
+        assertEquals("{T0{run={F1(a:,...:,)->I[]};}B[]}", exportOf(m))
+        assertEquals(generation, bumpedAt(m))
+        assertTrue("bumpedAt ${bumpedAt(m)} > $w", bumpedAt(m) > w)
+    }
 }
