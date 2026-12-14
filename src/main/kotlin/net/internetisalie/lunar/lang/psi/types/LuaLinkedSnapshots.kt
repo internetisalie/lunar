@@ -15,7 +15,9 @@ internal object LuaLinkedSnapshots {
     fun result(psiFile: PsiFile): CachedValueProvider.Result<LuaTypes> {
         val generation = LuaLinkService.getInstance(psiFile.project).refresh()
         val (builtTypes, sourceFrame) =
-            LuaTypeSourceRecorder.recordingFor(psiFile) { LuaTypesVisitor.buildSnapshot(psiFile) }
+            LuaTypeSourceRecorder.recordingFor(psiFile) {
+                LuaLinkedTypes.withinBuild { LuaTypesVisitor.buildSnapshot(psiFile) }
+            }
         LuaTypeSourceRecorder.snapshotFrames[builtTypes] = sourceFrame
         val dependencies = dependenciesFor(psiFile, sourceFrame.linkKeys.toSet(), generation)
         return CachedValueProvider.Result.create(builtTypes, *dependencies)

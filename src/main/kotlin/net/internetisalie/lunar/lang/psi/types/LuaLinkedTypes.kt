@@ -67,15 +67,43 @@ object LuaLinkedTypes {
         }
     }
 
-    /** [key] reported to every open source frame, then its cached or freshly converted answer. */
+    /** The answers the snapshot build running on this thread has had, by key; null outside a build. */
+    private val buildAnswers = ThreadLocal<MutableMap<LuaExportKey, LuaBuildAnswer>?>()
+
+    /** One door answer, held so that a null answer is remembered too. */
+    private class LuaBuildAnswer(
+        val type: LuaType?,
+    )
+
+    /**
+     * BUG-144: runs [build] with every door answer kept for its duration, so a key converts once per build and a
+     * class is one instance to its graph, which builds one canonical table per instance. The published state's
+     * conversion cache does not ensure that alone: a door miss publishes a new state, whose cache starts empty. A
+     * build runs in one read action, so no answer changes inside it. A nested build shares the outer one's answers.
+     */
+    internal fun <T> withinBuild(build: () -> T): T {
+        if (buildAnswers.get() != null) return build()
+        buildAnswers.set(HashMap())
+        try {
+            return build()
+        } finally {
+            buildAnswers.remove()
+        }
+    }
+
+    /** [key] reported to every open source frame, then this build's, the cached, or a freshly converted answer. */
     private fun answer(
         key: LuaExportKey,
         context: PsiElement,
         convert: (Pair<Any, LuaLinkReader>) -> LuaType?,
     ): LuaType? {
         LuaTypeSourceRecorder.reportLinkKey(key)
+        val answers = buildAnswers.get()
+        answers?.get(key)?.let { return it.type }
         val service = LuaLinkService.getInstance(context.project)
-        return service.converted(key) { answer, reader -> convert(answer to reader) } as LuaType?
+        val type = service.converted(key) { answer, reader -> convert(answer to reader) } as LuaType?
+        answers?.put(key, LuaBuildAnswer(type))
+        return type
     }
 
     /** A value answer converted, or null when it holds no atom but `Unknown`. */

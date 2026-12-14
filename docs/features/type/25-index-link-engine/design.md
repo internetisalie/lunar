@@ -879,7 +879,10 @@ within one published state, every door call for a key returns the same instance,
 class `n` resolves to the same `LuaClassType`. `LuaGraphType.fromLuaType`'s `visited` map and the `LuaClassType`
 walks are keyed by instance, and a converted named table is a class whose base is a reference to its own name
 (Per atom, below), so without that identity each resolution yields a new instance and those walks do not end
-(executed: TYPE-25-05's plan, Executed before this plan). Every reference held by a cached type, `context`
+(executed: TYPE-25-05's plan, Executed before this plan). A linked snapshot build also keeps each door answer, by
+key, for its duration (`LuaLinkedTypes.withinBuild`), so a class is one instance to that build's graph even across
+the states its door misses publish, because each new state's cache starts empty while the build's read action
+leaves every answer unchanged; the key is still reported on every call. Every reference held by a cached type, `context`
 and `sourceElement` included, therefore lives no longer than the state, which the next source change replaces, as
 today's `typeCache` entry lives until the next `PsiModificationTracker` tick (`LuaTypeReference.kt`, Lifetime). The converter
 reads only through `reader.evalAt`, `reader.names` and `reader.fileOf`, on a node's fields, bases, index value,

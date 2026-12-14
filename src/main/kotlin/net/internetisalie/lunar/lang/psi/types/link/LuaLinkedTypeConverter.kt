@@ -177,12 +177,19 @@ internal class LuaLinkedTypeConverter(
         )
     }
 
-    /** A term of [node]'s function: an unbound generic stays generic, a union converts member-wise. */
+    /**
+     * A term of [node]'s function: an unbound generic stays generic, and a union or a class's arguments convert
+     * term-wise. BUG-144: evaluated, `Result<T, E>` is the bare class plus `Result<unknown, unknown>`, and each such
+     * pair in a generic class's signatures adds another instantiation family to the checked graph.
+     */
     private fun termType(
         node: LuaLinkAtom.Node,
         term: LuaSymType,
     ): LuaType {
         if (term is LuaSymType.Union) return LuaUnionType(term.members.mapTo(LinkedHashSet()) { termType(node, it) })
+        if (term is LuaSymType.ClassRef && term.args.isNotEmpty()) {
+            return LuaParameterizedType(LuaTypeReference(term.name, context), term.args.map { termType(node, it) })
+        }
         val value = reader.evalAt(node, term)
         val unbound = value == UNBOUND
         return when {

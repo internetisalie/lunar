@@ -156,6 +156,7 @@ class LuaLinkedDoorsTest : LuaLinkedTestCase() {
         )
         val use = file("use.lua", "local L = require(\"lib\")", "L.f(1)", "L.f(\"x\", 2)", "L.f(1, 2, 3)")
         Registry.get(LuaTypeEngineSwitch.KEY).setValue(false, testRootDisposable)
+        assertFalse(LuaTypeEngineSwitch.isLinked())
         val f0 = memberFunction("L", "f")
         Registry.get(LuaTypeEngineSwitch.KEY).setValue(true, testRootDisposable)
         val f1 = memberFunction("L", "f")

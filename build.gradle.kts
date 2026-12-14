@@ -519,7 +519,10 @@ tasks {
         if (project.hasProperty("linkedEngine")) {
             systemProperty("lunar.types.linkedEngine", "true")
             // The property pins the switch on: setValue(false) drops back to it (RegistryValue.kt:278-279).
-            filter { excludeTestsMatching("*LuaLinkedSnapshotTest.testFlip*") }
+            filter {
+                excludeTestsMatching("*LuaLinkedSnapshotTest.testFlip*")
+                excludeTestsMatching("*LuaLinkedDoorsTest.testDeclaredSignatureParity")
+            }
         }
         // MAINT-65: alone-read findings digests (MAINT-65-02). Opt-in:
         // `./gradlew test -PwithAloneDigest -PaloneDigestBase=<sweep.jsonl> -PaloneDigestChange=<sweep.jsonl> --tests '*LuaAloneDigestTest*'`.
