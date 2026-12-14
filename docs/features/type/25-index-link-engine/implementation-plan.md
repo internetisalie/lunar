@@ -1833,6 +1833,28 @@ test's first file. Test specs use `requireNotNull`, never `!!`.
   on, above). Their
   change is the one-line call of `LuaCrossFileTypes.valueTypeOf`, whose rule `testValueTypeOfCrossFile` covers.
 
+  **Phase 4 result: passed, with the control's dump differing from the table.** `LuaLinkedConsumersTest` (3) and
+  `LuaLinkedChainHintTest` (2) are green, and each row's mutation turned its test red:
+  - `testValueTypeOfCrossFile`: with `valueTypeOf`'s linked branch removed, the records were `[(lib.lua, 0)]`.
+    The same mutation also turned `testCallbackCrossFile` and `testChainInferredCrossFile` red.
+  - `testCallbackCrossFile`: with `functionTypeOf` reading `forFile(declFile)`, the files were
+    `[lib.lua, use.lua]`. The test asserts files, not depths, so the log does not hold the `lib.lua` record's depth.
+  - `testRequiredModuleMember`: with `requiredModuleType` reading `forFile(module)`, the records were
+    `[(lib.lua, 0)]`.
+  - `testChainInferredCrossFile`: with `inferredReturnNames` reading `forFile(declFile)` under the switch, the dump
+    lost both hints, which fails the test before its record check. A run printing the records in a `finally`
+    showed `[(test.lua, 0), (lib.lua, 0)]` for this test, attributed by the order of the test report's cases.
+  - `testChainInferredCrossFileSwitchOff`: the switch-off dump has no hints. A probe printed the recursive engine's
+    inferred return for `function Builder:setName` as `[{  } | Builder]`, which names no class, so no later step
+    is hinted; the linked engine answers `[Builder]`. The table's rule, that both rows take the control's dump,
+    would assert that the linked engine also shows no hints, so the control asserts its own dump: the
+    table's dump with its hints removed. With the four consumer files at this phase's base commit, the control
+    is green, so its dump is the answer from before this phase.
+  - `LuaLinkedChainHintTest` turns its type and parameter hints back on in `tearDown`. `LuaInlayHintsTestCase`
+    restores only settings that held a value at its `setUp`. Without that, the first gate run had
+    `LuaColonCallInlayHintsTest`'s two tests find no inlays at all, after this class had run earlier in the
+    same JVM.
+
 **Phase 5: the sweep under the switch and the gates.** [Must]
 - `build.gradle.kts`, in the `test` task (`:359`): in the `withSnapshotSweep` block (`:456`),
   `systemProperty("lunar.snapshotCost.linkedEngine", project.hasProperty("linkedEngine").toString())` and

@@ -11,8 +11,10 @@ import com.intellij.psi.stubs.StubIndex
 import net.internetisalie.lunar.lang.indexing.LuaGlobalDeclarationIndex
 import net.internetisalie.lunar.lang.psi.*
 import net.internetisalie.lunar.lang.psi.types.LuaClassType
+import net.internetisalie.lunar.lang.psi.types.LuaCrossFileTypes
 import net.internetisalie.lunar.lang.psi.types.LuaFunctionType
 import net.internetisalie.lunar.lang.psi.types.LuaGraphType
+import net.internetisalie.lunar.lang.psi.types.LuaTypeEngineSwitch
 import net.internetisalie.lunar.lang.psi.types.LuaTypeManager
 import net.internetisalie.lunar.lang.psi.types.LuaTypes
 import net.internetisalie.lunar.lang.psi.types.LuaTypesSnapshot
@@ -155,7 +157,7 @@ class LuaMethodChainInlayHintProvider : InlayHintsProvider {
         val rawNames =
             memberReturnNames(receiverClass, methodName, file)
                 ?: findMethodDecl(file.project, receiverClass, methodName)?.let {
-                    annotatedReturnNames(it) ?: inferredReturnNames(it)
+                    annotatedReturnNames(it) ?: inferredReturnNames(it, file)
                 }
                 ?: return StepType(emptyList(), receiverClass)
 
@@ -222,12 +224,29 @@ class LuaMethodChainInlayHintProvider : InlayHintsProvider {
         return tags.flatMap { it.returnTypeDescriptorList }.map { it.argType.text.trim() }
     }
 
-    /** Fallback: read the method's inferred graph return type when no annotation is present. */
-    private fun inferredReturnNames(funcDecl: LuaFuncDecl): List<String> {
+    /**
+     * Fallback: read the method's inferred graph return type when no annotation is present. Under the linked
+     * engine a method declared in another file is the linked declaration's type, slot 0 only (TYPE-25 Gap 2.11).
+     */
+    private fun inferredReturnNames(
+        funcDecl: LuaFuncDecl,
+        file: LuaFile,
+    ): List<String> {
+        if (LuaTypeEngineSwitch.isLinked() && funcDecl.containingFile != file) return linkedReturnNames(funcDecl, file)
         val declFile = funcDecl.containingFile as? LuaFile ?: return emptyList()
         val declTypes = LuaTypesSnapshot.forFile(declFile)
         val funcType = declTypes.getValueType(funcDecl) as? LuaGraphType.Function ?: return emptyList()
         return returnTypeNames(funcType, declTypes)
+    }
+
+    /** The linked declaration's first return type name, empty when it is unknown or unresolved. */
+    private fun linkedReturnNames(
+        funcDecl: LuaFuncDecl,
+        file: LuaFile,
+    ): List<String> {
+        val funcType = LuaCrossFileTypes.valueTypeOf(funcDecl, file) as? LuaFunctionType ?: return emptyList()
+        val name = funcType.returnType.name
+        return if (name in UNRESOLVED_NAMES) emptyList() else listOf(name)
     }
 
     /** Mirror [LuaTypeInlayHintProvider]'s graph-return mapping so multi-returns are preserved. */

@@ -5,6 +5,7 @@ import com.intellij.openapi.editor.Editor
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import net.internetisalie.lunar.lang.psi.*
+import net.internetisalie.lunar.lang.psi.types.LuaCrossFileTypes
 import net.internetisalie.lunar.lang.psi.types.LuaFunctionType
 import net.internetisalie.lunar.lang.psi.types.LuaType
 import net.internetisalie.lunar.lang.psi.types.LuaTypeMember
@@ -126,9 +127,7 @@ class LuaParameterInlayHintsProvider : InlayHintsProvider {
 
                 val resolved = methodExpr.nameRef.reference?.resolve()
                 val funcDecl = resolved?.parent?.parent as? LuaFuncDecl ?: return null
-                val declFile = funcDecl.containingFile as? LuaFile ?: return null
-                val declTypes = LuaTypesSnapshot.forFile(declFile)
-                return extractFunctionType(declTypes.graphTypeToLuaType(declTypes.getValueType(funcDecl)))
+                return LuaCrossFileTypes.valueTypeOf(funcDecl, callee.containingFile)?.let(::extractFunctionType)
             }
 
             private fun resolveStandardCall(
@@ -145,9 +144,7 @@ class LuaParameterInlayHintsProvider : InlayHintsProvider {
                     resolved?.parent as? LuaLocalFuncDecl ?: resolved as? LuaFuncDecl
                         ?: resolved?.parent?.parent as? LuaFuncDecl
                 if (decl != null) {
-                    val declFile = decl.containingFile as? LuaFile ?: return null
-                    val declTypes = LuaTypesSnapshot.forFile(declFile)
-                    return extractFunctionType(declTypes.graphTypeToLuaType(declTypes.getValueType(decl)))
+                    return LuaCrossFileTypes.valueTypeOf(decl, callee.containingFile)?.let(::extractFunctionType)
                 }
                 return null
             }

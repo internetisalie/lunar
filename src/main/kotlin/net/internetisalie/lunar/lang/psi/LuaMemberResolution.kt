@@ -6,9 +6,11 @@ import com.intellij.psi.util.PsiTreeUtil
 import net.internetisalie.lunar.lang.LuaScopeProcessor
 import net.internetisalie.lunar.lang.indexing.memberFieldIdentifier
 import net.internetisalie.lunar.lang.path.resolveModuleCandidates
+import net.internetisalie.lunar.lang.psi.types.LuaLinkedTypes
 import net.internetisalie.lunar.lang.psi.types.LuaMemberDeclarations
 import net.internetisalie.lunar.lang.psi.types.LuaPrimitiveType
 import net.internetisalie.lunar.lang.psi.types.LuaType
+import net.internetisalie.lunar.lang.psi.types.LuaTypeEngineSwitch
 import net.internetisalie.lunar.lang.psi.types.LuaTypeManager
 import net.internetisalie.lunar.lang.psi.types.LuaTypeMember
 import net.internetisalie.lunar.lang.psi.types.LuaTypesSnapshot
@@ -168,6 +170,7 @@ object LuaMemberResolution {
 
     private fun requiredModuleType(binding: PsiElement): LuaType? {
         val moduleName = requiredModuleName(binding) ?: return null
+        if (LuaTypeEngineSwitch.isLinked()) return LuaLinkedTypes.moduleType(moduleName, binding).takeIf(::isKnown)
         val module = resolveModuleCandidates(binding.project, moduleName).firstOrNull() ?: return null
         if (LuaTypesVisitor.isSnapshotUnderConstruction(module)) return null
         val returned = topLevelReturnOf(module) ?: return null

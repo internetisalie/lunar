@@ -2,7 +2,6 @@ package net.internetisalie.lunar.lang.psi.types
 
 import com.intellij.psi.PsiElement
 import net.internetisalie.lunar.lang.LuaNameReference
-import net.internetisalie.lunar.lang.psi.LuaFile
 import net.internetisalie.lunar.lang.psi.LuaFuncCall
 import net.internetisalie.lunar.lang.psi.LuaFuncDecl
 import net.internetisalie.lunar.lang.psi.LuaLocalFuncDecl
@@ -89,11 +88,8 @@ internal class LuaExpectedCallbackResolver(
             else -> null
         }
 
-    private fun functionTypeOf(decl: PsiElement): LuaFunctionType? {
-        val declFile = decl.containingFile as? LuaFile ?: return null
-        val declTypes = LuaTypesSnapshot.forFile(declFile)
-        return extractFunctionType(declTypes.graphTypeToLuaType(declTypes.getValueType(decl)))
-    }
+    private fun functionTypeOf(decl: PsiElement): LuaFunctionType? =
+        LuaCrossFileTypes.valueTypeOf(decl, call.containingFile)?.let(::extractFunctionType)
 
     private fun extractFunctionType(type: LuaType): LuaFunctionType? {
         if (type is LuaFunctionType) return type
