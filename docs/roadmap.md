@@ -102,6 +102,7 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-141 | A cyclic class hierarchy across two files overflows the stack in member lookup and assignability | todo | S | — | found by a TYPE-25-05 planning probe; editor surface unconfirmed | ✓ |
 | BUG-143 | Under the linked engine a module returning setmetatable(t, mt) exports a plain table | todo | S | — | TYPE-25-06 planning | ✓ |
 | BUG-144 | Under the linked engine fallo's init.lua never finishes its type check | todo | M | — | TYPE-25-06 planning | ✓ |
+| BUG-145 | A table whose metatable defines __call is not callable to the type engine | todo | M | — | both engines; linked converter limit in TYPE-25 Gap 2.11 | ✓ |
 | TYPE-15 | Too many arguments to an unannotated function, as a weak warning from its own inspection (today a hidden hypothesis), with an *Add parameter* fix | todo | S | BUG-74 | withdraws MAINT-55's `undeclared-arity` deviation | ✓ |
 | TYPE-16 | `@overload` signatures in the type engine: a call fitting any overload is accepted and typed by it, one fitting none is reported | todo | M | — | TYPE-18; seen on go-screeps (12 false *Too many arguments* errors on `getRangeTo(x, y)`) | ✓ |
 | TYPE-17 | Inline generic function types `fun<T>(...)` in `@field` and `@type` (LuaLS #1170, 3.17.0) | todo | S | TYPE-14 *(done)* | — | ✓ |
