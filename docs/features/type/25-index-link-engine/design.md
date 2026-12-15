@@ -149,12 +149,18 @@ part its digest covers.
 | `MethodCall(recv, name, args, slot)` | hole: return slot `slot` of the method call `recv:name(args)`; `recv` occurs once, and `args` excludes it |
 
 `LuaSymTable(local, className: String?, fields: Map<String, LuaSymType>, bases: List<LuaSymType>,
-indexValue: LuaSymType?, nameFromBase: Int, methodPart: Boolean)`. `nameFromBase` is the index of the
-base whose class names an unnamed table takes (−1 for none). `methodPart` marks a part that holds only
-members attached to a class by name.
+indexValue: LuaSymType?, nameFromBase: Int, methodPart: Boolean, declaredFields: Set<String>)`. `nameFromBase` is
+the index of the base whose class names an unnamed table takes (−1 for none). `methodPart` marks a part that holds
+only members attached to a class by name. `declaredFields` names the fields a declaration typed (I4, I8): their
+value is the declared type alone, as the recursive engine reads a declared member (TYPE-25-06).
 
 `LuaSymFunction(local, generics: List<String>, params: List<LuaSymParam>, declaredReturns:
-List<LuaSymType>?, inferredReturns: List<LuaSymType>, declaredSignature: Boolean, implicitSelf: Boolean)`.
+List<LuaSymType>?, inferredReturns: List<LuaSymType>, declaredSignature: Boolean, implicitSelf: Boolean,
+paramTagged: Boolean)`, and `LuaSymParam(name, type: LuaSymType?, optional: Boolean)`. `optional` is the recursive
+engine's rule: `LuaCatsDeclarations.isOptionalParam` of a parameter's `---@param` tag, or `isOptionalArgument` of a
+`fun(...)` argument (`p?: T` or `p: T?`). `paramTagged` is true for a function whose own comments carry a `---@param`
+tag and no `@overload` tag, the recursive engine's argument-counting rule (`LuaTypesVisitor.countsArguments`); a
+`fun(...)` type never sets it, though it sets `declaredSignature`.
 Return lists are per slot. `implicitSelf` is true for a function declared `function a:m()`, whose `params`
 exclude `self`; TYPE-25-03 adds it. `declaredSignature` is true for a `fun(...)` type, and, from TYPE-25-05, for
 a declared function when some entry of its `params` has a type, that is, a `---@param` tag names one of its
@@ -290,11 +296,11 @@ Rules, each one an engine behaviour the summary must keep:
 | I1 | `return e` at top level | `export` gets slot 0 of `e` |
 | I2 | `local x = e`, `x = e`, `function x()`, Lua 5.5 `global x = e` and `global function x()` (`LuaGlobalVarDecl`, `LuaGlobalFuncDecl`) | the variable's cell gets `e`; the 5.5 forms always make a `globals` entry; a variable stays a `VarRef` in every expression that reads it (it is never folded into its value). A free name not declared in the file becomes `Global(name)` on read and a `globals` entry on write |
 | I3 | `{ k = v, ... }` | a `LuaSymTable` with those fields; positional values join `indexValue` |
-| I4 | `---@class C: A, B<T>` with `@field`s, hosted or bare | the annotated table (or a new table inheriting the host's non-table value) gets `className = C`, bases `ClassRef(A)`, `ClassRef(B, [T])`, fields from `LuaCatsDeclarations.fieldMembers`; listed in `classParts[C]` |
-| I5 | `function C:m`, `function C.f`, `C.x = v`, `self.x = v` in a method of C | the field joins C's table when C names an in-file table. When `C` is not declared in the file, the write is a class part **only if** the file has a `---@class` tag whose `LuaCatsDeclarations.classHeadName` is `C`: then a `methodPart` table for class C, listed in `classParts[C]`. Otherwise it is a `pg:C` patch (I12). Whether `C` is declared is decided at the write, during the walk: `C` is declared when a local `C` is in scope or `C`'s variable has a table value written before the write. The `@class` test reads only the file's own text, and is decided after the walk from the heads it collected. Every direct member write rooted at `C` is deferred this way, whatever form it takes (`function C:m`, `C.x = v`, `self.x = v`); a deeper write such as `C.a.b = v` is always a `pg:C` patch, and the patches that were not class parts are added after the walk, in walk order |
+| I4 | `---@class C: A, B<T>` with `@field`s, hosted or bare | the annotated table (or a new table inheriting the host's non-table value) gets `className = C`, bases `ClassRef(A)`, `ClassRef(B, [T])`, fields from `LuaCatsDeclarations.fieldMembers`, each named in `declaredFields` and replacing any value written to it before (so a repeated `@field` is last-wins); listed in `classParts[C]` |
+| I5 | `function C:m`, `function C.f`, `C.x = v`, `self.x = v` in a method of C | the field joins C's table when C names an in-file table, unless the table's `declaredFields` holds it, when the write adds nothing. When `C` is not declared in the file, the write is a class part **only if** the file has a `---@class` tag whose `LuaCatsDeclarations.classHeadName` is `C`: then a `methodPart` table for class C, listed in `classParts[C]`. Otherwise it is a `pg:C` patch (I12). Whether `C` is declared is decided at the write, during the walk: `C` is declared when a local `C` is in scope or `C`'s variable has a table value written before the write. The `@class` test reads only the file's own text, and is decided after the walk from the heads it collected. Every direct member write rooted at `C` is deferred this way, whatever form it takes (`function C:m`, `C.x = v`, `self.x = v`); a deeper write such as `C.a.b = v` is always a `pg:C` patch, and the patches that were not class parts are added after the walk, in walk order |
 | I6 | `X:extend()`, `:derive()`, `:inherit()`, `:new_class()`, `:subclass()`; `Class(Base)`, `class("Name", Base)`, `subClass(Base)`; `setmetatable(t, mt)` | a table inheriting `X`, the first non-string, non-constructor argument, or `Field(mt, "__index")`; `nameFromBase` points at that base. A table-constructor argument (`Class{ ... }`, `class("N", Base, { ... })`) holds the class's members and is the class table itself, walked like any table, so its methods and writes appear; every non-string argument is walked in source order, and the first one that is not a table constructor is the base |
 | I7 | `p.k = v` where `p` is declared `---@param p C` or `---@type C` | attached to class C as a `methodPart` **only if** `v` is a function definition, or `p` is `self` inside a method of C. Otherwise it is a `pc:C` patch (I12), seen only through reads rooted at a `C`-typed variable, never as a class member (Risk 1.3) |
-| I8 | `---@type T`, `---@return T`, `---@param p T`, `---@alias N T` | `LuaSummaryTypeReader.read` of the tag's `LuaCatsType`: a declared type replaces the inferred one, as the engine's declaration wins |
+| I8 | `---@type T`, `---@return T`, `---@param p T`, `---@alias N T` | `LuaSummaryTypeReader.read` of the tag's `LuaCatsType`: a declared type replaces the inferred one, as the engine's declaration wins. `---@type T` on a field write `t.k = v` into an own table also names `k` in `declaredFields`, replacing what was written to it before |
 | I9 | `---@generic T`, `---@class Box<T>` | the names are in scope for I8, read as `Generic(T, f<id>)` within the declaring function (its signature and body) and `Generic(T, c:Box)` within the class's own tags; an inner declaration of a name shadows an outer one |
 | I10 | `require("m")` with a string literal; `require(e)` otherwise | `Require("m")`; `Unknown("dynamic-require")` |
 | I11 | a field write into an opaque call result held by a local (`local o = f(); o.x = 1`) | the local becomes a table inheriting the call, as DR-02 did |
@@ -379,7 +385,8 @@ in the same session that hits it records what the first did.
     `member(Class(n, []), k)`; else the join over the bases of `T`, where a base's contribution is the
     union of `member(b, k)` over its atoms `b`;
   - `Class(n, args)`, with `n`'s class generics bound to `args` (as `<T>@c:<n>`), over every `classParts[n]` table of every
-    owner of `c:n`: if any part has `k`, the join of those parts' `fields[k]`, one contribution per part;
+    owner of `c:n`: if any part has `k`, the join of those parts' `fields[k]`, one contribution per part, restricted
+    to the parts whose `declaredFields` holds `k` when any does;
     else the join over every part's bases, one contribution per base as above;
   - `Prim(string)`: `member(Class("string", []), k)`, as the string metatable does;
   - any other atom: `Unknown("field-of-<kind>")`.
@@ -829,8 +836,9 @@ An export digest is SHA-256 over the key's **digest rendering**: its atoms in ca
 for each reachable table or function node its fields, bases, parameters and returns, followed through
 nodes with a visited set and no depth limit, numbered in first-visit order. A function node also renders its
 implicit `self` and its own generic names, which `toLuaType` converts (§3.7): `F<n>`, then `S` when
-`implicitSelf` is true, then `G[<generics joined by ,>]` when it has any, then `(<params>)->…`. Both are
-omitted at their defaults, so a function with neither renders as before. A `Class` atom renders as
+`implicitSelf` is true, then `P` when `paramTagged` is, then `G[<generics joined by ,>]` when it has any, then
+`(<params>)->…`, an optional parameter as `name?:`. Each is omitted at its default, so a function with none of them
+renders as before. A table node renders a field in `declaredFields` as `!name=`. A `Class` atom renders as
 its name and arguments only, because a reader of a class's members records `LuaExportKey.Class`.
 A `LuaLinkedClass` (the answer of `Class(n)`) renders its shape and then its members:
 `B[<bases joined by ,>]G[<generic names joined by ,>]F[<field>=<generic>; …]A<alias rendering, or nothing>;`,
@@ -919,7 +927,9 @@ placeholder before its fields are converted, as `LuaTypes.tableToLuaType` does, 
 `LuaPrimitiveType.FUNCTION` until it is built, so a cyclic value converts to a cyclic object graph in one pass.
 A value's atoms convert one by one, in atom order, into a set of distinct types: no type is
 `LuaPrimitiveType.UNKNOWN`, one is that type, and several are a `LuaUnionType` of them in that order. Per atom:
-- `Prim(k)` → `LuaPrimitiveType.PRIMITIVES[k] ?: UNKNOWN`; `Unknown` → `UNKNOWN`.
+- `Prim(k)` → `LuaPrimitiveType.PRIMITIVES[k]`; `thread` and `userdata`, which the bundled `builtin.lua` declares
+  as classes, → `LuaTypeReference(k, context)`, the lazy class reference, so the conversion calls no door; any
+  other `k` (`lightuserdata`) → `UNKNOWN`; `Unknown` → `UNKNOWN`.
 - `Class(n, [])` → `LuaTypeReference(n, context)`; `Class(n, args)` → `LuaParameterizedType(LuaTypeReference(n,
   context), args.map(toLuaType))`, instantiated lazily (`LuaComplexTypes.kt:112`).
 - A TABLE node `t` with members map `m`:
@@ -934,10 +944,13 @@ A value's atoms convert one by one, in atom order, into a set of distinct types:
   `m` holds, for each field `f` in name order, `LuaTypeMember(f, toLuaType(evalAt(t, term)), sourceElement =
   sourceOf(value))`.
 - A FUNCTION node with summary function `fn` → `LuaFunctionType(params, returnType, typeParameters,
-  declaredSignature = fn.declaredSignature, implicitSelf = fn.implicitSelf)`: each `LuaSymParam(p, type)` is
-  `LuaParameter(p, type?.let { termType(node, it) } ?: UNKNOWN, isVararg = p == "...")`; `returnType` is
+  declaredSignature = fn.declaredSignature, implicitSelf = fn.implicitSelf, countsArguments)`: each
+  `LuaSymParam(p, type, optional)` is `LuaParameter(p, type?.let { termType(node, it) } ?: UNKNOWN, isOptional =
+  optional, isVararg = p == "...")`; `returnType` is
   `termType` of the first of `fn.declaredReturns ?: fn.inferredReturns`, else `LuaPrimitiveType.VOID`;
-  `typeParameters` is `fn.generics.map { LuaGenericType(it) }`. `countsArguments` stays false.
+  `typeParameters` is `fn.generics.map { LuaGenericType(it) }`. `countsArguments` is `fn.paramTagged`
+  and the node's file in project content and not in a library (`ProjectFileIndex`), the recursive
+  engine's rule for BUG-38 (`LuaTypesVisitor.countsArguments`).
 - `termType(node, term)`: a `Generic` or `Capture` term whose `evalAt` is exactly `{Unknown("generic")}` (unbound)
   is `LuaGenericType(term.name, capture = term is Capture)`; a `LuaSymType.Union` is the `LuaUnionType` of its
   members' `termType`s; any other term is `toLuaType(evalAt(node, term))`.
@@ -1056,15 +1069,19 @@ recomputation. A build already running when the flip lands would otherwise be st
 `ModificationTracker.EVER_CHANGED`, which the next read recomputes. Both engines stay complete and selectable until TYPE-25-06.
 
 ### 4.2 The parity measure
-The parity measurement is TYPE-25-06's first step and its acceptance gate (DR-11). It runs both engines
-over the type corpus in one opt-in sweep, `-PwithLinkParity`, and writes every sample it draws with its
-seed:
-- **Exports.** DR-02's paths, compared as DR-02 compared them (kinds at depth 2), so requirement
-  TYPE-25-R-05(a) is on DR-02's scale. The exact parity renderings to depth 3 are also compared and
-  reported, not gated.
+The parity measurement is TYPE-25-06's acceptance gate (DR-11). It runs both engines over the type corpus at
+one commit, with the sweeps that already exist plus one opt-in findings probe (the plan's Phase 2 builds the
+tooling, and its Phase 3 names each run and its output):
+- **Exports.** DR-02's paths, compared as DR-02 compared them (kinds at depth 2), by the link export sweep
+  (`-PwithLinkSweep`), so requirement TYPE-25-R-05(a) is on DR-02's scale. The sweep also lists each mismatched
+  path, which is the population the sample is drawn from.
 - **Findings.** Per file, the errors digest the MAINT-60 sweep records, under each engine; every file
-  whose digest differs, listed with the differing findings.
-- **Corpus baselines.** `-PwithCorpus` with the switch on, against the committed baselines.
+  whose digest differs is read again by the findings probe (`-PwithLinkParity`) under each engine, and its
+  user-visible findings (severity other than `HYPOTHESIS`, which is not a diagnostic, `LuaTypeGraph.kt:1615`)
+  that differ form TYPE-25-R-05(b)'s population.
+- **Corpus baselines.** `-PwithCorpus` under each engine. A changed baseline line is expanded to the corpus
+  findings that differ between the engines' runs; TYPE-25-R-05(c)'s population is those findings, sampled as (b)'s
+  is.
 - **Speed.** The MAINT-60 sweep (`LuaSnapshotCostSweepTest`) with the switch on.
 
 **Samples.** Each sample is drawn uniformly with `java.util.Random(25)` from the sorted population it
@@ -1072,7 +1089,7 @@ names in TYPE-25-R-05. The engine-error exclusion of (a) is the mismatch count t
 of the 95% Wilson interval of the sample's engine-wrong share, so sampling error can only shrink the
 exclusion.
 
-**Classification.** Each sampled export path, differing finding and baseline change gets exactly one
+**Classification.** Each sampled export path, sampled differing finding and sampled corpus finding gets exactly one
 class, decided by tracing the value to source lines under Lua semantics and citing them:
 `engine-wrong` (the linked answer is right, the recursive one wrong), `linked-wrong` (the reverse),
 `both-wrong`, or `equivalent` (both denote the same values). A row with no cited source line is
@@ -1084,7 +1101,7 @@ All surfaces cut over together, because they all read through the doors of §3.7
 completion, navigation (member and colon-call resolution), diagnostics (the type inspections) and
 documentation. There is no per-surface switch: a surface on one engine and its inspection on the other
 would disagree in front of the user. Once DR-11 passes, TYPE-25-06 changes `defaultValue` to `true`, re-records the
-corpus baselines with every change classified, and verifies each surface live.
+corpus baselines with a sample of their changed findings classified (§4.2), and verifies each surface live.
 
 ### 4.4 Deletion
 Deletion is the second half of TYPE-25-06, after the default is on. It removes the switch and, with it:
@@ -1092,12 +1109,14 @@ Deletion is the second half of TYPE-25-06, after the default is on. It removes t
   `SourceFrame` with `linkKeys` only, the frame stack, `recording`, `recordingFor`, `replay`, `reportLinkKey` and
   `snapshotFrames`; and `LuaDoorRead`;
 - every part of `LuaSourceChangeTracker` except `fileChanged`, `structureChanged`, `countOf`, `counts` and
-  `structureCount`;
+  `structureCount`, the fields `fileCounters` and `structureEpoch` that those methods read, and `totalCount` with its
+  `total` field, which `LuaLinkRefresh` reads as the change total of §3.5 step 1 (`LuaLinkRefresh.kt:25`);
 - `LuaTypeFingerprint`;
 - `LuaIndexLookups` (`LuaLookupIndex`, `LuaLookupScope`) and their recording calls;
-- in `LuaTypeManagerImpl`: `CachedAnswer`, the answer caches, `recordInto`, `reportTypeAnswer`,
-  `typeFingerprint`, `getModuleType`, `classExportOf`, `typeOfGlobalIn`, `globalTypeIn`,
-  `materializeClass`, `materializeUnhostedClass` and the method-collection helpers they alone use;
+- in `LuaTypeManagerImpl`: `CachedAnswer`, the answer caches (`typeCache`, `moduleCache`, `globalCache`),
+  `recordInto`, `reportTypeAnswer`, `typeFingerprint`, `getModuleType`, `classExportOf`, `typeOfGlobalIn`,
+  `globalTypeIn`, `materializeClass`, `materializeUnhostedClass` and the method-collection helpers they alone use
+  (the plan's Phase 6 names each);
 - in `LuaTypesSnapshot`: `isPinnable`, `churnDependencyFor`, and the in-progress reporting in `forFile`
   (the same-file `inProgressSnapshot` guard stays);
 - `LuaSnapshotRetention`, whose purpose was keeping other files' snapshots alive for readers;
@@ -1105,8 +1124,8 @@ Deletion is the second half of TYPE-25-06, after the default is on. It removes t
   after rewiring its reader `LuaExportStyleDetector.kt:32`;
 - the tests that assert the removed mechanisms.
 
-`LuaImplicitFields` and `LuaFileDeclarationScan` stay if anything outside the deleted code still calls
-them; TYPE-25-06's plan decides by grep at that commit.
+`LuaImplicitFields` and `LuaFileDeclarationScan` are deleted too: only `LuaTypeManagerImpl`'s deleted code calls
+them (the plan's Phase 6 has the grep).
 
 ## 5. Data Flow
 

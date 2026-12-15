@@ -22,6 +22,7 @@ Each premise the design treats as fixed, and whether it is fixed.
 | A summary's digest covers no source offset | chosen | Offsets move on every edit above them; the digest must move only when a summary's structure does (design §3.1). DR-07 checks the consequence |
 | The engine is the parity oracle | chosen, with a known error rate | DR-02 estimates the engine's error rate among mismatches. Parity is therefore measured where the engine is right, by sample (design §4.2) |
 | The MAINT-60 sweep is the speed gate | fixed | It is the v0.21.23 release gate |
+| Parity of findings counts user-visible findings only | chosen | A `HYPOTHESIS` is not a diagnostic (`LuaTypeGraph.kt:1615`): no inspection reports it and the annotator is silent. DR-20 counts the differing files whose findings differ in hypotheses only (its Results: the 654 differing files); counting them would gate on what no user sees |
 
 ## Critical Risks
 
@@ -317,10 +318,11 @@ tracks callable tables.
 The prototype ran differences in a declared signature and in a `---@param self`-only method against the
 switch-off engine; they are listed in TYPE-25-05's plan, Executed before this plan.
 - **Effect**: each shows up as a differing finding or export path under the switch. The arity limits do reach the
-  user. `countsArguments` is false, but `LuaTypeGraph.checkFunctionCompatibility` calls `reportArity`
-  (`LuaTypeGraph.kt:1242-1308`) for every function-to-function pair at `REPORT`. So a cross-file call is
-  arity-checked under the switch against the converted signature: `WARNING` when it is declared, `HYPOTHESIS`
-  otherwise.
+  user where a function value meets a function type: `LuaTypeGraph.checkFunctionCompatibility` calls `reportArity`
+  (`LuaTypeGraph.kt:1242-1308`) for every function-to-function pair at `REPORT`, `WARNING` when the signature is
+  declared, `HYPOTHESIS` otherwise. A direct call to a declaration-typed callee is counted only by
+  `LuaTypesVisitor.reportDeclaredArity`, which needs `countsArguments`, so with it false a cross-file call to a
+  `---@param`-declared function is not counted at all (DR-20: `LuaCrossFileArityTest` fails under the switch).
 - **Measured by**: TYPE-25-05's findings agreement (Phase 5) on the corpus, whose traced differences that end at one
   of these limits are recorded here; classified by DR-11.
 - **Measured** (TYPE-25-05 Phase 5, at the story's head): `compared=2025 equal=1266 share=0.6252`. These traced sample
@@ -340,10 +342,12 @@ switch-off engine; they are listed in TYPE-25-05's plan, Executed before this pl
     - In-file hypotheses the switch removes: telescope `:close`/`:iter`, and opensmce `self.sequence`'s 71
       `{ } | { }[]` findings.
 
-  Two traced causes are not limits named here; they are candidate defects. A function's `...` never reaches the
-  summary (`LuaSummarizerStatements.kt:361` reads `nameList` only), so the converter's `...` rule never fires. And
-  `return setmetatable(t, mt)` links as the stub's `table`, not `t` (`LuaSummarizerExpressions.kt:203-210`).
-- **Status**: open.
+  Two traced causes were defects, not limits, and are fixed: a function's `...` reaches the summary (BUG-142), and
+  `return setmetatable(t, mt)` links as `t` (BUG-143).
+- **Resolution**: optional parameters, `countsArguments` and the builtin class names are TYPE-25-06 Phase 1 (S-1,
+  S-3, S-4); the generic limits are BUG-151, fixed before TYPE-25-06 Phase 3. The first-slot return, the
+  `...`-only vararg, the cycle cut and callable tables stay, as above.
+- **Status**: open until TYPE-25-06 Phase 1 and BUG-151 land.
 
 ### Gap 2.12: A converted class's members already hold its bases' members
 The cut acts only on `LuaLinkedClass.shape.bases`, which become `superTypes`. `localMembers` come from `LuaLinkedClass.members`, which
@@ -375,7 +379,7 @@ DR-19, which TYPE-25-05 runs in the phases its detailed plan names.
 | DR-08 | Incremental relink cost with the cutoffs | Risk 1.4 | TYPE-25-04 | done: file-level fails, cell-level passes on time with a cell-state gap |
 | DR-09 | What the unions and root-only patches change against the engine | design §3.3 | TYPE-25-02 | done: pass (round 2) |
 | DR-10 | Summary index time and size, corpus plus definition libraries | design §3.1 | TYPE-25-01 | done: pass (round 3) |
-| DR-11 | Parity gate: both engines over the type corpus | TYPE-25-R-05, TYPE-25-R-09 | TYPE-25-06 | todo |
+| DR-11 | Parity gate: both engines over the type corpus | TYPE-25-R-05, TYPE-25-R-09 | TYPE-25-06 Phase 3 | todo |
 | DR-12 | Monotone generic instantiation, and what makes the cell-level relink equal a from-scratch link | DR-08 follow-up | TYPE-25-04 | done: the equality needs a settled link and a settled relink; monotone instantiation is not needed |
 | DR-13 | The new-cycle walk: does walking from every new read edge, at any rank, make the relink equal a from-scratch link | DR-12 | TYPE-25-04 | done: the walk is needed and sufficient for the four constructed cases and costs 1.45% of relink time; the new `swap` edit shape fails in every variant, the control reads 0 only with three fixes to DR-12's rule (A, A2, B) and history-free tie order; next step is a fuzzer |
 | DR-14 | DRed relink: wipe the reader closure of the changed definitions and entries, re-derive from empty | DR-13 | TYPE-25-04 | done: 0 raw and 0 sound mismatches on the fuzzer and five members once STRUCT and PATCHES entries are fine-grained, R5 is monotone and an unbound generic links as empty; relink p99 19.33 ms |
@@ -383,7 +387,8 @@ DR-19, which TYPE-25-05 runs in the phases its detailed plan names.
 | DR-16 | Linked snapshot invalidation: kept across a body edit, dropped on an export or class change and on a flip | TYPE-25-R-04, TYPE-25-R-06 | TYPE-25-05 | done: pass |
 | DR-17 | No nested builds on the corpus with the switch on: are the consumers of design §3.7 every cross-file read a build makes | TYPE-25-R-03 | TYPE-25-05 | done: pass |
 | DR-18 | Does a deep file overflow `LuaDeclPaths`' walk on a small stack before the parser fails | TYPE-25-05 Phase 1's test | TYPE-25-05 | done |
-| DR-19 | The cost of locating member source elements on the MAINT-60 sweep | Gap 2.2 | TYPE-25-05 | done: fail on cold p99 (+50 ms), one run each |
+| DR-19 | The cost of locating member source elements on the MAINT-60 sweep | Gap 2.2 | TYPE-25-05 | done: fail on cold p99 (+50 ms), one run each; the cost is kept and gated by TYPE-25-R-09 |
+| DR-20 | Pre-gate triage: which engine differences to fix before DR-11 | TYPE-25-R-05 | TYPE-25-06 | done: four fixes in TYPE-25-06 Phase 1; BUG-146 to BUG-156, all before Phase 3 |
 
 ### DR-01: summary-link spike (formerly TYPE-23)
 - **Question.** Would per-file export summaries, linked with a fixpoint per `require` SCC, match the
@@ -1299,11 +1304,12 @@ before TYPE-25-01 is planned in detail.
   every run), as in round 2 (22.3 to 29.9 ms).
 
 ### DR-11: parity gate
-Owner TYPE-25-06, run as that feature's first step, with the switch on and off at the same commit: the
-`-PwithLinkParity` sweep of design §4.2 (exports, findings digests), `-PwithCorpus`, and the MAINT-60
-sweep, twice each. **Pass:** every threshold of requirement TYPE-25-R-05, and TYPE-25-R-09. **Fail:** the
-switch stays off by default, nothing is deleted, and each failing bucket goes back to the story that
-owns it.
+Owner TYPE-25-06, run as its Phase 3, after Phase 1 and the bugs its Prerequisites table names for Phase 3, all at
+one commit with the switch on and off: the runs of design §4.2, and the MAINT-60 sweep twice each. The plan's
+Phase 3 lists each run, its output and the classifier. **Pass:** every threshold of requirement TYPE-25-R-05, and
+TYPE-25-R-09. **Fail:** the switch stays off by default, nothing is deleted, and each failing bucket is filed as a
+bug against TYPE-25-06. **Result:** recorded here, with each verdict line, the R-09 comparison and the R-12
+lines (TYPE-25-R-12 is reported, not gated).
 
 ### DR-12: monotone generic instantiation
 Owner TYPE-25-04. DR-08's follow-up named cause (d), a call atom that embeds the union of its arguments, and
@@ -1803,7 +1809,181 @@ relink p99 at most 25 ms in differ and gitsigns.
     misses are fewer (70 against 77).
   - Both runs give the same digest for all 2025 rows read `ok`.
   - No repeat run measured run-to-run spread, so the 50 ms is not separated from noise.
-  - Design §3.7's `sourceOf` is to be revisited before TYPE-25-06.
+- **Decision** (TYPE-25-06): `sourceOf` stays. Every surface that shows a member's source (navigation, Quick
+  Documentation) needs it, and its cost is inside the switch-on runs that TYPE-25-R-09 compares, twice each, in
+  DR-11. If R-09 fails, the `-PlinkedNoSources` run separates this cost from the rest.
+
+### DR-20: pre-gate triage
+- **Question.** Which differences between the engines must be fixed before DR-11 can pass TYPE-25-R-05(b) and
+  (c)?
+- **Method.** At `1d374e67` (origin/main), on the libvirt builder. Evidence: `~/.cache/claude-scratch/type-25-06/evidence/`.
+  - The switch-on unit suite: `test -PlinkedEngine --rerun --no-build-cache`. Its failures are grouped by cause
+    from their messages and, where a message does not decide it, from a reduced fixture.
+  - The differing files are TYPE-25-05 Phase 5's `digest_agreement.py` output over the off sweep and a switch-on
+    MAINT-60 sweep at `1d374e67`: `compared=2026 equal=1372 share=0.6772`, 654 differing files. A throwaway probe
+    (TYPE-25-05's trace method: copy the member into the fixture, read every differing file with the switch off,
+    then on, in one JVM) dumped both engines' findings for all 654. Its digests equal the sweeps' for 653 of 654
+    files (off) and 652 of 654 (on).
+  - A sample of 20 of the 654, drawn by `Collections.shuffle(sorted list, java.util.Random(25))`, first 20. Each
+    sample's differences were followed to source lines, and two reduced-fixture probes checked the causes the
+    sample named. The draw is reproducible outside the JVM: a Python port of `java.util.Random`'s generator and of
+    `Collections.shuffle` (the one TYPE-25-06 Phase 2's `link_parity.py` specifies) gives the Java sampler's first
+    24 over the sorted 654-file list exactly, and over `p00` to `p09` with n = 3 gives `[p05, p02, p04]`; Python's
+    own `random.Random(25).sample(population, 3)` gives `[p06, p00, p03]` and is not a substitute.
+  - The link export sweep (`-PwithLinkSweep --tests '*LinkExportSweep*'`) with a throwaway dump of each
+    engine-known mismatched path.
+  - Throwaway prototypes of TYPE-25-06 S-1 and S-2, each reverted, as specified in that plan's Phase 1: the failing
+    test classes they target under `-PlinkedEngine`, the reduced fixtures below, and a switch-on MAINT-60 sweep
+    after each, compared with the same off sweep by `digest_agreement.py`.
+  - The suite's 28 failures that messages did not decide, re-run with S-1 and S-2 applied and the switch's default set
+    to `true` (no `-PlinkedEngine`), each traced through its test's fixture and assertion to a cause; with a probe
+    for the switch and for argument counting (Results: the trace). `linked-suite-failures.tsv` in the evidence gives
+    every failure its row of the table below.
+- **Results: the switch-on suite.** `4197 tests completed, 121 failed, 4 skipped`. By cause:
+
+  | Cause | Failures | Disposition (TYPE-25-06 plan) |
+  |---|---|---|
+  | Asserts recursive machinery that design §4.4 deletes (recording frames, lookups, pins, fingerprints, `materializeClass`, `LuaImplicitFields`, `LuaFileDeclarationScan`, a cancellation bomb keyed to the `doResolveType` frame) | 27 of 121 | each test pinned off in Phase 4; kept, rewritten or deleted per test in Phase 6 |
+  | The `-PlinkedEngine` JVM cannot set the switch off (DR-15) | 3 of 121 | none: excluded already, or run switch-off |
+  | No parameter optional (Gap 2.11) | 22 of 121 | S-1; the prototype turned all 22 green |
+  | `countsArguments` not carried, so BUG-38's cross-file count never fires | 5 of 121 | S-3 |
+  | Primitive conversion: `thread` and `userdata` become `unknown` (linked-wrong); `integer` against `number`, `table` against `{ }`, `void` against `unknown` (equivalent; `MemberEnumerationDestubTest.testAFileWithImplicitAssignmentsKeepsEveryMember` is a `table` against `{ }`) | 7 of 121 | S-4, and Phase 4's expectation updates |
+  | A declared `@field` widened by writes, so a wrong field value is not reported, or a duplicate `@field` joined rather than last-wins (`testUnhostedDuplicateFieldInOneCommentIsLastWins`), or a `@field` joined with a same-named write in its class's own file (`MemberEnumerationMaterializationTest.testFirstWinsWithinAReceiver`, unverified; `MemberEnumerationDestubTest.testADeclaredFieldStillOutranksAnImplicitAssignment`; `LuaImplicitFieldsTest.testExplicitFieldTakesPrecedence`) | 8 of 121 | S-2; the prototype turned the first 5 green; the 3 named were not run with it |
+  | First write wins without a `@field`: receiver and `self` writes of one field joined (`LuaFileDeclarationScanTest.testFirstWriteWinsAcrossReceiverAndSelfWrites`, unverified) | 1 of 121 | not covered by S-2; Phase 1's gate re-runs it, and a failure is a filed bug that blocks Phase 3 |
+  | Stale after an edit: the settled snapshot differs from a full rebuild | 3 of 121 | BUG-147 |
+  | A bare stdlib `@class` (`package`) has no members, and neither does a stub class's project-declared method | 3 of 121 | BUG-148 |
+  | A suffixed colon call `a.b:m()` does not resolve through the linked receiver | 1 of 121 | BUG-149 |
+  | Member source elements: a `@field` member's is null, so it has no documentation; a method member's is its `LuaFuncDecl`, not inside its name | 7 of 121 | BUG-150 |
+  | Generic limits of Gap 2.11: a bound, a generic base's arguments, a member that mentions a class generic | 8 of 121 | BUG-151 |
+  | A `@class` host local checked as a union: conformance case `assign-type-mismatch-030` moves `agree` to `false-report` | 1 of 121 | BUG-146 |
+  | A library `@class` hosted on a global assignment has no class-door members, and loses its methods from completion (`LuaReceiverMemberDoorParityTest` union and inheritance, `MemberEnumerationMetamethodTest` global class, `MemberEnumerationGoldenTest` `wx\|class\|<none>`, and `MemberEnumerationMaterializationTest.testEveryLuaFileTypeRegistrationContributesMembers`, which gets `[]`) | 5 of 121 | BUG-152 |
+  | Instance colon completion offers a `fun`-typed field (`v:` offers `__add`; `MemberEnumerationMetamethodTest` local class) | 1 of 121 | BUG-153 |
+  | A cross-file call through a `fun(...)`-typed member is arity-checked at `WARNING` (`LuaDotCallExplicitSelfTest.testColonCallOfParameterlessFunFieldIsSilent`; the probe below) | 1 of 121 | BUG-154 |
+  | An empty-bodied method gets a `: nil` return hint (`LuaParameterInlayHintsTest.testUnionMethodParameterHints`) | 1 of 121 | BUG-155 |
+  | A colon method with an optional parameter, passed where `string\|fun()` is declared, is reported: `fun(opts?) is not assignable to union fun() \| string` (`LuaDotCallExplicitSelfTest`'s dry-run case) | 1 of 121 | BUG-156 |
+  | Passes with the S-1 and S-2 prototypes together (`LuaMemberDemandHubTest` case05) | 1 of 121 | S-1, S-2 |
+  | Equivalent: the same conflict reported at the same site with each union arm named (`LuaDotCallExplicitSelfTest` `testDotFunctionValueCalledWithSelfStillReports`, `testDotRedefinitionOfColonMemberStillReports`), one supertype set de-duplicated (`testUnhostedClassAccumulatesDuplicateSupertypes`), and a dot and a colon declaration of one member joined where the recursive engine takes the first in file order (`MemberEnumerationMaterializationTest.testDotColonCollisionResolvesToTheFirstDeclarationInFileOrder`; at run time the last assignment wins, so neither engine's single answer is the rule) | 4 of 121 | Phase 4's expectation updates |
+  | Engine-wrong: the global door no longer hoists `Shapes.nested.deep` (BUG-430; `testTheCompletionDoorReproducesTheGlobalDoorExceptForBug430`) | 1 of 121 | Phase 4's expectation updates |
+  | Hypotheses only: the expected lists hold `HYPOTHESIS` findings the linked engine does not raise, or the reverse (`LuaAnnotatedClassDiagnosticsTest` both, `LuaMemberDemandHubTest` case02 and case03, `LuaTableGuardComplementTest`) | 5 of 121 | Phase 4's expectation updates |
+  | A measurement of the checker moved, no finding: graph closure size (`LuaMemberDemandHubTest` case01 `[1231, 2431, 4831]` against `[984, 1944, 3864]`, its ratio and ceiling bounds still holding; case07 61 against 48) and READ re-derivations (`LuaTypeGraphRootResolutionBudgetTest` 809 against a budget of 700) | 3 of 121 | Phase 4's expectation updates, with TYPE-25-R-09 as the cost gate |
+  | Type goldens: changed type hashes, `HYPOTHESIS` messages (`nil \| number` after S-1), and `ERROR`s the recursive engine misses on a declared `fun` field (`fieldFunction`, `declaredFieldNil`: `k:run('x')` against `n: number`, engine-wrong) | 2 of 121 | Phase 4's golden re-record, every changed line classified |
+
+  The machinery row's 27 tests, by class (pinned in Phase 4):
+  - `LuaFileDeclarationScanTest`: , `testCallersReadTheMemoInsteadOfWalking`
+  - `LuaIndexLookupPinnedTest`: , `testAReplayedPinnedLookupIsRetakenOnce_MAINT69_TC12`
+  - `LuaIndexLookupTest`: , `testABodyEditKeepsAReaderThatDidNotRecordTheFile_MAINT69_TC1`, `testANewMethodInAnAlreadyAnsweringFileRetypesTheCall_MAINT69_TC10`, `testAMethodDeclaredInANewAnsweringFileRetypesTheCall_MAINT69_TC4`
+  - `LuaSourceChangeTrackerTest`: , `testAnEditToAnUnconsumedFileKeepsTheSnapshot_MAINT63_TC1`, `testASourceOfAPendingFrameRebuildsTheReader_MAINT63_TC5`
+  - `LuaTypeDoorReadPinnedTest`: , `testANewlyAnsweringFileOfAReplayedLookupIsARawSource_TC23`
+  - `LuaTypeDoorReadTest`: , `testABodyEditToTheClassFileKeepsTheReader_TC1`
+  - `LuaTypeManagerRecordingTest`: , `testAMemoizedTypeReplaysItsSourcesIntoALaterBuild`, `testAMemoizedAbsenceReplaysAsAnAbsence`, `testAModuleThatResolvesToNothingIsRecordedAsAnAbsence`, `testAGlobalNothingDeclaresIsRecordedAsAnAbsence`, `testAGlobalOnlyALibraryAnswersIsRecordedAsRescued`, `testResolvingAModuleRecordsTheFileItWasReadFrom`, `testResolvingAGlobalRecordsTheFileItWasReadFrom`
+  - `MemberEnumerationDestubTest`: , `testAFieldOnlyDeclaringFileIsNeverParsed`
+  - `MemberEnumerationMaterializationTest`: , `testMaterializationWorkDoesNotMoveWhenUnrelatedContentIsAdded`
+  - `TestLuaTypeEngineSafety`: , `testResolveTypeRethrowsProcessCanceledUnlogged`
+  - `TypeElevenDr07LazyReferenceProbeTest`: , `testTheReferenceIsAlreadyForcedWhenSomethingReadItFirst`, `testTheReferenceIsFlattenedInsideTheFrameWhenNothingForcedItFirst`
+  - `TypeElevenDr14InProgressTest`: , `testTheInProgressFixtureIsRejectedByTheRescuedGlobalAndNotByAnAbsence`
+  - `TypeElevenDumbModeDecisionTest`: , `testTheSameShapeOfFileBuiltSmartRecordsItsSource`
+  - `TypeElevenGenerationSignalTest`: , `testTheProviderHandsEveryDependencyToTheResultItCreates`
+  - `TypeElevenIncompleteFrameDecisionTest`: , `testAMutualLibraryCycleRecordsAnInProgressHit`, `testAWarmNestedSnapshotReplaysItsFrameIntoTheBuildThatAskedForIt`
+  - `TypeElevenWarmSignalMechanismTest`: , `testAColdNestedBuildLeavesTheOuterFrameExactlyTheUnion`
+
+- **Results: the 654 differing files.** 356 of 654 differ in a user-visible finding; 298 of 654 differ only in
+  `HYPOTHESIS` findings, which no inspection reports (`LuaTypeGraph.kt:1615`). The visible differences are 3313
+  findings only under the linked engine and 371 only under the recursive one. The linked-only ones, by message:
+  missing required field 1097, arity 1029, a union that contains the target type (`X | T is not assignable to T`)
+  405, `nil value is not assignable` 260, other assignability 522.
+- **Results: the sample, 20 of 654**, one class per file by the cause of its visible differences:
+
+  | Class | Files | Traced to |
+  |---|---|---|
+  | No parameter optional (Gap 2.11) | 6 of 20 | S01 `Sphere:dumpVariables`' `context string?` (opensmce `Game/Sphere.lua:674-677`); S15 `utils.set_gauge`'s `labels …?` (tntmetrics `metrics/utils.lua:6-13`); S17 `table.insert`'s `pos?` and `table.concat`'s `sep?` (bundled `lua-5.1/table.lua:29-45`); S12, S14, S16 are library calls with too few arguments whose definition-library signature was not opened, and which agree with S-1 applied (below) |
+  | A declared `@field` widened by writes, or a function field joined with its assignment | 4 of 20 | S04 (blinkcmp `sources/lib/queue.lua:3-18`), S06 (prism `levelstate.lua:4`, `:75`), S11 (blinkcmp `completion/list.lua`), S19 (prism `core/object.lua`) |
+  | A `@class` host local whose initializer is a base-class value is checked as the union | 1 of 20 | S03: `local M = component.create("progress")` under `---@class druid.progress: druid.component` (druid `extended/progress.lua:26`), whose callee declares `---@return druid.component` (`component.lua:396`); `return self` against `---@return druid.progress` then fails |
+  | BUG-138 | 1 of 20 | S02: `text.ended_lines`' `---@return string[]` follows a `--` line (differ `util/text.lua:72-75`), so the linked summary has no declared return |
+  | The recursive engine is wrong | 1 of 20 | S09: `self.shaderStack = {}` into `love.Shader[]` (opensmce `Display.lua:18`) is reported only by the recursive engine |
+  | Not traced | 1 of 20 | S08: missing fields on a table filled by dynamic keys (factoryplanner `util/preferences.lua:57`) |
+  | Hypotheses only | 6 of 20 | S00, S05, S07, S10, S13, S18 |
+
+- **Reduced fixtures** (both engines in one JVM, findings off then on):
+  - `m.lua` = `local M = {}` / `---@param t? table` / `function M.g(t) end` / `return M`, called `m.g(nil)` and
+    `m.g()`: off `[]`; on `[L2 ERROR nil value is not assignable to { ... }, L3 WARNING Too few arguments: expected
+    at least 1, got 0]`.
+  - `component.lua` declaring `---@param name string|nil` / `---@return Component` on `C.create`, and `main.lua` =
+    `---@class Progress: Component` / `local M = component.create('p')` / `---@return Progress` /
+    `function M:fill() return self end`: off has one hypothesis; on adds `L5 ERROR Component | Progress is not
+    assignable to Progress`.
+  - blinkcmp `queue.lua` alone: off `L18 ERROR Missing required field 'id'`; on adds `destroy`,
+    `get_cached_completions`, `get_completions`, `new`, `on_completions_callback` and `providers` at `L18`, and
+    `Too many arguments: expected at most 0, got 2` at `.on_completions_callback`.
+  - `m.lua` = `function M.f(a, b, c) return a, b, c end` (no tags), called `m.f(1, 2)`: on adds `HYPOTHESIS Too few
+    arguments`, off nothing. A hypothesis, so outside (b).
+  - Two fixtures did not reproduce a sample's cause and are not evidence for any class: a `@type` class with a
+    `fun` field and an empty constructor (same finding both ways), and a cross-file declared `@return string[]`
+    without a `--` line (no finding either way).
+- **Results: prototypes.**
+  - S-1 alone, the target classes and `net.internetisalie.lunar.type.link`: `346 tests completed, 22 failed`, down
+    from 44 in those classes; every optional-parameter failure and every `type.link` test passed.
+  - S-1 and S-2, the field and member classes and `net.internetisalie.lunar.type.link`: `242 tests completed, 11
+    failed`. The four declared-field failures and `testUnhostedDuplicateFieldInOneCommentIsLastWins` pass; the 11
+    fall in the table's BUG-150, BUG-151, BUG-152, BUG-153, hypotheses-only and golden rows. A format change under an unchanged
+    `LuaSummaryIndex` version failed 85 of these with `IndexOutOfBoundsException` in `LuaSummaryNodesCodec.readTable`:
+    the builder's test sandbox keeps the summary index between runs, so the version bump is load-bearing.
+  - `queue.lua` alone with S-1 and S-2: on gives `Missing required field` for `id` and `providers` only, against
+    off's `id`. The summary half of S-2 alone (no `classMember` restriction) changed nothing there.
+  - Switch-on MAINT-60 sweeps against the same off sweep:
+
+    | Applied | `digest_agreement.py` | p99 cold | p99 edit | misses |
+    |---|---|---|---|---|
+    | nothing | `compared=2026 equal=1372 share=0.6772` | 305 ms | 259 ms | 55 |
+    | S-1 | `compared=2026 equal=1478 share=0.7295` | 351 ms | 283 ms | 60 |
+    | S-1 and S-2's summary half | `compared=2026 equal=1478 share=0.7295` | 302 ms | 258 ms | 60 |
+    | S-1 and S-2 | `compared=2026 equal=1481 share=0.7310` | 318 ms | 259 ms | 50 |
+
+    S-2's summary half moved 55 digests, none of them to or from agreement, and the whole of S-2 made 3 more files
+    agree: a file differs while any one of its findings does, so a fix shows in this share only in the files where
+    it was the last difference. TYPE-25-R-05(b) samples findings, not files, for this reason. S-1 made 4 of the 20 sampled files agree:
+    S12, S14 and S16, the library calls whose signatures were not opened, and S15. S01 and S17 still differ, in findings not traced further. The p99 spread between runs of
+    one engine is as large as any difference between them, which is why TYPE-25-R-09 compares two pairs.
+- **Results: the trace** (S-1 and S-2 applied, default `true`, `121 tests completed, 28 failed` over the classes
+  that held the 28; each test's row is above). A throwaway probe in the same run, two files each, both engines in one
+  JVM, findings off then on:
+  - Default `true`, then `Registry.get(LuaTypeEngineSwitch.KEY).setValue(false, testRootDisposable)`:
+    `before=true afterSetFalse=false registry=false`. With no system property, setting `false` holds.
+  - `lib.lua` = `---@type fun(a: number)` / `g = function(a) end`; `main.lua` = `g()` / `g(1, 2)`: off `[]`, on `[]`.
+  - `lib2.lua` = `local M = {}` / `---@type fun(a: number)` / `M.f = function(a) end` / `return M`; `main.lua` =
+    `local M = require('lib2')` / `M.f()` / `M.f(1, 2)`: off `[]`; on `[L2 WARNING Too few arguments: expected at
+    least 1, got 0, L3 WARNING Too many arguments: expected at most 1, got 2]`. The same with no prototype applied
+    (HEAD): identical. This is BUG-154.
+  - `lib3.lua` = `---@param a number` / `function h(a) end`; `main.lua` = `h()` / `h(1, 2)`: off `[L1 WARNING Too few
+    arguments: expected at least 1, got 0, L2 WARNING Too many arguments: expected at most 1, got 2]`; on `[]`. This
+    is S-3's case.
+- **Results: the switch-on sweep's misses** (`on/verdict.txt`, `misses 55`, `release HOLD`), by the item each row of
+  `on/ranked.tsv` names: MAINT-68 38 (own build), MAINT-70 10 (edit cascade), MAINT-62 3 (reach), BUG-96 2 and
+  BUG-126 2 (own build); 55 of 55 attributed, none to TYPE-25. TYPE-25-R-12 is therefore reported, not gated.
+- **Results: corpus findings** (TYPE-25-R-05(c)'s population). `test -PwithCorpus --rerun --no-build-cache --tests
+  '*Corpus*'` at `1d374e67`, with the switch off (`6 tests completed`, passed) and with `-PlinkedEngine` (`5 failed`,
+  the five members' ratchets), `build/corpus-findings/` kept after each; findings compared per member as a multiset
+  on `(rule, path, line, column, message)`, each repeated `count` times (`corpus-changes.tsv` in the evidence).
+  969 findings differ: 55 only with the switch off, 914 only with it on. By rule, on-only:
+  `LuaTypeAssignability` 750, `LuaReturnTypeMismatch` 136, `LuaSuspiciousConcatenation` 28; off-only:
+  `LuaSuspiciousConcatenation` 32, `LuaTypeAssignability` 18, `LuaReturnTypeMismatch` 4, `LuaShadowingVariable` 1.
+  By member: lazynvim 561, penlight 282, luarocks 111, zerobrane 11, luacheck 4. No row has a rule outside
+  `inspection.*`. lazynvim's committed `unresolvedRequires=6` reads 4 under both engines, so the committed baseline
+  is stale there, not engine-dependent. This is before the Phase 1 fixes and the prerequisite bugs; it is far above
+  60 either way, so R-05(c) samples 60, as (b) does.
+- **Results: exports.** `engineKnownPaths=23042 engineKnownEqual=21348`, coverage 0.9265, 1694 mismatched paths.
+  653 of them are prism paths ending in `release`, `type` or `typeOf`, `love.Object`'s methods credited to prism's
+  `Object` by the recursive engine (BUG-136, engine-wrong by DR-02's trace). R-05(a) needs an exclusion of 571
+  paths, which a sample of 200 gives only with 81 or more engine-wrong (the Wilson lower bound at 81 of 200 is
+  0.3394, and floor(1694 × 0.3394) = 574). The BUG-136 share alone, 653 of 1694, projects 77 of 200; DR-02 found
+  8 of 44 engine-wrong outside its clusters. So (a) is projected to pass only through engine-wrong paths outside
+  BUG-136: a projection, not a measurement.
+- **Verdict.** Every failure has a row above; nothing is untraced.
+  - Fixed in TYPE-25-06 Phase 1, before DR-11: S-1 (optional parameters), S-2 (declared fields), S-3
+    (`countsArguments`), S-4 (builtin classes). S-1 and S-2 are prototyped above; S-3 and S-4 are specified from the
+    failing tests' messages, the probe above and the code they name.
+  - Fixed before DR-11 by their own bugs, each changing a finding or an R-07 surface: BUG-137, BUG-138, and
+    BUG-146 to BUG-156, each reproduced by the tests named in its row above. BUG-152 may share BUG-148's cause;
+    that has not been checked.
 
 ## Technical Debt & Future Work
 - **TBD: dynamic `require(expr)`.** A hole with no module name stays unknown (design §3.6). Resolving

@@ -101,6 +101,17 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-138 | A LuaCATS block directly after a plain `--` line is not read | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-141 | A cyclic class hierarchy across two files overflows the stack in member lookup and assignability | todo | S | — | found by a TYPE-25-05 planning probe; editor surface unconfirmed | ✓ |
 | BUG-145 | A table whose metatable defines __call is not callable to the type engine | todo | M | — | both engines; linked converter limit in TYPE-25 Gap 2.11 | ✓ |
+| BUG-146 | A @class host local whose initializer is a base-class value is checked as the union of both | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-147 | A linked snapshot keeps a stale answer after another file's edit changes what a callee resolves to | todo | M | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-148 | Under the linked engine a bare stdlib @class has no members, nor does a project method on a stub class | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-149 | A suffixed colon call a.b:m() does not resolve under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-150 | Under the linked engine a @field member has no source element and a method member's is its declaration | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-151 | The linked conversion drops a generic's bound, a generic base's arguments and a member type that mentions a class generic | todo | M | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-152 | A library @class hosted on a global assignment has no members under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-153 | Instance colon completion offers a fun-typed field under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-154 | A call through a fun-typed member is arity-checked at WARNING under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-155 | An empty-bodied method shows a nil return hint under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-156 | A colon method with an optional parameter is reported against a declared string\|fun() under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | TYPE-15 | Too many arguments to an unannotated function, as a weak warning from its own inspection (today a hidden hypothesis), with an *Add parameter* fix | todo | S | BUG-74 | withdraws MAINT-55's `undeclared-arity` deviation | ✓ |
 | TYPE-16 | `@overload` signatures in the type engine: a call fitting any overload is accepted and typed by it, one fitting none is reported | todo | M | — | TYPE-18; seen on go-screeps (12 false *Too many arguments* errors on `getRangeTo(x, y)`) | ✓ |
 | TYPE-17 | Inline generic function types `fun<T>(...)` in `@field` and `@type` (LuaLS #1170, 3.17.0) | todo | S | TYPE-14 *(done)* | — | ✓ |

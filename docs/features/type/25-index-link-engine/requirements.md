@@ -45,14 +45,14 @@ architecture is in the [design](design.md).
 | TYPE-25-R-13 | **Incremental equals from scratch** | M | After any sequence of edits, creates, deletes and renames, including changes on disk to unloaded files, every answer of a live service equals a fresh service's (design §3.5). |
 | TYPE-25-R-03 | **No nested snapshot builds** | M | Under the linked engine, building one file's snapshot builds no other file's snapshot. |
 | TYPE-25-R-04 | **Edits stop at unchanged exports** | M | An edit that leaves a file's linked exports unchanged rebuilds no other file's snapshot. |
-| TYPE-25-R-05 | **Parity gate** | M | The switch's default is changed only when the parity sweep, sampled and classified per design §4.2, shows all of: (a) 95% or more of engine-known export paths matched, after excluding the engine errors estimated from a sample of 200 mismatched paths (all of them if fewer); (b) in a sample of 60 differing findings (all of them if fewer), no more `linked-wrong` than `engine-wrong`; (c) among all `-PwithCorpus` baseline changes, no more `linked-wrong` than `engine-wrong`, and a filed bug for each `linked-wrong` one. |
+| TYPE-25-R-05 | **Parity gate** | M | The switch's default is changed only when the parity sweep, sampled and classified per design §4.2, shows all of: (a) 95% or more of engine-known export paths matched, after excluding the engine errors estimated from a sample of 200 mismatched paths (all of them if fewer); (b) in a sample of 60 differing user-visible findings, those of a severity other than `HYPOTHESIS` (all of them if fewer), no more `linked-wrong` than `engine-wrong`; (c) in a sample of 60 corpus findings that differ between the engines' `-PwithCorpus` runs (each changed `inspection.*` baseline line expanded to its findings; all of them if fewer), no more `linked-wrong` than `engine-wrong`, and a filed bug for each sampled `linked-wrong` one. Both (b) and (c) are point estimates on 60 with no margin, and the linked-only corpus findings outside the sample are re-recorded into the baselines without a bug; this residual is accepted because BUG-146 to BUG-156 and TYPE-25-06 Phase 1 cover the classes DR-20 found. A file whose sweep status is not `ok` under either engine has no digest and is outside (b). |
 | TYPE-25-R-06 | **Engine switch** | M | The registry key `lunar.types.linkedEngine` selects the engine at runtime; changing it rebuilds every snapshot. |
 | TYPE-25-R-07 | **Every surface cuts over** | M | Inlay hints, completion, member and colon-call navigation, the type inspections and documentation read cross-file types through the linked doors when the switch is on. |
 | TYPE-25-R-08 | **The recursive machinery is deleted** | M | After cutover, the switch and every component listed in design §4.4 are gone. |
-| TYPE-25-R-09 | **No speed regression** | M | With the switch on, the MAINT-60 sweep's misses are no more than the recursive engine's in runs at the same commit, and its edit-cascade misses fall. |
+| TYPE-25-R-09 | **No speed regression** | M | With the switch on, the MAINT-60 sweep's misses are no more than the recursive engine's, and its edit-cascade misses are fewer, in each of two pairs of runs at the same commit. |
 | TYPE-25-R-10 | **Cancellable, never partial** | M | A link runs in the caller's read action, checks for cancellation, and never publishes a partly linked state. |
 | TYPE-25-R-11 | **Fidelity buckets** | M | Generic calls, library and definition-library classes and globals, and recursive class graphs each resolve per design §3.6. |
-| TYPE-25-R-12 | **Release-ready sweep** | S | With the switch on, the MAINT-60 sweep prints `release READY`. |
+| TYPE-25-R-12 | **Release-ready sweep** | S | With the switch on, the MAINT-60 sweep prints `release READY`. Reported at the cutover, not gated, because every miss of the switch-on sweep is attributed to an item outside TYPE-25 (risks DR-20, Results: the switch-on sweep's misses). |
 
 ## Test Cases
 Each case's fixture is a light-fixture project (`addFileToProject`). The **Owner** story runs it. Cases
@@ -79,7 +79,8 @@ cases owned by TYPE-25-05 run with the switch on. Each story's detailed plan add
 | 13 | TYPE-25-R-04 | TYPE-25-05 | case 5's files | change `name = "s"` to `name = 1`; read `c.lua` | a new instance; `n` is `number` | a cutoff that ignores changed digests keeps `string` |
 | 14 | TYPE-25-R-06 | TYPE-25-05 | case 5's files | read `n` with the switch off, flip it, read again | the second read builds a new snapshot | not bumping `targetModificationTracker` on change returns the old instance |
 | 15 | TYPE-25-R-05, -09, -12 | TYPE-25-06 | the type corpus | the parity sweep and the MAINT-60 sweep, both engines, same commit | thresholds as stated | — (a gate: DR-11) |
-| 16 | TYPE-25-R-07, -08 | TYPE-25-06 | each surface, live in GoLand | TYPE-25-06's VNC checklist | each surface shows the linked answer | — (live verification) |
+| 16 | TYPE-25-R-07 | TYPE-25-06 | each surface, live in GoLand | [human-verification-checklists.md](human-verification-checklists.md) | each surface shows the linked answer | — (live verification) |
+| 17 | TYPE-25-R-08 | TYPE-25-06 | the source tree after deletion | per the script `scripts/deleted_components.sh` (the plan's Phase 6 defines it) | no output, exit 0 | leaving any component prints its line |
 
 ## Acceptance Criteria
 - [ ] Every story TYPE-25-01 to TYPE-25-06 has landed.

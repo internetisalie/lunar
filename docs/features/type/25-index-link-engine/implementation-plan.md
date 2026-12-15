@@ -1408,7 +1408,7 @@ gates; and the settle either has `testSettleFalsifier` or is deleted (Phase 3, T
 - **Size:** L. **Depends on:** TYPE-25-02, TYPE-25-04.
 - **DRs before its detailed plan:** none of its own; TYPE-25-04's relink sweep must have passed (it did, TYPE-25-04 Phase 5).
 - **DRs it runs:** DR-15 to DR-19, each in the phase its row names (risks-and-gaps).
-- **Status:** done. Phases 1 to 5 landed; the switch defaults off. The switch-on sweep holds the release (Phase 5 result), and BUG-142, BUG-143 and BUG-144 block planning TYPE-25-06.
+- **Status:** done. Phases 1 to 5 landed; the switch defaults off. The switch-on sweep holds the release (Phase 5 result). BUG-142, BUG-143 and BUG-144, which its traces found, are fixed.
 
 #### Detailed plan
 New production code is in `net.internetisalie.lunar.lang.psi.types.link` unless a bullet names another package;
@@ -1973,9 +1973,412 @@ and in their DR rows.
     `agreement.txt`, `traces.md` and `linked-suite-failures.txt`.
 
 ### TYPE-25-06: Cutover, with the parity gate and deletion
-- **Scope:** the parity gate first, then default on, re-recorded corpus baselines, live verification of every surface, and deletion of the switch and the recursive cross-file machinery (design §4.2 to §4.4). It lands as two PRs: the gate with default on, then the deletion.
-- **Size:** L. **Depends on:** TYPE-25-03, TYPE-25-05.
-- **DRs before its detailed plan:** DR-11 is its acceptance gate, run as its first step.
+- **Scope:** the pre-gate fixes DR-20 names, the parity gate (DR-11), default on, re-recorded corpus baselines and
+  type goldens, live verification of every surface, and deletion of the switch and the recursive cross-file
+  machinery (design §4.2 to §4.4).
+- **Delivery:** four PRs. PR 1 is Phase 1 and PR 2 is Phase 2; both keep the switch off, and PR 2 may land before
+  the prerequisite bugs are fixed. PR 3 is Phases 3 to 5 (it turns the switch on by default). PR 4 is Phase 6
+  (deletion).
+- **Size:** L. **Depends on:** TYPE-25-03, TYPE-25-05, and the bugs in Prerequisites below.
+- **DRs before its detailed plan:** DR-20 (done). DR-11 is its acceptance gate, run in Phase 3.
+- **Status:** planned. Step 9 PASS; Phase 6's per-test table is reviewed when Phase 6 starts.
+
+#### Detailed plan
+New production code is in `net.internetisalie.lunar.lang.psi.types.link` unless a bullet names another package;
+unit tests go in `src/test/kotlin/net/internetisalie/lunar/type/link/` and extend `LuaLinkedTestCase`, which sets
+the switch on (`LuaLinkedTestCase.kt:27`). Phase 1 extends `LuaSymParam`, `LuaSymTable`, `LuaSymFunction`, their
+raw forms, `LuaCanonicalForm`, `LuaSummaryNodesCodec`, `LuaLinkRendering`, `LuaSummarizerStatements`,
+`LuaSummaryAnnotations`, `LuaSummaryWrites`, `LuaSummaryTypeReader`, `LuaLinkMembers` and
+`LuaLinkedTypeConverter`; Phase 2 extends the link export sweep and adds one opt-in test and one script. Nothing is
+replaced until Phase 6. DR-20 is the one home for the triage this plan rests on; the plan cites its rows.
+
+**Prerequisites.** Each is a bug whose fix is outside this plan; each blocks the phase named.
+
+| Bug | Blocks | Why |
+|---|---|---|
+| BUG-137 (`@field package`) | Phase 3 | it changes both engines' answers (Gap 2.8) |
+| BUG-138 (a LuaCATS block after a `--` line) | Phase 3 | the same; DR-20 sample S02 |
+| BUG-146 (a `@class` host local checked as the union) | Phase 3 | a linked-only false `ERROR` in druid's `component.create` modules (DR-20 S03) |
+| BUG-147 (a settled snapshot stale after a callee edit) | Phase 3 | a finding that does not follow an edit (DR-20's suite table) |
+| BUG-148 (a bare library `@class` has no members) | Phase 3 | completion and member findings on `package.` and on stub classes |
+| BUG-149 (a suffixed colon call unresolved) | Phase 3 | navigation and arity on `a.b:m()` |
+| BUG-150 (linked member source elements) | Phase 3 | documentation and navigation of `@field` and method members |
+| BUG-151 (generic detail dropped by conversion) | Phase 3 | Gap 2.11's generic findings |
+| BUG-152 to BUG-156 (DR-20's suite table) | Phase 3 | each changes a finding or an R-07 surface |
+
+**Re-running DR-11.** DR-11's verdicts hold for the commit they ran at. Any change that lands after Phase 3's runs and
+moves a finding digest of a MAINT-60 sweep file, a corpus baseline line, or a type golden (a prerequisite's fix, a
+rebase onto `main`, a Phase 4 expectation change in production code) reruns Phase 3 in full at the new head before
+Phase 4's flip lands; the older evidence directory is kept as `dr11-<sha>/`. A change that moves none of them (a test
+expectation, a doc) does not.
+
+#### Phase 1: pre-gate fixes (PR 1) [Must]
+The switch default stays `false`. Every summary-format change in this phase shares one `LuaSummaryIndex.getVersion()`
+bump to the next version (`LuaSummaryIndex.kt:37`); without it a test sandbox that kept the index misreads every
+summary (DR-20, Results: prototypes).
+
+With the switch off, Phase 1 has two effects, and no others:
+- The version bump makes the IDE rebuild `LuaSummaryIndex` once, on the first start after the update. The recursive
+  engine reads no summary, so its answers do not change.
+- `TypeParser.parseFunctionArgument` calls the shared `isOptionalArgument` (S-1) in place of its inline rule
+  (`TypeParser.kt:239-244`). The rule is unchanged: a `?` leaf on the name or a type ending in `?`; `b: number|nil`
+  is not optional, today or after. `TestTypeParser` gains `testOptionalArgumentByMarkerOrTrailingQuestionMark`:
+  `fun(a?: number, b: number|nil, c: number, d: number?)` parses to `isOptional` `true`, `false`, `false`, `true`,
+  switch off. The existing `testOptionalFunParameter` and `testNilableFunParameterIsOptional` stay green.
+
+**S-1: optional parameters** (Gap 2.11; DR-20's largest suite cause and sample class). The prototype of DR-20 is
+this change.
+- `LuaSymParam` (`LuaFileSummary.kt:18`) gains `val optional: Boolean = false`.
+- `LuaCatsDeclarations` gains `fun isOptionalArgument(argument: LuaCatsFunctionSignatureArgument): Boolean`, true
+  when the argument's AST has a `?` leaf child (`argument.node.getChildren(null).any { it.text == "?" }`) or
+  `argument.argType?.text?.trimEnd()?.endsWith("?") == true`. `TypeParser.parseFunctionArgument`
+  (`TypeParser.kt:229-246`) calls it in place of its inline rule; `hasOptionalMarker` stays for `TypeParser.kt:200`.
+- `LuaSummarizerStatements.bindParams` (`:359-369`): each named parameter's `optional` is
+  `tags[param.text]?.let(LuaCatsDeclarations::isOptionalParam) == true`, the recursive engine's rule
+  (`LuaTypesVisitor.kt:1577`).
+- `LuaSummaryTypeReader.signature` (`:150-166`): each argument's `optional` is `isOptionalArgument(argument)`.
+- `LuaCanonicalForm.functionOf` (`:167`) copies `optional`. `LuaSummaryNodesCodec` writes
+  `out.writeBoolean(it.optional)` after each parameter's term (`:72-73`) and reads it in the same place (`:91`).
+- `LuaLinkRendering` (`:75`) renders an optional parameter as `name?:`, so adding or removing `?` moves the
+  digest and bumps the readers' watches.
+- `LuaLinkedTypeConverter.functionType` (`:168`) passes `isOptional = param.optional`.
+
+**S-2: a declared field wins over writes** (DR-20's missing-field and union clusters). The recursive engine reads
+a `@field` member by its declared type (`declaresMember`); the summary joins every write into it (design §3.2 I4,
+I5), so `self.decision = m` widens `@field decision? Action`, and a `function C.new` joins `@field new fun(…)`.
+- `LuaRawTable` (`LuaRawSummary.kt:4-15`) gains `val declared = mutableSetOf<String>()` (new).
+- `LuaSummaryAnnotations.addFields` (`:73-92`): for each member, `table.declared += member.name`, then the field's
+  writes are replaced by the declared type (`writes.clear()` before `writes += …`; the `if (writes.isEmpty())`
+  guard goes, so a constructor value under a `@field` no longer wins over it).
+- `LuaSummaryWrites.fieldWrite(base, key, value)` (`:19`) keeps its three parameters; its keyed branch skips a table
+  whose `declared` holds the key (`else if (key !in it.declared) it.field(key) += value`). Index writes
+  (`key == null`) are unchanged.
+- `LuaSummaryWrites.declaredFieldWrite(base: LuaSymType, key: String, value: LuaSymType)` (new): the tables are
+  `fieldWrite`'s (`tablesOf(base)`, else the augmented table); when there are none it calls `fieldWrite`; otherwise
+  for each table, `declared += key`, the field's writes are cleared, and `value` is added.
+- `LuaSummarizerStatements.declareTo(target: LuaVar, value: LuaSymType, scope: LuaWalkScope)` (new): a target with
+  no `varSuffixList` goes to `assignTo`; otherwise `val (base, key) = expressions.writeTarget(target, scope)`, then
+  `declaredFieldWrite(base, key, value)` when `key != null`, else `fieldWrite(base, null, value)`.
+- `LuaSummarizerStatements.assignment` (`:268-282`) calls `declareTo` for the first target when the statement's
+  cats comment has a `---@type` tag (`cats.getTypeTagList().isNotEmpty()`), and `assignTo` for every other target:
+  `---@type integer` / `m.x = 1` declares `x`, as the recursive engine does (`LuaFieldAssignmentReportTest`).
+- `LuaSymTable` gains `val declaredFields: Set<String>` (new). `LuaCanonicalForm` copies `declared` sorted; the codec
+  writes its size and names after `methodPart`; `LuaLinkRendering` prefixes a declared field's name with `!`.
+- `LuaLinkMembers.classMember` (`:71-91`): when any part in `own` has `name in table.declaredFields`, only those
+  parts contribute. A write into class C from another file is a method part (design §3.2 I5, I7) and has no
+  declared fields, so a `@field` in C's own file wins over it.
+- Design §3.2's I4 and I5 rows state this rule.
+
+**S-3: cross-file argument counts** (BUG-38 under the switch). The recursive engine counts a declaration-typed
+callee's arguments only when `countsArguments` is set (`LuaTypesVisitor.reportDeclaredArity`, `:1062-1076`), and
+sets it only for a function declared with `---@param` tags, no `@overload`, in project source
+(`countsArguments(hasParamTags, cats)`, `:1088-1091`; `hasParamTags` is `catsParams.isNotEmpty()`, `:1604`). A bare
+`---@type fun(...)` value is never counted. The converter leaves it false, so `LuaCrossFileArityTest` sees nothing
+(DR-20). The summary's `declaredSignature` is true for both a `---@param` function and a `fun(...)` type, so it
+cannot carry the rule; the summary gains a marker that only the first sets.
+- `LuaRawFunction` (`LuaRawSummary.kt:17-31`) gains `var paramTagged = false`, and `LuaSymFunction`
+  (`LuaFileSummary.kt:23-31`) `val paramTagged: Boolean` (both new). Only `LuaSummarizerStatements.function`
+  (`:339-356`) sets it, to `cats.any { it.getParamTagList().isNotEmpty() } && cats.none {
+  it.overloadTagList.isNotEmpty() }`, `cats` being its `LuaCatsHosting.functionCats(site.element)`.
+  `LuaSummaryTypeReader.signature` never sets it. The canonical form copies it, the codec writes it after
+  `implicitSelf` (in the Phase 1 version bump), and the rendering appends `P` to a function node's flags when it is
+  set, so adding or removing the last `---@param` moves the digest.
+- `LuaLinkedTypeConverter.functionType` passes `countsArguments = function.paramTagged &&
+  isProjectSource(node.ref.fileId)`. `LuaLinkedTypeConverter.isProjectSource(fileId: Int): Boolean` (new, private)
+  finds the file with `VirtualFileManager.getInstance().findFileById` (as `sourceOf` does, `:217`) and returns
+  `ProjectFileIndex.isInContent && !isInLibrary`, the rule of `LuaTypesVisitor.isProjectSource` (`:1094`, private
+  to the visitor).
+- A cross-file call through a `fun(...)`-typed *member* (`M.f = function(a) end` under `---@type fun(a: number)`)
+  is arity-checked at `WARNING` today with the switch on, through CALL demand rather than `countsArguments`; that is
+  BUG-154, fixed before Phase 3, not by S-3.
+
+**S-4: builtin class names.** `thread`, `userdata` and `lightuserdata` are `builtinType` in the LuaCATS grammar
+(`luacats.bnf:220`), so the summary reads them as `Prim` (`LuaSummaryTypeReader.kt:85`), and the converter maps a
+`Prim` outside `LuaPrimitiveType.PRIMITIVES` to `unknown` (`LuaLinkedTypeConverter.kt:73`). The recursive engine
+resolves them as the classes the bundled `builtin.lua` declares (`---@class thread`, `runtime/standard/lua-5.4/builtin.lua:63`).
+- `LuaLinkedTypeConverter.atomType` (`:73`): a `Prim` whose kind is `thread` or `userdata` converts to
+  `LuaTypeReference(atom.kind, context)`, the lazy reference by which the converter names every class (design
+  §3.7); any other kind outside `PRIMITIVES` stays `LuaPrimitiveType.UNKNOWN`. The conversion calls no door:
+  the reference resolves later, through `resolveType`. `lightuserdata` has no `@class` in any bundled
+  `builtin.lua`, so it stays `unknown`, as in the recursive engine.
+- S-4 changes only those two names. The stdlib rows' other differences (`integer` against `number`, `table`
+  against `{ }`, `void` against `unknown`) are DR-20's equivalent primitive row and Phase 4's expectation updates,
+  not Phase 1's.
+
+Tests, in `LuaLinkedPreGateTest` (new) unless the row names an existing class. Each row's mutation is reachable
+from its fixture: every fixture's callee is cross-file, so the converted signature is what the checker reads.
+
+| Story | Given | Then | Mutation that turns it red |
+|---|---|---|---|
+| S-1 | `lib.lua` = `local M = {}` / `---@param t? table` / `function M.g(t) end` / `return M`; `use.lua` = `local M = require("lib")` / `M.g(nil)` / `M.g()` | `use.lua`'s errors hold no `Too few arguments` and no `nil value is not assignable` | the converter passing `isOptional = false` (DR-20's reduced fixture gives both) |
+| S-1 | the same with `---@param t table\|nil` | no `Too few arguments` | `bindParams` testing `argSymbol` only, not `isOptionalParam` |
+| S-1 | `lib.lua` = `---@class O` / `---@field cb fun(a: number, b?: string)` / `local O = {}` / `return O`; `use.lua` = `---@type O` / `local o` / `o.cb(1)` | no `Too few arguments` | `isOptionalArgument` returning false |
+| S-1 | the first row with `---@param t table` (control) | `WARNING:Too few arguments: expected at least 1, got 0` | marking every parameter optional |
+| S-1 | `LuaFileSummaryExternalizerTest`: a summary of `---@param t? table` / `function f(t) end` round-trips | the read summary's parameter has `optional = true` | not writing the boolean (the read misaligns) |
+| S-1 | `LuaLinkRenderingTest`: the digests of `---@param t? table` and `---@param t table` over `function f(t) end` | differ | the rendering dropping `?` |
+| S-1 | `TestTypeParser.testOptionalArgumentByMarkerOrTrailingQuestionMark`, switch off (above) | `true`, `false`, `false`, `true` | `isOptionalArgument` testing only the `?` leaf (`d` becomes `false`) |
+| S-2 | `c.lua` = `---@class C` / `---@field n number` / `local C = {}` / `---@param s string` / `function C:set(s) self.n = s end` / `return C`; `use.lua` = `local C = require("c")` / `---@type C` / `local o` / `local x = o.n` | `x` is `number` | dropping the `declared` check in `fieldWrite` gives `number \| string` |
+| S-2 | `c.lua` = `---@class C` / `---@field n number` / `local C = {}` / `return C`; `w.lua` = `---@class C` / `function C:set2() self.n = "s" end` (a `methodPart` of C, I5); `use.lua` as above | `x` is `number` | removing the `declaredFields` restriction in `classMember` gives `number \| string` |
+| S-2 | `---@class A` / `local m` / `---@type integer` / `m.x = 1` / `m.x = true` | `m.x`'s declared field is `integer`, and the finding is on line 5 only | `assignment` calls `assignTo`, not `declareTo` |
+| S-2 | `q.lua` = `---@class Q` / `---@field id integer` / `---@field new fun(a: integer): Q` / (blank) / `---@type Q` / `local q = {}` / `function q.new(a) return q end` / `return q` (DR-20's `queue.lua` reduction) | `q.lua`'s errors are `Missing required field 'id'` only | dropping the `declaredFields` restriction in `classMember` adds `Missing required field 'new'` (the field becomes a union, which `checkTableCompatibility` does not exempt, `LuaTypeGraph.kt:1404-1406`) |
+| S-2 | `LuaFieldAssignmentReportTest`, `LuaFieldDeclarationCheckTest`, run under `-PlinkedEngine` | pass | either S-2 mutation |
+| S-2 | `LuaLinkRenderingTest`: `---@class C` / `---@field n number` / `local C = {}` / `return C` renders | its table node holds `!n=` | the rendering dropping `!` |
+| S-2 | `LuaLinkRenderingTest`: the digests of that file and of the same file with `C.n = 1` in place of the `@field` line | differ | the same |
+| S-2 | `LuaFileSummaryExternalizerTest`: that summary round-trips | the read table's `declaredFields` is `{n}` | not writing the declared names |
+| S-3 | `LuaCrossFileArityTest` and `LuaOpenEndedCallArityTest.testNoArgumentsIsStillReportedCrossFile`, under `-PlinkedEngine` | pass | `countsArguments = false` in the converter |
+| S-3 | `d.lua` = `---@param s string` / `---@overload fun(n: number, m: number)` / `function over(s) end`; `caller.lua` = `over()` | no `WARNING:Too few arguments` | dropping the `overloadTagList` term from `paramTagged` |
+| S-3 | `lib.lua` = `---@type fun(a: number)` / `g = function(a) end`; `main.lua` = `g()` / `g(1, 2)`; read with the switch off, then on (`Registry.get(LuaTypeEngineSwitch.KEY).setValue(…, testRootDisposable)`) | no `Too few arguments` and no `Too many arguments` under either engine (executed: DR-20, Results: the trace) | setting `paramTagged` from `declaredSignature` |
+| S-3 | `LuaLinkRenderingTest`: the digests of `---@param s string` / `function f(s) end` and `function f(s) end` | differ, the first node's flags holding `P` | the rendering dropping `P` |
+| S-3 | `LuaFileSummaryExternalizerTest`: the `---@param` summary round-trips | the read function's `paramTagged` is `true` | not writing the boolean |
+| S-4 | `LuaLinkedPreGateTest.testBuiltinClassNamesConvertToClasses`: `---@type thread` / `local a`, `---@type userdata` / `local b` in one file, each local's linked type read through `LuaLinkedTypes.declarationType` | `a` is a `LuaTypeReference` whose `name` is `thread`, `b` one whose `name` is `userdata` | mapping every unknown `Prim` to `UNKNOWN` |
+
+Gate (PR 1): `builder-run libvirt "test --rerun --no-build-cache"` 0 failures (switch off); `builder-run libvirt
+"test -PlinkedEngine --rerun --no-build-cache"`, whose failures are listed in the PR body against DR-20's table
+(`linked-suite-failures.tsv`'s bucket column), with every class above at 0, no `net.internetisalie.lunar.type.link`
+failure, and no failure outside a bucket DR-20 names; `ktlintCheck` green; each mutation run once and shown red.
+The `-PlinkedEngine` run includes `LuaFileDeclarationScanTest.testFirstWriteWinsAcrossReceiverAndSelfWrites` and
+`MemberEnumerationMaterializationTest.testFirstWinsWithinAReceiver`, which DR-20 marks unverified: any of their
+assertions still failing becomes a filed bug that blocks Phase 3, never a pin.
+
+#### Phase 2: parity tooling (PR 2) [Must]
+The switch stays off; PR 2 changes no production code.
+Design §4.2's four measurements come from four runs here, because three already exist: the export paths from the
+link export sweep, the findings population from two MAINT-60 sweeps, the corpus findings from the corpus sweep, and
+only the findings detail (`-PwithLinkParity`) is new.
+- **Exports.** In `LuaLinkExportSweepTest.kt`:
+  - `private class FileKinds(val member: String, val file: String, val engine: Map<String, String>?, val linked:
+    Map<String, String>)` (new).
+  - `Coverage.add(kinds: FileKinds)` replaces `add(engine, linked)` (`:503-517`); it counts as today and, for each
+    engine-known path whose kinds differ, appends `member<TAB>file<TAB>path<TAB>engineKind<TAB>linkedKind` to its
+    new `val mismatches = mutableListOf<String>()`, `linkedKind` being `null` when the linked side has no such path.
+  - `rowOf` (`:409-417`) calls `coverage.add(FileKinds(run.name, it.path, run.engine[it.path], linkedKinds(…)))`
+    and appends `coverage.mismatches` to `build/link-sweep/mismatches.tsv`. The opt-in's `doFirst` already clears
+    the directory (`build.gradle.kts:482-483`).
+- **Findings detail.** `net.internetisalie.lunar.corpus.LuaLinkParityFindingsTest` (new, opt-in): `build.gradle.kts`
+  excludes `*LinkParityFindings*` unless `-PwithLinkParity`, and with it clears `build/link-parity/` in `doFirst`
+  and passes `systemProperty("lunar.linkParity.differs", project.property("linkParityDiffers"))`. The test reads
+  that file's `differs <member> <file>` lines (`digest_agreement.py`'s output), and for each member pins the
+  corpus target, provisions its definition libraries, copies its roots and sets its source path exactly as
+  `LuaSnapshotCostSweepTest` does, then for each listed file reads its errors with the switch off, then on
+  (`Registry.get(LuaTypeEngineSwitch.KEY).setValue(…, testRootDisposable)`, the flip bumps the snapshots), each by
+  `CorpusSnapshotReads.readErrors(file, SnapshotCostVerdict.COLD_DEADLINE_MS)`. It writes
+  `build/link-parity/<member>__<file, '/' as '_'>.off.txt` and `.on.txt`: line 1 `status=<status>
+  digest=<errorDigest>`, then one line per finding, sorted: `L<line>@<offset> <SEVERITY> <message> [<element text,
+  first 60 chars, newlines as spaces>]`. DR-20's probe is this test.
+- **`tooling/corpus/link_parity.py`** (new), standard library only, with `test_link_parity.py` beside it:
+  - `JavaRandom(seed)` and `sample(population, n)`: `java.util.Random`'s generator (seed scrambled with
+    `0x5DEECE66D`, 48-bit LCG, `next(bits)`, `nextInt(bound)` with the power-of-two and rejection branches) and
+    `Collections.shuffle` (`for i in size down to 2: swap(i - 1, nextInt(i))`), then the first `n`. Executed: over
+    DR-20's sorted 654-file list it gives the same first 24 as the Java sampler.
+  - `findings <dir>`: for each `.off.txt`/`.on.txt` pair, the multiset difference of the lines whose severity is
+    not `HYPOTHESIS`, compared without the `L<line>@<offset>` prefix's line part; writes
+    `differing-findings.tsv` (`member file side line offset severity message text`, side `ON` or `OFF`), sorted,
+    and prints `files=<n> visibleFiles=<v> hypothesisOnlyFiles=<h> findings=<f>`.
+  - `draw <population.tsv> <n>`: sorts the file's rows as strings, then prints `S<nn> <row>` (`nn` from `01`) for
+    `sample(rows, min(n, len(rows)))`.
+  - `exports <sweep.jsonl> <classified.tsv>`: `K` and `E` are the sums of each JSON row's `engineKnownPaths` and
+    `engineKnownEqual` fields (`LuaLinkExportSweepTest`'s per-member rows), `M = K - E`; reads the
+    classified sample (`member file path class citation`); `w` = rows of class `engine-wrong` with a non-empty
+    citation; `L` = the Wilson lower bound `(p + z²/2n − z·sqrt(p(1−p)/n + z²/4n²)) / (1 + z²/n)`, `p = w/n`,
+    `z = 1.96`; exclusion `X = floor(M·L)`; prints `known=K equal=E mismatches=M sample=n engineWrong=w
+    lower=<4 places> exclusion=X coverage=<E/(K−X), 4 places> verdict=PASS|FAIL`, PASS when the unrounded coverage
+    is ≥ 0.95. Every printed decimal is rounded half up to 4 places
+    (`Decimal(repr(v)).quantize(Decimal("0.0001"), ROUND_HALF_UP)`).
+  - `classes <classified.tsv>`: counts each class, a row with an empty citation counting `linked-wrong`; prints
+    `engine-wrong=… linked-wrong=… both-wrong=… equivalent=… verdict=PASS|FAIL`, PASS when linked-wrong ≤
+    engine-wrong. Used for (b) and (c).
+  - `corpus <off-dir> <on-dir>`: per member, the multiset difference of `build/corpus-findings/<member>.json`
+    findings keyed by `(rule, path, line, column, message)`, each finding repeated `count` times; writes
+    `corpus-changes.tsv` (`member side rule path line column message`, side `ON` or `OFF`), sorted, and prints
+    `members=<m> changed=<c>`.
+
+  | Test | Input | Expected | Mutation |
+  |---|---|---|---|
+  | `test_sample` | `p00` to `p09`, n = 3 | `[p05, p02, p04]` | `nextInt(i + 1)` in the shuffle; Python's `random.Random(25).sample(population, 3)` (gives `p06, p00, p03`) |
+  | `test_wilson` | w = 80, n = 200 | `0.3346`; w = 0 gives `0.0` | `+ z·sqrt` for `− z·sqrt` |
+  | `test_exports` | sweep rows summing `K=23042 E=21348`; 200 rows, 81 `engine-wrong` with citations | `lower=0.3394 exclusion=574 coverage=0.9502 verdict=PASS`; with 80, `lower=0.3346 exclusion=566 coverage=0.9498 verdict=FAIL` | `ceil` for `floor`; using `p` for `L`; truncating in place of rounding (gives `0.9501`) |
+  | `test_classes` | one `engine-wrong`, one `linked-wrong`, one `engine-wrong` with no citation | `engine-wrong=1 linked-wrong=2 verdict=FAIL` | counting uncited rows by their stated class |
+  | `test_findings` | an off file `[L1@0 HYPOTHESIS a, L2@5 ERROR b]`, on `[L1@0 HYPOTHESIS c, L2@5 ERROR b, L3@9 WARNING d]`, and a second pair differing only in a `HYPOTHESIS` line | one `ON` row `WARNING d`; `visibleFiles=1 hypothesisOnlyFiles=1` | keeping `HYPOTHESIS` lines |
+| `test_corpus` | member `m`: off findings `[(R, a.lua, 1, 1, x), (R, a.lua, 2, 1, y) count 2]`, on `[(R, a.lua, 2, 1, y), (R, b.lua, 3, 1, z)]` | rows `m OFF R a.lua 1 1 x`, `m OFF R a.lua 2 1 y`, `m ON R b.lua 3 1 z`; `members=1 changed=3` | ignoring `count`; a set difference in place of a multiset one |
+| `test_draw` | a file of `p09` to `p00`, one per line, unsorted, n = 3 | `S01 p05`, `S02 p02`, `S03 p04` | drawing before sorting; numbering from `00` |
+| `test_draw_small` | 2 rows, n = 5 | both rows, `S01` and `S02` | `sample(rows, n)` without the `min` |
+
+Gate: `cd tooling/corpus && python3 -m unittest test_link_parity` passes, each mutation shown red; the opt-in test
+compiles and is excluded from `run test`.
+
+#### Phase 3: the parity gate, DR-11 (PR 3) [Must]
+All runs at one commit, PR 3's head with every prerequisite bug fixed, on the libvirt builder, after
+`tooling/corpus/fetch-corpus.py` and `tooling/corpus/fetch-corpus.py --manifest tooling/corpus/type-corpus.json`. Evidence goes to
+`~/.cache/claude-scratch/type-25-06/dr11/`; each run's `build/…` output is copied there before the next run.
+1. MAINT-60 sweeps, alternating: `test -PwithSnapshotSweep --rerun --no-build-cache --tests '*SnapshotCostSweep*'` →
+   `off1/`, the same with `-PlinkedEngine` → `on1/`, then `off2/`, `on2/`.
+2. `python3 tooling/corpus/digest_agreement.py off1/sweep.jsonl on1/sweep.jsonl > agreement.txt`.
+3. `test -PwithLinkParity -PlinkParityDiffers=<path of agreement.txt on the builder> --rerun --no-build-cache
+   --tests '*LinkParityFindings*'` → `parity/`; `link_parity.py findings parity/` → `differing-findings.tsv`.
+4. `test -PwithLinkSweep --rerun --no-build-cache --tests '*LinkExportSweep*'` → `link-sweep/`.
+5. `test -PwithCorpus --rerun --no-build-cache --tests '*Corpus*'` → `corpus-off/` (`build/corpus-findings/`),
+   then `test -PwithCorpus -PlinkedEngine -PrecordCorpusBaseline --rerun --no-build-cache --tests '*Corpus*'` →
+   `corpus-on/` and the builder's `src/test/resources/corpus/*.baseline`, diffed against the committed ones;
+   `link_parity.py corpus corpus-off corpus-on`.
+6. Samples: `link_parity.py draw link-sweep/mismatches.tsv 200`, `link_parity.py draw differing-findings.tsv 60`
+   and `link_parity.py draw corpus-changes.tsv 60`. (c) is sampled as (b) is, because its population is far larger
+   than 60 (DR-20, Results: corpus findings).
+7. **Populations.** (b)'s population is the files `agreement.txt` lists as differing: `digest_agreement.py` pairs
+   only rows whose `coldStatus` is `ok` in both sweeps (`ok_digests`), so a file not `ok` under either engine has no
+   digest to compare and is outside it. (c)'s population is the rows of `corpus-changes.tsv`, one per finding that
+   differs between the two step-5 runs, so it is counted per finding, not per baseline line:
+   - a changed `inspection.<Rule>=N` line is the rows of `corpus-changes.tsv` with that member and rule, each one
+     finding with its side;
+   - `symbol.<Rule>.<name>=N` lines count the same findings again, by symbol, and add none;
+   - the population compares the two runs, not a run with the committed baselines, which may be stale (at
+     `1d374e67`, lazynvim's committed `unresolvedRequires=6` reads 4 under both engines);
+   - a row whose rule does not start with `inspection.` (`corpus.unresolvedRequire`, parse errors, highlight
+     failures) is engine-independent; one in `corpus-changes.tsv` is a defect of the run, and Phase 3 stops;
+   - one line's findings may fall in different classes; each finding has its own, and the line has none.
+8. **Classification** (design §4.2): the Step 9 reviewer of PR 3, who implemented none of TYPE-25-02, TYPE-25-05
+   or this PR, gives every sampled path, sampled finding and sampled corpus finding one class with a cited source
+   line, in `exports-classified.tsv`, `findings-classified.tsv` and `corpus-classified.tsv`
+   (`<the row> class citation`). The implementer runs the tooling and does not classify.
+9. Verdicts: `link_parity.py exports link-sweep/sweep.jsonl exports-classified.tsv` for TYPE-25-R-05(a);
+   `link_parity.py classes` over the findings file for (b) and over the corpus file for (c), where every sampled
+   `linked-wrong` row of (c) also needs a filed bug.
+
+**TYPE-25-R-09, concretely.** For each pair `i` in {1, 2}: `misses` of `on<i>/verdict.txt` ≤ `misses` of
+`off<i>/verdict.txt`, and the rows of `on<i>/ranked.tsv` whose `cause` is `edit cascade` are fewer than those of
+`off<i>/ranked.tsv`. Both pairs must hold. DR-19's source-location cost is inside the on sweeps, so it is accepted
+when R-09 passes.
+
+**TYPE-25-R-12** does not gate: the `release` line and the p99 lines of `on1/` and `on2/` are recorded in DR-11's
+section and the PR body. `release HOLD` names its misses, which DR-20 attributes to items outside TYPE-25
+(Results: the switch-on sweep's misses).
+
+**Exit.** Each verdict line, the R-09 comparison and the R-12 lines are recorded in DR-11's section of
+risks-and-gaps and in the PR body. All of (a), (b), (c) and R-09 pass, or Phase 4 does not start; a later change that
+moves a digest, baseline or golden reruns this phase (Re-running DR-11).
+
+#### Phase 4: default on (PR 3) [Must]
+- `plugin.xml:595`: `defaultValue="true"`.
+- **Suite disposition.** Run `test --rerun --no-build-cache`. Each failing test gets one disposition:
+  - it asserts a mechanism design §4.4 deletes: it is one of the tests in DR-20's machinery row
+    (listed there by class). That test, and no other test of its
+    class, runs under the recursive engine: its first statement is `pinRecursiveEngine(testRootDisposable)`. The
+    function is new, in `src/test/kotlin/net/internetisalie/lunar/type/LuaRecursiveEnginePin.kt`:
+    `fun pinRecursiveEngine(disposable: Disposable) = Registry.get(LuaTypeEngineSwitch.KEY).setValue(false,
+    disposable)`, one argument and one line. It runs before the test reads any type, so no snapshot is built under
+    the other engine first, and it works under the JUnit 3 and JUnit 4 runners alike. With the default `true` and
+    no system property, setting `false` holds (executed: DR-20, Results: the trace). A failing test outside the machinery
+    row is never pinned; it takes one of the two dispositions below;
+  - its expectation is the recursive answer and DR-20 or a trace classifies the difference `equivalent` or
+    `engine-wrong` (DR-20's primitive row: `integer` against `number`, `table` against `{ }`, `void` against
+    `unknown`): the expectation becomes the linked answer, and the commit message cites the source lines;
+  - it is `linked-wrong`: a bug is filed, and the flip does not land while it fails.
+
+  The tracing rule is design §4.2's; the Step 9 reviewer checks each disposition against its citation.
+- **Baselines.** The corpus baselines recorded by Phase 3 step 5 are committed; a re-run of
+  `test -PwithCorpus -PrecordCorpusBaseline --rerun --no-build-cache --tests '*Corpus*'` at the flip commit must
+  leave them unchanged. If it changes one, a change since Phase 3 moved a finding: Phase 3 is rerun at the flip
+  commit (Re-running DR-11, above), and the flip lands only on its passing verdicts. Type goldens: `test -PrecordTypeGolden --rerun --no-build-cache --tests '*TypeGolden*'`,
+  `build/type-golden/recorded/` copied over the committed goldens, and each changed golden classified as in Phase
+  3, its class and citation in the PR body.
+- Gate: `test --rerun --no-build-cache` 0 failures, `test -PwithCorpus --rerun --no-build-cache` 0 failures,
+  `ktlintCheck` green.
+
+#### Phase 5: live verification (PR 3) [Must]
+[human-verification-checklists.md](human-verification-checklists.md) is the checklist for TYPE-25-R-07, run with the
+`verify-in-ide` skill against the PR's plugin build with the default on. Each row's screenshot goes to
+`~/.cache/claude-scratch/type-25-06/vnc/`, and its result to the PR body. Every row passing is PR 3's last gate.
+
+#### Phase 6: deletion (PR 4) [Must]
+Design §4.4's list, with these settlements, each from a grep at `1d374e67`:
+- `LuaImplicitFields` and `LuaFileDeclarationScan` are deleted: their only callers are `LuaTypeManagerImpl`
+  (`:472`, `:542`, `:568`) and each other; `LuaReceiverMemberIndex` names them in comments only.
+- The recording call sites go with `LuaIndexLookups`: `LuaNameReference.lookupKeys()` (`lang/LuaNameReference.kt:328-347`)
+  and its caller `LuaExpectedCallbackResolver.recordNameKeys` (`:75-78`).
+- `LuaExportStyleDetector.detect` (`:32-35`) drops its stub fast path and always calls `detectFromPsi`; then
+  `exportedTypeString` leaves `LuaFileStub`, `LuaFileStubImpl` and `LuaFileElementType` (`:33`, `:137`, `:144`),
+  and `LuaFileElementType.getStubVersion()` goes from `12` to `13` (`:26`).
+- The switch: the `registryKey` (`plugin.xml:595-596`), `LuaTypeEngineSwitch`, and each `isLinked()` branch, keeping
+  its linked arm (`LuaMethodChainInlayHintProvider.kt:235`, `LuaMemberResolution.kt:173`, `LuaCrossFileTypes.kt:18`,
+  `LuaTypes.kt:340`, `:355-357`, `LuaTypeManagerImpl.kt:152`, `:201`, `:236`); `build.gradle.kts`'s `linkedEngine`
+  block (`:518-526`) and the `lunar.snapshotCost.linkedEngine` / `noSources` properties with the sweep's switch
+  code; `LuaLinkedTypeConverter.locateSources`.
+- `LuaTypeManagerImpl` keeps `resolveType`, `resolveModule` and `resolveGlobal` as their linked arms only
+  (`linkedType`, `LuaLinkedTypes.moduleType`, `LuaLinkedTypes.globalType`), with `resolveType`'s `PRIMITIVES`
+  line first, and `linkedType`, `resolveParameterized`, `inferType` and `createTypeReference`. Deleted with the
+  recursive arms: the answer caches `typeCache`, `moduleCache` and `globalCache`; `resolvingModules`,
+  `resolvingTypes`, `resolvingGlobals`; `doResolveType`, `doResolveModule`, `doResolveGlobal`; `clearCache` (no
+  caller at `1d374e67`); `logError`; and the method-collection helpers of design §4.4, which only these call:
+  `typeOrReference`, `catsClassTags`, `DeclaredParts`, `hostedParts`, `unhostedParts`, `collectMethodMembers`,
+  `MemberSink`, `MethodScan`, `addMethodsOf`, `candidateScope`, `declaredMethod`, `DeclaredSignature`,
+  `declaredSignatureOf`, `methodTypeParameters`, `funcTypeFromStub`, `genericTemplateOf`, `MethodSite`,
+  `methodType`, `materializeAlias`, `record`. The constructor keeps `project: Project` as a plain parameter (the
+  class is a project service), not a property.
+- `LuaTypesSnapshot.forFile` (`LuaTypes.kt:334-345`) keeps its `inProgressSnapshot` guard and drops the in-progress
+  report (`:337`, `LuaTypeSourceRecorder.depth()` and `reportInProgressHit`) and the warm-snapshot report (`:343`,
+  `reportWarmSnapshot`). `engineResult` keeps its linked arm, so `recursiveResult` (`:362`) and its
+  `dependenciesFor` (`:394`) go with `isPinnable` and `churnDependencyFor`.
+- Every test that sets or reads the switch, with its disposition:
+
+  | File | Disposition |
+  |---|---|
+  | `type/link/LuaLinkedTestCase.kt` | the `setValue(true)` line in `setUp` (`:27`) and its import are deleted; the class stays |
+  | `type/link/LuaLinkedDoorsTest.kt` | `testDeclaredSignatureParity` is rewritten linked-only: lines `:158-161` (both switch writes and the switch-off read `f0`), the import at `:14` and the `f0` assertions are deleted; the `f1` assertions and the errors check stay |
+  | `type/link/LuaLinkedPreGateTest.kt` | the S-3 `fun`-typed global row is rewritten to one read, with no `Too few arguments` and no `Too many arguments`; the other rows need no change |
+  | `type/link/LuaLinkedSnapshotTest.kt` | `setLinked`, `testFlipRebuilds` and `testFlipDuringBuild` are deleted |
+  | `lang/insight/hint/LuaLinkedChainHintTest.kt` | `setLinked`, its call in `setUp` (`:29`) and `testChainInferredCrossFileSwitchOff` are deleted |
+  | `type/LuaTypeEngineSwitchTest.kt` | deleted |
+  | `corpus/LuaSnapshotCostSweepTest.kt` | `LINKED_ON`, `NO_SOURCES_ON` and their uses (`:99-106`) are deleted; the verdict's `engine …` line (`:231-234`) is deleted, so `verdict.txt` begins with its checks |
+  | `corpus/LuaLinkExportSweepTest.kt`, `corpus/LinkExportKinds.kt` | the engine side is deleted: `engineKinds`, `engineKindsOf`, `MemberRun.engine`, `Coverage`, `FileKinds`, `mismatches.tsv`, `LinkSweepRow`'s `engineNotRead`, `engineKnownPaths`, `engineKnownEqual` and their verdict lines (`:247-254`), and `EngineKinds`; the link and relink measurements stay |
+  | `corpus/LuaLinkParityFindingsTest.kt` | deleted, with the `withLinkParity` block in `build.gradle.kts` |
+  | `tooling/corpus/link_parity.py`, `test_link_parity.py`, `digest_agreement.py`, `test_digest_agreement.py` | deleted: they compare the two engines, and that ends at cutover |
+
+- **Per-test dispositions are planned when Phase 6 starts.** Every test method of a class that holds a test
+  reading a deleted component gets one disposition: **keep** (linked behaviour, unchanged), **rewrite** (linked behaviour that names a deleted component;
+  the change is named) or **delete** (it tests a deleted component; the component is named). The table is built with
+  `grep -n 'fun test'` over each test file at Phase 6's base commit, and passes a Step 9 review before Phase 6's
+  implementation starts. Its starting draft is `~/.cache/claude-scratch/type-25-06/m1/table.tsv` (the classes holding
+  DR-20's machinery tests, at `1d374e67`). The classes it covers include, as a non-exhaustive start,
+  `LuaTypeSourceRecorderTest`, `LambdaParamInferenceTest` (MAINT65_TC1, TC2), `TypeElevenPinSurvivesUnrelatedEditTest`,
+  `TypeElevenPinnableCostTest`, `TypeElevenDefinitionLibraryTestCase`, `LuaSnapshotRetentionTest` and
+  `LuaTypeFingerprintTest`. The tests Phase 4 pinned lose their pin call with this table, and
+  `LuaRecursiveEnginePin.kt` is deleted with the switch.
+- Gate: every component of design §4.4 is gone. `scripts/deleted_components.sh` (new, with this phase) is TC17's
+  definition. It runs the checks below with `git grep -n -E`, drops every hit whose code text (after `file:line:`
+  and leading spaces) begins with `//`, `*` or `/*`, prints the rest, and exits non-zero if any remains:
+  - whole files gone: `git ls-files src` lists none of `LuaTypeFingerprint.kt`, `LuaIndexLookups.kt`,
+    `LuaSnapshotRetention.kt`, `LuaImplicitFields.kt`, `LuaFileDeclarationScan.kt`, `LuaTypeEngineSwitch.kt`,
+    `LuaTypeEngineSwitchTest.kt`, `LuaLinkParityFindingsTest.kt`, `LuaRecursiveEnginePin.kt`, and `git ls-files tooling` none of
+    `link_parity.py`, `digest_agreement.py`;
+  - in `LuaTypeSourceRecorder.kt`, `(fun|val|var|class) (recordingDoor|isolated|reportDoorRead|report|reportFile|reportLookup|reportAbsence|reportRescuedGlobal|reportInProgressHit|reportWarmSnapshot|depth|isUnidentified|inProgressFrames|absorbCovered|urls|absences|unreplayedWarm|inProgressHits|rescuedGlobals|pendingFrames|lookups|coveredUrls|coveredLookups|doorReads|LuaDoorRead)\b`
+    (what stays is design §4.4's list);
+  - in `LuaSourceChangeTracker.kt`, any top-level or member declaration (`^( {4})?(private |internal )?(data )?(fun|val|var|class|object) `)
+    whose name is not one design §4.4 keeps: `LuaSourceChangeTracker`, `fileCounters`, `structureEpoch`, `total`,
+    `fileChanged`, `structureChanged`, `countOf`, `totalCount`, `counts`, `structureCount` (the pattern does not match
+    `companion object`, and its `getInstance` is nested deeper, so both stay; `targetProject` becomes a plain
+    constructor parameter);
+  - in `LuaTypeManagerImpl.kt`, `(fun|val|class) (CachedAnswer|recordInto|reportTypeAnswer|typeFingerprint|getModuleType|classExportOf|typeOfGlobalIn|globalTypeIn|materializeClass|materializeUnhostedClass|typeCache|moduleCache|globalCache|resolvingModules|resolvingTypes|resolvingGlobals|doResolveType|doResolveModule|doResolveGlobal|clearCache|logError|typeOrReference|catsClassTags|DeclaredParts|hostedParts|unhostedParts|collectMethodMembers|MemberSink|MethodScan|addMethodsOf|candidateScope|declaredMethod|DeclaredSignature|declaredSignatureOf|methodTypeParameters|funcTypeFromStub|genericTemplateOf|MethodSite|methodType|materializeAlias|record)\b`;
+  - in `LuaTypes.kt`, `fun (isPinnable|churnDependencyFor|dependenciesFor|recursiveResult)\b`, and `reportInProgressHit|reportWarmSnapshot|LuaTypeSourceRecorder\.depth\(`
+    (`forFile`'s reporting);
+  - in `src`, `(val|var|fun) (exportedTypeString|lookupKeys|recordNameKeys|locateSources)\b`,
+    `registryKey key="lunar\.types\.linkedEngine"`, `LuaTypeEngineSwitch`, and `lunar\.snapshotCost\.(linkedEngine|noSources)`;
+    in `build.gradle.kts`, `linkedEngine`, `linkedNoSources`, `withLinkParity`.
+
+  Run at PR 4's base it prints the components and exits non-zero (the control); at PR 4's head it prints nothing.
+  Then `test --rerun --no-build-cache` and `test -PwithCorpus --rerun --no-build-cache`
+  0 failures with no baseline re-recorded; `ktlintCheck` green; one MAINT-60 sweep, whose `misses` is no more than
+  Phase 3's `on2/`.
+
+**Exit (TYPE-25-06).** PR 1's to PR 4's gates met; DR-11 passed and recorded; TYPE-25's requirements set to
+`done`.
+
+| Phase | Size |
+|---|---|
+| 1: pre-gate fixes | M |
+| 2: parity tooling | S |
+| 3: DR-11 | M: about 2 h of builder runs (four MAINT-60 sweeps, the parity findings run, the link sweep, two corpus runs of about 6 min each, DR-20), and the classification of three drawn samples of 200, 60 and 60 |
+| 4: default on | M |
+| 5: live verification | S |
+| 6: deletion | M |
 
 ## Order
 ```
@@ -1983,7 +2386,7 @@ TYPE-25-01 → TYPE-25-02 → TYPE-25-03 → TYPE-25-04 → TYPE-25-05 → TYPE-
 ```
 TYPE-25-04's tests use TYPE-25-03's binder (`Q03`, `Q04`). TYPE-25-05 may start once TYPE-25-04 has landed. Each
 story's test cases run in that story (requirements, Owner column): those of TYPE-25-01 to TYPE-25-04 call the summary index
-and the linker directly and need no switch. TYPE-25-06's parity gate needs TYPE-25-03 and TYPE-25-05.
+and the linker directly and need no switch. TYPE-25-06's parity gate needs TYPE-25-03, TYPE-25-05, TYPE-25-06 Phases 1 and 2, and every bug in TYPE-25-06's Prerequisites table.
 
 **Stop points.** Each DR's fail action is in its row in [risks-and-gaps](risks-and-gaps.md); these are the ones that halt a
 story:
@@ -1997,7 +2400,14 @@ story:
 - DR-17 fails: TYPE-25-05 does not merge until each nested build is routed through a door (its row).
 - DR-15 fails: TYPE-25-05 does not merge (its row).
 - A traced agreement difference is a linked-engine defect: TYPE-25-06 is not planned while its BUG is open (TYPE-25-05 Phase 5).
-- DR-11 fails: TYPE-25-06 stops before turning the switch on by default, and nothing is deleted.
+- DR-11 fails: TYPE-25-06 stops before Phase 4: the switch stays off by default, nothing is deleted, and each
+  failing bucket is filed as a bug against TYPE-25-06 (DR-11's row).
+- A bug in TYPE-25-06's Prerequisites table is open: the phase it blocks does not start.
+- TYPE-25-06 Phase 6's per-test disposition table has not passed its Step 9 review: Phase 6's implementation does not start.
+- A change after DR-11's runs moves a finding digest, a corpus baseline or a type golden: Phase 4's flip waits for DR-11 to
+  rerun at the new head (TYPE-25-06, Re-running DR-11).
+- A test that TYPE-25-06 Phase 4's disposition classifies `linked-wrong`: the flip does not land while it fails.
+- A scenario of TYPE-25-06 Phase 5 shows the recursive answer or none: its PR 3 does not merge.
 
 ## Value on the v0.21.23 sweep
 The MAINT-60 sweep measures the shipping engine, so nothing changes its numbers until the switch is
@@ -2019,7 +2429,7 @@ Users get that only at TYPE-25-06. TYPE-25-01 to TYPE-25-04 move no sweep number
 | TYPE-25-R-09 | TYPE-25-06 |
 | TYPE-25-R-10 | TYPE-25-02, TYPE-25-04 |
 | TYPE-25-R-11 | TYPE-25-01, TYPE-25-02, TYPE-25-03 |
-| TYPE-25-R-12 | TYPE-25-06 |
+| TYPE-25-R-12 | TYPE-25-06 (reported, not gated) |
 | TYPE-25-R-13 | TYPE-25-04 |
 
 ## Verification
