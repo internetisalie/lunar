@@ -76,6 +76,16 @@ class LuaDebuggerController(
     val project: Project
         get() = session.project
 
+    fun port(): Int = serverPort
+
+    @Volatile
+    private var disconnectListener: (() -> Unit)? = null
+
+    /** [listener] runs on the reader's thread after the debuggee's connection closes and the controller is closed. */
+    fun onDisconnect(listener: () -> Unit) {
+        disconnectListener = listener
+    }
+
     init {
         session.setPauseActionSupported(false)
 
@@ -343,6 +353,7 @@ class LuaDebuggerController(
         override fun onDisconnected() {
             log.info("Disconnected")
             close()
+            disconnectListener?.invoke()
         }
     }
 

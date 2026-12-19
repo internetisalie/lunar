@@ -147,6 +147,9 @@ section it realizes; no task requires a design decision.
         `environment()["MOBDEBUG_PORT"] = spec.port.toString()` and then
         `environment().putAll(spec.environment)` — without them `spec.port` binds a listener the
         debuggee never dials and TC-05-07d cannot connect (design §2.9).
+  - [ ] Edit `run/LuaDebugProcess.kt` `connectToDebuggee()` — pressing Stop while waiting for a debuggee closes the
+        listener, and the resulting `SocketException` still reaches `log.error` (an IDE internal error); the cancellable
+        wait must route it the way [[BUG-158]]'s accept timeout is routed, never through `log.error`.
 - **Exit criteria**: TC-05-03c, TC-05-06a, TC-05-06b, TC-05-07c, TC-05-07d, **TC-05-12a** green; `TestLuaDebugHarness`'s
   existing `testBreakpointAndExec` green **unmodified** (it calls the retained one-line overload);
   full suite green.

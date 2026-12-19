@@ -2,6 +2,11 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **A debug session ends when its debuggee goes away** (BUG-157, BUG-158). When the debuggee closed its
+  connection, the session stayed up showing *Connected*, or its last paused frames, and stepping did nothing; it now
+  ends. A program that keeps running after closing its connection, as with `mobdebug.done()`, is detached rather
+  than stopped. A debuggee that never connected within 5 seconds was logged as an IDE internal error; the debugger
+  now says that no debuggee connected to the port, and ends the session.
 - **The debugger shows shared tables and infinite numbers, and evaluates each watch once per pause**
   (BUG-159, BUG-160, BUG-523). A table that appeared in more than one place, such as `_ENV` in a second stack
   frame or `_G` inside `_ENV`, showed as `nil`, and `math.huge` was missing from its table. These now

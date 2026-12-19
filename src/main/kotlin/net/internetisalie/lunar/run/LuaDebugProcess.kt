@@ -20,6 +20,7 @@ import com.intellij.execution.process.ProcessEvent
 import com.intellij.execution.process.ProcessHandler
 import com.intellij.execution.process.ProcessListener
 import com.intellij.execution.ui.ConsoleView
+import com.intellij.execution.ui.ConsoleViewContentType.SYSTEM_OUTPUT
 import com.intellij.execution.ui.ExecutionConsole
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.Logger
@@ -34,10 +35,13 @@ import com.intellij.xdebugger.breakpoints.XBreakpointHandler
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
 import com.intellij.xdebugger.evaluation.XDebuggerEvaluator
 import com.intellij.xdebugger.frame.XSuspendContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.internetisalie.lunar.LuaBundle
 import net.internetisalie.lunar.util.LunarCoroutineScopeService
+import java.net.SocketTimeoutException
 
 class LuaDebugProcess(
     session: XDebugSession,
@@ -47,6 +51,8 @@ class LuaDebugProcess(
         LunarCoroutineScopeService.getInstance(session.project).scope.childScope("LuaDebugSession")
     private val controller: LuaDebuggerController = LuaDebuggerController(session, sessionScope)
     private val lineBreakpointHandler: LuaLineBreakpointHandler? = LuaLineBreakpointHandler(this)
+
+    @Volatile
     private var myClosing = false
     private lateinit var myExecutionConsole: ConsoleView
 
@@ -107,30 +113,56 @@ class LuaDebugProcess(
             },
         )
 
-        sessionScope.launch {
-            try {
-                withBackgroundProgress(session.project, "Connecting to debugger") {
-                    log.info("connecting")
-                    controller.connect()
-                    log.info("connected")
-                    session.rebuildViews()
-                    drainInstalledBreakpoints()
-                    controller.resume()
-                    log.info("connection running")
-                }
-            } catch (e: Exception) {
-                log.error("Failed to connect to debugger", e)
-                executionResult.processHandler?.destroyProcess()
-                if (!myClosing) {
-                    withContext(Dispatchers.EDT) {
-                        Messages.showErrorDialog(
-                            "Unable to establish connection with debugger:\n${e.message}",
-                            "Connecting to Debugger",
-                        )
-                    }
+        controller.onDisconnect { endSessionOnDisconnect() }
+
+        sessionScope.launch { connectToDebuggee() }
+    }
+
+    private suspend fun connectToDebuggee() {
+        try {
+            withBackgroundProgress(session.project, "Connecting to debugger") {
+                log.info("connecting")
+                controller.connect()
+                log.info("connected")
+                session.rebuildViews()
+                drainInstalledBreakpoints()
+                controller.resume()
+                log.info("connection running")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SocketTimeoutException) {
+            log.info("No debuggee connected: ${e.message}")
+            reportNoDebuggee()
+        } catch (e: Exception) {
+            log.error("Failed to connect to debugger", e)
+            executionResult.processHandler?.destroyProcess()
+            if (!myClosing) {
+                withContext(Dispatchers.EDT) {
+                    Messages.showErrorDialog(
+                        "Unable to establish connection with debugger:\n${e.message}",
+                        "Connecting to Debugger",
+                    )
                 }
             }
         }
+    }
+
+    /**
+     * Runs on the reader's thread. A program that exits as its connection closes ends the session through its own
+     * termination; one that keeps running (`mobdebug.done()`) is detached, so the session ends and the program goes on.
+     */
+    private fun endSessionOnDisconnect() {
+        val handler = executionResult.processHandler ?: return
+        if (myClosing || handler.waitFor(EXIT_GRACE_MS)) return
+        myExecutionConsole.print(LuaBundle.message("debug.disconnected.detached") + "\n", SYSTEM_OUTPUT)
+        handler.detachProcess()
+    }
+
+    private fun reportNoDebuggee() {
+        val seconds = LuaDebuggerController.CONNECT_TIMEOUT_MS / 1000
+        session.reportError(LuaBundle.message("debug.connect.timeout", controller.port().toString(), seconds))
+        executionResult.processHandler?.destroyProcess()
     }
 
     private val installedBreaks: MutableList<XBreakpoint<*>> = ArrayList()
@@ -163,5 +195,8 @@ class LuaDebugProcess(
 
     companion object {
         private val log = Logger.getInstance(LuaDebugProcess::class.java)
+
+        /** How long a disconnected debuggee's program has to exit before it is detached instead. */
+        private const val EXIT_GRACE_MS: Long = 1_000
     }
 }

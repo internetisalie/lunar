@@ -102,8 +102,6 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-146 | A @class host local whose initializer is a base-class value is checked as the union of both | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-147 | A linked snapshot keeps a stale answer after another file's edit changes what a callee resolves to | todo | M | — | TYPE-25-06 (DR-11); TC11 under Gap 2.13's decision | ✓ |
 | BUG-164 | Every linked summary wants pg:string, which merges SCCs and may slow linking | todo | S | — | TYPE-25-06 (sweep) | ✓ |
-| BUG-157 | A debug session neither ends nor listens again when the debuggee disconnects | todo | M | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
-| BUG-158 | A debuggee that does not connect within 5 s is reported as an IDE internal error | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | TYPE-15 | Too many arguments to an unannotated function, as a weak warning from its own inspection (today a hidden hypothesis), with an *Add parameter* fix | todo | S | BUG-74 | withdraws MAINT-55's `undeclared-arity` deviation | ✓ |
 | TYPE-16 | `@overload` signatures in the type engine: a call fitting any overload is accepted and typed by it, one fitting none is reported | todo | M | — | TYPE-18; seen on go-screeps (12 false *Too many arguments* errors on `getRangeTo(x, y)`) | ✓ |
 | TYPE-17 | Inline generic function types `fun<T>(...)` in `@field` and `@type` (LuaLS #1170, 3.17.0) | todo | S | TYPE-14 *(done)* | — | ✓ |
