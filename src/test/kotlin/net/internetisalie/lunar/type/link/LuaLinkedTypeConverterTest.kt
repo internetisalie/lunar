@@ -3,8 +3,10 @@ package net.internetisalie.lunar.type.link
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.DumbModeTestUtils
 import net.internetisalie.lunar.lang.psi.LuaFuncDecl
+import net.internetisalie.lunar.lang.psi.LuaFuncNameProperty
 import net.internetisalie.lunar.lang.psi.types.LuaAliasType
 import net.internetisalie.lunar.lang.psi.types.LuaArrayType
 import net.internetisalie.lunar.lang.psi.types.LuaClassType
@@ -237,12 +239,14 @@ class LuaLinkedTypeConverterTest : LuaLinkedTestCase() {
         assertSame(export, member(export, "self").type)
     }
 
+    /** BUG-150: a value's method member is anchored on its name inside `LuaFuncName`, as the recursive engine's is. */
     fun testFunctionMemberSource() {
         file("m.lua", "local M = {}", "function M.run() end", "M.n = 1", "return M")
         val export = module("m")
         val source = member(export, "run").sourceElement
-        assertInstanceOf(source, LuaFuncDecl::class.java)
-        assertTrue(runReadAction { requireNotNull(source).text }.startsWith("function M.run()"))
+        assertInstanceOf(source, LuaFuncNameProperty::class.java)
+        val decl = runReadAction { PsiTreeUtil.getParentOfType(source, LuaFuncDecl::class.java) }
+        assertTrue(runReadAction { requireNotNull(decl).text }.startsWith("function M.run()"))
         assertNull(member(export, "n").sourceElement)
     }
 

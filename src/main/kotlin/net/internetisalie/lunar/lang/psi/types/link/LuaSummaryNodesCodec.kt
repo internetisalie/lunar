@@ -70,6 +70,7 @@ internal object LuaSummaryNodesCodec {
         indexOf: (LuaSymType) -> Int,
     ) {
         writeStrings(out, function.generics)
+        function.generics.indices.forEach { writeNullableTerm(out, function.bounds.getOrNull(it), indexOf) }
         DataInputOutputUtil.writeINT(out, function.params.size)
         function.params.forEach {
             IOUtil.writeUTF(out, it.name)
@@ -90,13 +91,24 @@ internal object LuaSummaryNodesCodec {
         terms: List<LuaSymType>,
     ): LuaSymFunction {
         val generics = readStrings(input)
+        val bounds = List(generics.size) { readNullableTerm(input, terms) }
         val params = List(DataInputOutputUtil.readINT(input)) { readParam(input, terms) }
         val declared = if (input.readBoolean()) readInts(input).map { terms[it] } else null
         val inferred = readInts(input).map { terms[it] }
         val declaredSignature = input.readBoolean()
         val implicitSelf = input.readBoolean()
         val paramTagged = input.readBoolean()
-        return LuaSymFunction(local, generics, params, declared, inferred, declaredSignature, implicitSelf, paramTagged)
+        return LuaSymFunction(
+            local,
+            generics,
+            params,
+            declared,
+            inferred,
+            declaredSignature,
+            implicitSelf,
+            paramTagged,
+            bounds,
+        )
     }
 
     private fun readParam(

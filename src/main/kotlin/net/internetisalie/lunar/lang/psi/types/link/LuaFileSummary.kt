@@ -34,6 +34,8 @@ class LuaSymFunction(
     val implicitSelf: Boolean,
     /** Declared with `---@param` tags and no `@overload`: a caller in another file counts its arguments (BUG-38). */
     val paramTagged: Boolean = false,
+    /** Each of [generics]' `---@generic T : Bound` bound, by position; null for an unbounded one (BUG-151). */
+    val bounds: List<LuaSymType?> = emptyList(),
 )
 
 /** A write into a table this file does not own (rule I12). */
@@ -43,15 +45,33 @@ class LuaSummaryPatch(
     val value: LuaSymType,
 )
 
-/** The only place a summary holds a source offset: start offsets by local table and function id. */
+/**
+ * The only place a summary holds a source offset: start offsets by local table and function id, and per table the
+ * `@field` tag of each of its `declaredFields`, in their order, as offset plus one, 0 for none (BUG-150).
+ */
 class LuaSummaryLocations(
     val tables: IntArray,
     val functions: IntArray,
+    val fields: List<IntArray> = emptyList(),
 ) {
-    override fun equals(other: Any?): Boolean =
-        other is LuaSummaryLocations && tables.contentEquals(other.tables) && functions.contentEquals(other.functions)
+    /** The start offset of the tag declaring the [index]th declared field of table [table], or null. */
+    fun fieldOffset(
+        table: Int,
+        index: Int,
+    ): Int? {
+        val stored = fields.getOrNull(table)?.getOrNull(index) ?: return null
+        return if (stored > 0) stored - 1 else null
+    }
 
-    override fun hashCode(): Int = 31 * tables.contentHashCode() + functions.contentHashCode()
+    override fun equals(other: Any?): Boolean =
+        other is LuaSummaryLocations &&
+            tables.contentEquals(other.tables) &&
+            functions.contentEquals(other.functions) &&
+            fields.size == other.fields.size &&
+            fields.indices.all { fields[it].contentEquals(other.fields[it]) }
+
+    override fun hashCode(): Int =
+        31 * (31 * tables.contentHashCode() + functions.contentHashCode()) + fields.sumOf { it.contentHashCode() }
 }
 
 /** One file's summary: a flat file-local graph; every cross-reference is by id (design §3.1). */

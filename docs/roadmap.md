@@ -101,10 +101,7 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-145 | A table whose metatable defines __call is not callable to the type engine | todo | M | — | both engines; linked converter limit in TYPE-25 Gap 2.11 | ✓ |
 | BUG-146 | A @class host local whose initializer is a base-class value is checked as the union of both | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-147 | A linked snapshot keeps a stale answer after another file's edit changes what a callee resolves to | todo | M | — | TYPE-25-06 (DR-11) | ✓ |
-| BUG-148 | Under the linked engine a bare stdlib @class has no members, nor does a project method on a stub class | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-149 | A suffixed colon call a.b:m() does not resolve under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
-| BUG-150 | Under the linked engine a @field member has no source element and a method member's is its declaration | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
-| BUG-151 | The linked conversion drops a generic's bound, a generic base's arguments and a member type that mentions a class generic | todo | M | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-164 | Every linked summary wants pg:string, which merges SCCs and may slow linking | todo | S | — | TYPE-25-06 (sweep) | ✓ |
 | BUG-157 | A debug session neither ends nor listens again when the debuggee disconnects | todo | M | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | BUG-158 | A debuggee that does not connect within 5 s is reported as an IDE internal error | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |

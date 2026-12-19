@@ -5,7 +5,7 @@ package net.internetisalie.lunar.lang.psi.types.link
  * is `?<reason>`, `Class` is `C:<name>` with `<…>` around its rendered arguments; a node's first visit
  * is `T<n>[:class]{[!]k=v;…}B[bases][I<index>]` or `F<n>[S][P][G[…]](p[?]:type,…)->[D[…]]I[…]`, numbered
  * by first visit across the whole rendering, and a later visit is `#<n>`. `!` marks a declared field, `P` a
- * function declared with `---@param` tags, and `?` an optional parameter.
+ * function declared with `---@param` tags, `?` an optional parameter, and `G[T:bound]` a generic's bound.
  */
 object LuaLinkRendering {
     fun render(
@@ -71,7 +71,7 @@ private class LuaLinkRenderer(
         out.append('F').append(number)
         if (function.implicitSelf) out.append('S')
         if (function.paramTagged) out.append('P')
-        if (function.generics.isNotEmpty()) out.append("G[").append(function.generics.joinToString(",")).append(']')
+        if (function.generics.isNotEmpty()) generics(atom, function)
         out.append('(')
         function.params.forEach { param ->
             out.append(param.name)
@@ -83,6 +83,23 @@ private class LuaLinkRenderer(
         out.append(")->")
         function.declaredReturns?.let { returns -> bracketed("D", returns.map { reader.evalAt(atom, it) }) }
         bracketed("I", function.inferredReturns.map { reader.evalAt(atom, it) })
+    }
+
+    /** `G[T,U:bound]`: each generic, its bound evaluated after `:` when it has one (BUG-151). */
+    private fun generics(
+        atom: LuaLinkAtom.Node,
+        function: LuaSymFunction,
+    ) {
+        out.append("G[")
+        function.generics.forEachIndexed { i, name ->
+            if (i > 0) out.append(',')
+            out.append(name)
+            function.bounds.getOrNull(i)?.let { bound ->
+                out.append(':')
+                value(reader.evalAt(atom, bound))
+            }
+        }
+        out.append(']')
     }
 
     private fun table(

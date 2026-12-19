@@ -8,6 +8,16 @@ class LuaLinkRenderingTest : LuaRelinkTestCase() {
     private fun bumpedAt(file: VirtualFile): Long =
         requireNotNull(service.watches()[LuaExportKey.Module(idOf(file))]).bumpedAt
 
+    private fun boundedIdentity(bound: String): Array<String> =
+        arrayOf(
+            "local M = {}",
+            "---@generic T : $bound",
+            "---@param x T",
+            "---@return T",
+            "function M.id(x) return x end",
+            "return M",
+        )
+
     fun testSelfEditBumpsWatch() {
         val m = add("m.lua", "local M = {}", "function M:run(a) end", "return M")
         assertEquals("{T0{run={F1S(a:,)->I[]};}B[]}", exportOf(m))
@@ -49,6 +59,18 @@ class LuaLinkRenderingTest : LuaRelinkTestCase() {
         assertTrue("bumpedAt ${bumpedAt(m)} > $w", bumpedAt(m) > w)
         val rendered = exportOf(m)
         assertTrue(rendered, "G[U]" in rendered)
+    }
+
+    /** BUG-151: a generic's bound is in the rendering, so changing only the bound moves the digest. */
+    fun testGenericBoundEditMovesTheRendering() {
+        val m = add("m.lua", *boundedIdentity("number"))
+        val before = exportOf(m)
+        assertTrue(before, "G[T:{number}]" in before)
+
+        refreshEdit(m, lua(*boundedIdentity("string")))
+
+        val after = exportOf(m)
+        assertTrue(after, "G[T:{string}]" in after)
     }
 
     /** BUG-142: adding `...` to a function's parameters changes its rendering and bumps the watch. */

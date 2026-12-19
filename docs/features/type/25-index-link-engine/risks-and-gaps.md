@@ -137,10 +137,14 @@ unaffected. It is not filed. TARGET-13 adds LuaJIT `const` to the grammar.
 `LuaTypeMember.sourceElement` is a `PsiElement`. `LuaOverrideLineMarkerProvider` navigates to it. A
 summary holds offsets in its `locations` side table, outside the digest (design §3.1), not PSI.
 - **Resolved**: a member whose value has a function node gets the `LuaFuncDecl` at that node's `locations`
-  offset, found through `PsiManager.findFile` and `findElementAt`; any other member gets null (design §3.7,
-  `sourceOf`). That loads the declaring file's AST when a member is converted, not when the class is linked. A
-  function assigned to a field (`M.f = function() end`) and a table-valued member get null, so member navigation
-  to them falls back to text resolution. The cost is DR-19.
+  offset, found through `PsiManager.findFile` and `findElementAt`: through a class door the declaration, and through
+  a value (a global, a module, a declaration) the declaration's name inside its `LuaFuncName`, as the recursive
+  engine anchors each (BUG-150). A `@field` member gets its `LuaCatsFieldTag`, at the offset `locations.fields`
+  records for it (BUG-150); any other member gets null (design §3.7, `sourceOf` and `fieldTag`). That loads the
+  declaring file's AST when a member is converted, not when the class is linked. A function assigned to a field
+  (`M.f = function() end`) and a table-valued member get null, so member navigation to them falls back to text
+  resolution. The recursive engine gives a `@field` member its host declaration when it reads the class from a
+  stub; the linked engine has no stub path and gives the tag. The cost is DR-19, before the `@field` lookups.
 
 ### Gap 2.3: Engine defects inflate the parity denominator
 [[BUG-131]] (fields assigned after construction) and [[BUG-136]] (classes merged by host-local name)
@@ -311,12 +315,13 @@ defects, and each needs a bug filed against the LuaCATS reading the summarizer a
 `LuaLinkedTypeConverter` (design §3.7) gives a `LuaFunctionType` one return type, the first slot, where the
 summary keeps every slot (Technical Debt, multiple returns); it marks no parameter optional, takes `...` as the
 only vararg, and leaves `countsArguments` false; the Effect bullet states the arity checks that still run.
-A generic class's members are generic only where a part's field term is the class's own `Generic`; a member whose
-type merely mentions one (`T[]`, `fun(): T`) converts unbound as `unknown`. `methodTemplates` holds a member only
-when its function has a declared signature and its own generics. A class's bases are names only: a generic base's
-arguments (`---@class S : Box<string>`) are dropped, so `S` inherits `Box`'s members unbound. A generic's bound
-(`---@generic T : Base`) is dropped, because `LuaSymFunction.generics` holds names only, so the converted
-`LuaGenericType` has no `bound` and answers no member. A `---@param` tag that names no parameter (a stray tag, or
+A generic class's members are generic where a part's field term is the class's own `Generic`, and where a table's
+field or index term is one (`T[]`, `{ k: T }`) or a function's parameter or return mentions one (BUG-151); a member
+whose own term is a union mentioning one (`T|number`) converts by value, its `T` as `unknown`. `methodTemplates`
+holds a member only when its function has a declared signature and its own generics. A generic base's arguments
+(`---@class S : Box<string>`) are kept as a `LuaParameterizedType` supertype, and an inherited member the
+flattened answer leaves `unknown` is left to it (BUG-151). A generic's bound (`---@generic T : Base`) is kept in
+`LuaSymFunction.bounds` and converted onto the `LuaGenericType` (BUG-151). A `---@param` tag that names no parameter (a stray tag, or
 `...`) does not make a declaration's signature declared in the summary, where the recursive engine counts it
 (design §3.2).
 
@@ -362,9 +367,9 @@ switch-off engine; they are listed in TYPE-25-05's plan, Executed before this pl
   Two traced causes were defects, not limits, and are fixed: a function's `...` reaches the summary (BUG-142), and
   `return setmetatable(t, mt)` links as `t` (BUG-143).
 - **Resolution**: optional parameters, `countsArguments` and the builtin class names are TYPE-25-06 Phase 1 (S-1,
-  S-3, S-4); the generic limits are BUG-151, fixed before TYPE-25-06 Phase 3. The first-slot return, the
-  `...`-only vararg, the cycle cut and callable tables stay, as above.
-- **Status**: open until TYPE-25-06 Phase 1 and BUG-151 land.
+  S-3, S-4); the generic limits are BUG-151's fix. The first-slot return, the `...`-only vararg, a union member
+  term's generic, the cycle cut and callable tables stay, as above.
+- **Status**: resolved for TYPE-25-06 Phase 3: Phase 1 and BUG-151 have landed; what stays is listed above.
 
 ### Gap 2.12: A converted class's members already hold its bases' members
 The cut acts only on `LuaLinkedClass.shape.bases`, which become `superTypes`. `localMembers` come from `LuaLinkedClass.members`, which
@@ -1868,10 +1873,10 @@ relink p99 at most 25 ms in differ and gitsigns.
   | A declared `@field` widened by writes, so a wrong field value is not reported, or a duplicate `@field` joined rather than last-wins (`testUnhostedDuplicateFieldInOneCommentIsLastWins`), or a `@field` joined with a same-named write in its class's own file (`MemberEnumerationMaterializationTest.testFirstWinsWithinAReceiver`, unverified; `MemberEnumerationDestubTest.testADeclaredFieldStillOutranksAnImplicitAssignment`; `LuaImplicitFieldsTest.testExplicitFieldTakesPrecedence`) | 8 of 121 | S-2; the prototype turned the first 5 green; the 3 named were not run with it. `testFirstWinsWithinAReceiver`'s `shared` assertion is BUG-163's, which makes it pass |
   | First write wins without a `@field`: receiver and `self` writes of one field joined (`LuaFileDeclarationScanTest.testFirstWriteWinsAcrossReceiverAndSelfWrites`, unverified) | 1 of 121 | BUG-162, which makes it pass |
   | Stale after an edit: the settled snapshot differs from a full rebuild | 3 of 121 | BUG-147. `LuaSourceChangeTrackerTest.testAMethodDeclaredLaterInAnotherFile_MAINT63_TC14_method` passes with BUG-163's fix (the later file's `function C.m()` is a class member and its PATCH_KEY entries are read) |
-  | A bare stdlib `@class` (`package`) has no members, and neither does a stub class's project-declared method | 3 of 121 | BUG-148. All 3 pass with the fixes of BUG-152 (a bare `@class` takes its global's fields) and BUG-163 (a class name's functions are members) |
+  | A bare stdlib `@class` (`package`) has no members, and neither does a stub class's project-declared method | 3 of 121 | BUG-148, closed with no change of its own: all 3 pass with the fixes of BUG-152 (a bare `@class` takes its global's fields) and BUG-163 (a class name's functions are members) |
   | A suffixed colon call `a.b:m()` does not resolve through the linked receiver | 1 of 121 | BUG-149 |
-  | Member source elements: a `@field` member's is null, so it has no documentation; a method member's is its `LuaFuncDecl`, not inside its name | 7 of 121 | BUG-150 |
-  | Generic limits of Gap 2.11: a bound, a generic base's arguments, a member that mentions a class generic | 8 of 121 | BUG-151 |
+  | Member source elements: a `@field` member's is null, so it has no documentation; a method member's is its `LuaFuncDecl`, not inside its name | 7 of 121 | BUG-150, fixed: 6 pass. `LuaCatsStubAstParityTest.testSourceElementIsTagOnAstPathAndDeclOnStubPath` asserts the recursive engine's stub path (a host declaration, since a stub has no tag PSI), which the linked engine does not have: it gives the tag on both arms (Gap 2.2), an expectation for Phase 4 |
+  | Generic limits of Gap 2.11: a bound, a generic base's arguments, a member that mentions a class generic | 8 of 121 | BUG-151, fixed: 7 pass. `ChainedCallResultTypeTest.testChainedMismatchStillReported` is not a generic limit: under the switch the chain types as `Node` and the mismatch is reported as `Missing required field 'proto'` (`ERROR`), which the test's `is not assignable` filter drops (BUG-151's trace); an expectation for Phase 4 |
   | A `@class` host local checked as a union: conformance case `assign-type-mismatch-030` moves `agree` to `false-report` | 1 of 121 | BUG-146: a defect of the shared checker, which flows a `@class` local's initializer into its variable alongside the class; a one-file `---@class B: A` / `local b = a` reports under both engines |
   | A library `@class` hosted on a global assignment has no class-door members, and loses its methods from completion (`LuaReceiverMemberDoorParityTest` union and inheritance, `MemberEnumerationMetamethodTest` global class, `MemberEnumerationGoldenTest` `wx\|class\|<none>`, and `MemberEnumerationMaterializationTest.testEveryLuaFileTypeRegistrationContributesMembers`, which gets `[]`) | 5 of 121 | BUG-152. With it, the union, inheritance and file-type tests pass; the metamethod test fails only at BUG-153's assertion, and the golden only at other rows' lines |
   | Instance colon completion offers a `fun`-typed field (`v:` offers `__add`; `MemberEnumerationMetamethodTest` local class) | 1 of 121 | BUG-153, open: traced to the recursive engine leaving every compound `@field` type (`fun(...)`, a union) undefined, so its `v:` omits `__add` because the field has no type; disposition for the supervisor (the bug's §4) |

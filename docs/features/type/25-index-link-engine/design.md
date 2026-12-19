@@ -156,11 +156,12 @@ value is the declared type alone, as the recursive engine reads a declared membe
 
 `LuaSymFunction(local, generics: List<String>, params: List<LuaSymParam>, declaredReturns:
 List<LuaSymType>?, inferredReturns: List<LuaSymType>, declaredSignature: Boolean, implicitSelf: Boolean,
-paramTagged: Boolean)`, and `LuaSymParam(name, type: LuaSymType?, optional: Boolean)`. `optional` is the recursive
+paramTagged: Boolean, bounds: List<LuaSymType?>)`, and `LuaSymParam(name, type: LuaSymType?, optional: Boolean)`. `optional` is the recursive
 engine's rule: `LuaCatsDeclarations.isOptionalParam` of a parameter's `---@param` tag, or `isOptionalArgument` of a
 `fun(...)` argument (`p?: T` or `p: T?`). `paramTagged` is true for a function whose own comments carry a `---@param`
 tag and no `@overload` tag, the recursive engine's argument-counting rule (`LuaTypesVisitor.countsArguments`); a
-`fun(...)` type never sets it, though it sets `declaredSignature`.
+`fun(...)` type never sets it, though it sets `declaredSignature`. `bounds[i]` is the `: Bound` of `generics[i]`'s
+`---@generic` tag (the last such tag, as `LuaCatsDeclarations.genericParameters` keeps), or null (BUG-151).
 Return lists are per slot. `implicitSelf` is true for a function declared `function a:m()`, whose `params`
 exclude `self`; TYPE-25-03 adds it. `declaredSignature` is true for a `fun(...)` type, and, from TYPE-25-05, for
 a declared function when some entry of its `params` has a type, that is, a `---@param` tag names one of its
@@ -179,8 +180,8 @@ elements of it. `vars[i]` lists every value assigned to variable `i`.
 sorted by path; the walk's registration order shows only in each path's `#n`.
 `LuaSummaryPatch(root: LuaSymType, path: List<String>, value: LuaSymType)` is a write into a table this
 file does not own (rule I12).
-`LuaSummaryLocations(tables: IntArray, functions: IntArray)` holds the start offset of each table and
-function by local id: a table's constructor (or the call that makes it, or the comment that names its class), a function's declaration or function expression (its `function` keyword for an expression), a function type's `fun`, and -1 for a class part made by a write. It is the only place a summary holds an offset.
+`LuaSummaryLocations(tables: IntArray, functions: IntArray, fields: List<IntArray>)` holds the start offset of each table and
+function by local id: a table's constructor (or the call that makes it, or the comment that names its class), a function's declaration or function expression (its `function` keyword for an expression), a function type's `fun`, and -1 for a class part made by a write. `fields[t][i]` is the start offset plus one of the `@field` tag that declared table `t`'s `i`th `declaredFields` name in sorted order, 0 when no tag did (a `---@type` field write) (BUG-150). It is the only place a summary holds an offset.
 
 **Declaration paths.** `LuaDeclPaths.declarationsOf(file)` enumerates, in source order: every
 `LuaLocalVarDecl` name and `LuaLocalFuncDecl` whose nearest enclosing function body is none (the chunk,
@@ -841,7 +842,8 @@ An export digest is SHA-256 over the key's **digest rendering**: its atoms in ca
 for each reachable table or function node its fields, bases, parameters and returns, followed through
 nodes with a visited set and no depth limit, numbered in first-visit order. A function node also renders its
 implicit `self` and its own generic names, which `toLuaType` converts (§3.7): `F<n>`, then `S` when
-`implicitSelf` is true, then `P` when `paramTagged` is, then `G[<generics joined by ,>]` when it has any, then
+`implicitSelf` is true, then `P` when `paramTagged` is, then `G[<generics joined by ,>]` when it has any, each
+generic with a bound followed by `:` and the bound's evaluated rendering (BUG-151), then
 `(<params>)->…`, an optional parameter as `name?:`. Each is omitted at its default, so a function with none of them
 renders as before. A table node renders a field in `declaredFields` as `!name=`. A `Class` atom renders as
 its name and arguments only, because a reader of a class's members records `LuaExportKey.Class`.
@@ -898,9 +900,13 @@ the states its door misses publish, because each new state's cache starts empty 
 leaves every answer unchanged; the key is still reported on every call. Every reference held by a cached type, `context`
 and `sourceElement` included, therefore lives no longer than the state, which the next source change replaces, as
 today's `typeCache` entry lives until the next `PsiModificationTracker` tick (`LuaTypeReference.kt`, Lifetime). The converter
-reads only through `reader.evalAt`, `reader.names` and `reader.fileOf`, on a node's fields, bases, index value,
-parameters and returns, which are the reads §3.5's digest rendering makes, so a stored watch's reads cover its
-conversion. A conversion calls no door and no `LuaLinkService` query: a class is a lazy `LuaTypeReference`,
+reads only through `reader.evalAt`, `reader.evalIn`, `reader.names`, `reader.fileOf` and `reader.classParts`, on a
+node's fields, bases, index value, parameters, generic bounds and returns, and on a class's parts, which are the reads
+§3.5's digest rendering and the class shape make, so a stored watch's reads cover its conversion. A part's base
+arguments are read from its table's base terms, whose STRUCT_TABLE entry the shape records. The class rendering
+holds base names, not arguments, so an edit that changes only a base's arguments moves the class digest only through
+an inherited member's value; when none depends on them, a reader keeps the earlier arguments until another change
+bumps it (BUG-151). A conversion calls no door and no `LuaLinkService` query: a class is a lazy `LuaTypeReference`,
 resolved later through `resolveType` and so through `classType`.
 
 **Cycle cut.** This paragraph is the rule's one home. `LuaClassType`'s `visited` sets restart at each
@@ -941,38 +947,52 @@ A value's atoms convert one by one, in atom order, into a set of distinct types:
   - `names(t) = [n]` → `LuaClassType(n, superTypes = [LuaTypeReference(n, context)], localMembers = m)`. The
     reference brings the class's members and bases from every part; `m` holds `t`'s own fields, which win.
   - several names → a `LuaUnionType` of one such `LuaClassType` per name, in name order, sharing `m`.
-  - no name, no fields, no bases, an index value `i` → `LuaArrayType(toLuaType(evalAt(t, i)))`.
+  - no name, no fields, no bases, an index value `i` → `LuaArrayType(slotType(t, i))`.
   - otherwise → `LuaTableLiteralType(m)`; after its own fields, each base value's converted
     `LuaTableLiteralType` or `LuaClassType` members are added where `m` has no such name (a `LuaTypeReference` base
     is not expanded, since that would call a door).
 
-  `m` holds, for each field `f` in name order, `LuaTypeMember(f, toLuaType(evalAt(t, term)), sourceElement =
-  sourceOf(value))`.
+  `m` holds, for each field `f` in name order, `LuaTypeMember(f, slotType(t, term), sourceElement)`, where
+  `sourceElement` is the name of `sourceOf(value)`'s declaration inside its `LuaFuncName` (its `LuaFuncNameMethod`,
+  else its last `LuaFuncNameProperty`), as the recursive engine's value route anchors a method, else `fieldTag(t, f)`
+  (BUG-150). `slotType(t, term)` is `termType(t, term)` for a `Generic` or `Capture` term, so `T[]` and `{ k: T }`
+  keep `T` while it is unbound, and `toLuaType(evalAt(t, term))` otherwise (BUG-151).
 - A FUNCTION node with summary function `fn` → `LuaFunctionType(params, returnType, typeParameters,
   declaredSignature = fn.declaredSignature, implicitSelf = fn.implicitSelf, countsArguments)`: each
-  `LuaSymParam(p, type, optional)` is `LuaParameter(p, type?.let { termType(node, it) } ?: UNKNOWN, isOptional =
+  `LuaSymParam(p, type, optional)` is `LuaParameter(p, type?.let { termType(site, it) } ?: UNKNOWN, isOptional =
   optional, isVararg = p == "...")`; `returnType` is
   `termType` of the first of `fn.declaredReturns ?: fn.inferredReturns`; with none, `LuaPrimitiveType.VOID` when
   `fn.declaredReturns` is non-null (a `fun()` that declares no return, as `TypeParser` reads it) and
   `LuaPrimitiveType.UNKNOWN` when it is null (no `---@return` and nothing inferred, as the recursive engine reads a
   method with no `---@return` and an empty body's return slot; BUG-155);
-  `typeParameters` is `fn.generics.map { LuaGenericType(it) }`. `countsArguments` is `fn.paramTagged`
+  `typeParameters` is `fn.generics` as `LuaGenericType(g, bound)`, `bound` the converted `fn.bounds[i]`, evaluated
+  with `toLuaType`, so a bound naming a generic cannot recurse (BUG-151). `countsArguments` is `fn.paramTagged`
   and the node's file in project content and not in a library (`ProjectFileIndex`), the recursive
   engine's rule for BUG-38 (`LuaTypesVisitor.countsArguments`).
-- `termType(node, term)`: a `Generic` or `Capture` term whose `evalAt` is exactly `{Unknown("generic")}` (unbound)
-  is `LuaGenericType(term.name, capture = term is Capture)`; a `LuaSymType.Union` is the `LuaUnionType` of its
-  members' `termType`s; any other term is `toLuaType(evalAt(node, term))`.
+- `termType(site, term)`, `site` a file and an env (a node's, or a class part's file with the empty env): a
+  `Generic` or `Capture` term whose evaluation is exactly `{Unknown("generic")}` (unbound)
+  is `LuaGenericType(term.name, capture = term is Capture)`, a `Generic` of a function scope with that function's
+  converted bound (BUG-151); a `LuaSymType.Union` is the `LuaUnionType` of its
+  members' `termType`s; any other term is `toLuaType` of its evaluation.
 - `sourceOf(value)` (risks-and-gaps Gap 2.2): for the first FUNCTION node atom of `value`, the element at offset
   `fileOf(ref).summary.locations.functions[ref.local]` of its file (`PsiManager.findFile` then `findElementAt`),
   its `LuaFuncDecl` ancestor-or-self when that starts at the offset, else null; null when `value` has no
   function node or `locateSources` is false (a test switch).
+- `fieldTag(t, f)` (BUG-150): when `f` is in table `t`'s `declaredFields` and `locations.fields` holds its tag's
+  offset, the `LuaCatsFieldTag` starting there, found as `sourceOf` finds a declaration; else null.
 
 `toClassType(linked)`: when `linked.shape.alias` is non-null, `LuaAliasType(name, toLuaType(alias))`. Otherwise
-`LuaClassType(name, superTypes = shape.bases.map { LuaTypeReference(it, context) }, localMembers, typeParameters =
-shape.generics.names.map { LuaGenericType(it) }, methodTemplates)`. `localMembers` holds, for each `(f, value)` of
-`linked.members` in name order, `LuaTypeMember(f, type, sourceElement = sourceOf(value))`, where `type` is
+`LuaClassType(name, superTypes, localMembers, typeParameters = shape.generics.names.map { LuaGenericType(it) },
+methodTemplates)`, over `parts = classParts(n)`. `superTypes` is `shape.bases` in order, each a
+`LuaTypeReference(b, context)`, or, when a part's base term is `ClassRef(b, args)` with arguments, the first such
+part's `LuaParameterizedType(LuaTypeReference(b, context), args.map { termType((part's file, empty env), it) })`, so
+`---@class S<X> : Base<X, string>` keeps `X` symbolic for `S<number>` to bind (BUG-151). `localMembers` holds, for
+each `(f, value)` of `linked.members` in name order, `LuaTypeMember(f, type, sourceElement)`, where `type` is
 `LuaGenericType(g)` when `shape.generics.fields[f] = g`, so a generic class instantiates
-(`LuaGenericSubstitution.instantiate`), and `toLuaType(value)` otherwise. `methodTemplates` holds each `localMembers`
+(`LuaGenericSubstitution.instantiate`), and `toLuaType(value)` otherwise; and `sourceElement` is `sourceOf(value)`,
+the declaration, else `fieldTag` of the first part declaring `f` (BUG-150). A member no part holds (an inherited
+one) whose `type` is `UNKNOWN` is left out when some `superTypes` entry is parameterized: the flattened answer
+evaluated it with the class's generics unbound, and the parameterized base answers it with them bound (BUG-151). `methodTemplates` holds each `localMembers`
 entry whose type is a `LuaFunctionType` with `declaredSignature` and non-empty `typeParameters`. What this
 conversion does not carry is risks-and-gaps Gap 2.11.
 

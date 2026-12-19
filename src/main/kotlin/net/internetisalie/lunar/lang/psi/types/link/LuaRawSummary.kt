@@ -12,6 +12,9 @@ internal class LuaRawTable(
     var methodPart = false
     val declared = mutableSetOf<String>()
 
+    /** The start offset of the `@field` tag that declared each field, where a tag did (BUG-150). */
+    val declaredAt = HashMap<String, Int>()
+
     fun field(name: String): MutableList<LuaSymType> = fields.getOrPut(name) { mutableListOf() }
 }
 
@@ -25,6 +28,7 @@ internal class LuaRawFunction(
     var declaredSignature = false
     var implicitSelf = false
     var paramTagged = false
+    var bounds: List<LuaSymType?> = emptyList()
 
     fun slot(i: Int): MutableList<LuaSymType> {
         while (inferred.size <= i) inferred += mutableListOf<LuaSymType>()

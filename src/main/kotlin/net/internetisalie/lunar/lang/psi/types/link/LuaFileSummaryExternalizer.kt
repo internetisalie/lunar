@@ -37,6 +37,9 @@ object LuaFileSummaryExternalizer : DataExternalizer<LuaSummaryEntry> {
                     value.summary.locations.functions
                         .toList(),
                 )
+                DataInputOutputUtil.writeINT(out, value.summary.locations.fields.size)
+                value.summary.locations.fields
+                    .forEach { writeInts(out, it.toList()) }
             }
         }
     }
@@ -45,7 +48,10 @@ object LuaFileSummaryExternalizer : DataExternalizer<LuaSummaryEntry> {
         if (input.readByte().toInt() == TAG_OWNER) return LuaSummaryEntry.Owner
         val reader = SummaryReader(input)
         val summary = reader.readDigested()
-        val locations = LuaSummaryLocations(readInts(input).toIntArray(), readInts(input).toIntArray())
+        val tables = readInts(input).toIntArray()
+        val functions = readInts(input).toIntArray()
+        val fields = List(DataInputOutputUtil.readINT(input)) { readInts(input).toIntArray() }
+        val locations = LuaSummaryLocations(tables, functions, fields)
         return LuaSummaryEntry.Summary(summary.withLocations(locations))
     }
 

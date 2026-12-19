@@ -78,6 +78,7 @@ internal class LuaSummaryAnnotations(
     ) {
         LuaCatsDeclarations.fieldMembers(cats).forEach { member ->
             table.declared += member.name
+            member.tag?.let { table.declaredAt[member.name] = it.textRange.startOffset }
             val writes = table.field(member.name)
             writes.clear()
             val type = member.tag?.let { readArg(it.argType, scope) } ?: LuaSymType.Unknown("opaque")

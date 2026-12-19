@@ -369,11 +369,23 @@ internal class LuaSummarizerStatements(
         function.generics = cats.flatMap { LuaCatsDeclarations.genericParameters(it).map { generic -> generic.name } }
         val frame =
             Frame(site, cats, function, scope.functionBody(id, function.generics.associateWith { functionScope(id) }))
+        function.bounds = genericBounds(frame)
         bindParams(frame)
         bindSelf(frame)
         declareReturns(frame)
         site.body?.let { block(it, frame.scope) }
         return LuaSymType.FunctionRef(id)
+    }
+
+    /** BUG-151: each `@generic` name's `: Bound`, last tag wins as in `genericParameters`; null when it has none. */
+    private fun genericBounds(frame: Frame): List<LuaSymType?> {
+        val typeScope = state.annotations.scopeOf(frame.scope.allGenerics(), frame.site.selfClass)
+        val bounds =
+            frame.cats
+                .flatMap { it.genericTagList }
+                .flatMap { it.genericTypeParams?.genericTypeParamList.orEmpty() }
+                .associate { it.argName.text to it.argType }
+        return frame.function.generics.map { name -> bounds[name]?.let { state.annotations.readArg(it, typeScope) } }
     }
 
     private fun bindParams(frame: Frame) {

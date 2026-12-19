@@ -2000,10 +2000,7 @@ replaced until Phase 6. DR-20 is the one home for the triage this plan rests on;
 | BUG-138 (a LuaCATS block after a `--` line) | Phase 3 | the same; DR-20 sample S02 |
 | BUG-146 (a `@class` host local checked as the union) | Phase 3 | a false `ERROR` in druid's `component.create` modules (DR-20 S03); the cause is in the shared checker (the bug's trace) |
 | BUG-147 (a settled snapshot stale after a callee edit) | Phase 3 | a finding that does not follow an edit (DR-20's suite table) |
-| BUG-148 (a bare library `@class` has no members) | Phase 3 | completion and member findings on `package.` and on stub classes |
 | BUG-149 (a suffixed colon call unresolved) | Phase 3 | navigation and arity on `a.b:m()` |
-| BUG-150 (linked member source elements) | Phase 3 | documentation and navigation of `@field` and method members |
-| BUG-151 (generic detail dropped by conversion) | Phase 3 | Gap 2.11's generic findings |
 | BUG-153, BUG-154, BUG-156 (DR-20's suite table) | cancelled | not linked-engine defects. BUG-153 and BUG-154 are the recursive engine leaving compound `@field` types untyped, an accepted change whose expectations Phase 4 updates. BUG-156's remainder is hypotheses-only. |
 | BUG-155 (DR-20's suite table) | done | the converter's return for a function that declares and infers none |
 

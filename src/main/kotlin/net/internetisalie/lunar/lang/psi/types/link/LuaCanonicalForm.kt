@@ -25,6 +25,7 @@ internal object LuaCanonicalForm {
         private val varIds = IntArray(raw.vars.size) { -1 }
         private val tables = ArrayList<LuaSymTable?>()
         private val tableOffsets = ArrayList<Int>()
+        private val fieldOffsets = ArrayList<IntArray>()
         private val functions = ArrayList<LuaSymFunction?>()
         private val functionOffsets = ArrayList<Int>()
         private val vars = ArrayList<List<LuaSymType>?>()
@@ -48,7 +49,7 @@ internal object LuaCanonicalForm {
                 tables.map { requireNotNull(it) },
                 functions.map { requireNotNull(it) },
                 terms,
-                LuaSummaryLocations(tableOffsets.toIntArray(), functionOffsets.toIntArray()),
+                LuaSummaryLocations(tableOffsets.toIntArray(), functionOffsets.toIntArray(), fieldOffsets),
             )
         }
 
@@ -134,8 +135,15 @@ internal object LuaCanonicalForm {
             tables += null
             val source = raw.tables[rawIndex]
             tableOffsets += source.offset
+            fieldOffsets += fieldOffsetsOf(source)
             tables[id] = tableOf(id, source)
             return id
+        }
+
+        /** Each declared field's tag offset plus one, in sorted name order; 0 where no tag declared it. */
+        private fun fieldOffsetsOf(source: LuaRawTable): IntArray {
+            val names = source.declared.sorted()
+            return IntArray(names.size) { (source.declaredAt[names[it]] ?: -1) + 1 }
         }
 
         private fun tableOf(
@@ -185,6 +193,7 @@ internal object LuaCanonicalForm {
                 source.declaredSignature,
                 source.implicitSelf,
                 source.paramTagged,
+                source.bounds.map { it?.let(::term) },
             )
         }
 

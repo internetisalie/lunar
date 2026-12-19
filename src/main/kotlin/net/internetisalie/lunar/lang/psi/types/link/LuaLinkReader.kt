@@ -140,6 +140,15 @@ class LuaLinkReader internal constructor(
         term: LuaSymType,
     ): LuaLinkValue = eval.eval(file, term, LuaGenericEnv.EMPTY)
 
+    /** The class's parts (design §3.7, Class shape), for converting its members' sources and its bases' arguments. */
+    internal fun classParts(name: String): List<Pair<LuaLinkFile, LuaSymTable>> = eval.members.classParts(name)
+
+    /** [term] of [site]'s file evaluated under [site]'s env, read out. */
+    internal fun evalIn(
+        site: LuaLinkSite,
+        term: LuaSymType,
+    ): LuaLinkValue = readOut(eval.eval(site.file, term, site.env))
+
     /** A node's file, and its terms evaluated under the node's env, for rendering. */
     internal fun fileOf(ref: LuaNodeRef): LuaLinkFile? = eval.fileOf(ref)
 
