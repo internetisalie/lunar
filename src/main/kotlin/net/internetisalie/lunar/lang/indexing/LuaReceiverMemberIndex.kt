@@ -206,8 +206,10 @@ class LuaReceiverMemberIndex : FileBasedIndexExtension<String, List<LuaReceiverM
      *
      * 5 → 6 (TYPE-14-08): a `---@class Box<T>`'s `@field` members are keyed under the head `Box`,
      * where they were keyed under the raw `Box<T>` no lookup asks for.
+     *
+     * 6 → 7 (BUG-137, BUG-138): `@field package _f` is keyed `_f`, and a `---` block after a `--` line is read.
      */
-    override fun getVersion(): Int = 6
+    override fun getVersion(): Int = 7
 
     override fun dependsOnFileContent(): Boolean = true
 

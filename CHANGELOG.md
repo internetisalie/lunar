@@ -2,6 +2,12 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **`---@field package` fields, and LuaCATS blocks after a plain comment, are read** (BUG-137, BUG-138).
+  `---@field package _f number` declared a field named `package` of type `_f`; `package` is now a scope
+  keyword like `private`, `protected` and `public`, and as in LuaLS a scope word followed by a single name
+  (`---@field package string`) is still the field's name. A `---` block that directly followed a plain `--`
+  line was treated as a plain comment, so its classes, fields, parameters and returns were ignored; it is now
+  read as LuaCATS.
 - **Debugger frames and the current line resolve for relative paths** (DEBUG-05, BUG-463). A
   debuggee that reports its files relative to the debug base directory, such as a golua host or a
   script started by a relative name, showed every frame as `<internal C>`, and a step or pause

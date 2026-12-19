@@ -4,7 +4,7 @@
         WHITESPACE     =   'regexp:[ \t\v\a]+'
         NL             =   'regexp:\r?\n'
         NUMBER         =   'regexp:[0-9]+(\.[0-9]*)?|(\.[0-9]+)'
-        KEYWORD        =   "regexp:\(exact\)|fun|disable-next-line|disable-line|disable|enable|\(key\)|private|protected|public"
+        KEYWORD        =   "regexp:\(exact\)|fun|disable-next-line|disable-line|disable|enable|\(key\)|private|protected|public|package"
         TEXT           =   'zzz'
         NAME           =   'regexp:[A-Za-z0-9_][A-Za-z0-9_.*\-]*'
         CODE           =   'regexp:`[A-Za-z0-9_][A-Za-z0-9_.*\-]*`'
@@ -108,7 +108,8 @@ private enumName ::= NAME
 fieldTag ::= '@field' fieldDescriptor <<ArgType type>> description?
 fieldDescriptor ::= (<<ArgKeyword fieldScope>>? <<ArgName fieldNameDescriptor>>)
     | (<<ArgKeyword fieldScope>>? <<ArgType (fieldKeyDescriptor '?'?)>>)
-fieldScope ::= 'private' | 'protected' | 'public'
+// The lexer decides whether a scope word is a keyword or the field's name; the text alone would take both.
+fieldScope ::= &KEYWORD ('private' | 'protected' | 'public' | 'package')
 fieldNameDescriptor ::= NAME '?'?
 fieldKeyDescriptor ::= '[' type ']'
 

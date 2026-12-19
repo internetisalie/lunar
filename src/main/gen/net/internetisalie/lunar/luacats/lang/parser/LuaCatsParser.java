@@ -773,15 +773,35 @@ public class LuaCatsParser implements PsiParser, LightPsiParser {
   }
 
   /* ********************************************************** */
-  // 'private' | 'protected' | 'public'
+  // &KEYWORD ('private' | 'protected' | 'public' | 'package')
   public static boolean fieldScope(PsiBuilder builder_, int level_) {
     if (!recursion_guard_(builder_, level_, "fieldScope")) return false;
     boolean result_;
     Marker marker_ = enter_section_(builder_, level_, _NONE_, FIELD_SCOPE, "<field scope>");
+    result_ = fieldScope_0(builder_, level_ + 1);
+    result_ = result_ && fieldScope_1(builder_, level_ + 1);
+    exit_section_(builder_, level_, marker_, result_, false, null);
+    return result_;
+  }
+
+  // &KEYWORD
+  private static boolean fieldScope_0(PsiBuilder builder_, int level_) {
+    if (!recursion_guard_(builder_, level_, "fieldScope_0")) return false;
+    boolean result_;
+    Marker marker_ = enter_section_(builder_, level_, _AND_);
+    result_ = consumeToken(builder_, KEYWORD);
+    exit_section_(builder_, level_, marker_, result_, false, null);
+    return result_;
+  }
+
+  // 'private' | 'protected' | 'public' | 'package'
+  private static boolean fieldScope_1(PsiBuilder builder_, int level_) {
+    if (!recursion_guard_(builder_, level_, "fieldScope_1")) return false;
+    boolean result_;
     result_ = consumeToken(builder_, "private");
     if (!result_) result_ = consumeToken(builder_, "protected");
     if (!result_) result_ = consumeToken(builder_, "public");
-    exit_section_(builder_, level_, marker_, result_, false, null);
+    if (!result_) result_ = consumeToken(builder_, "package");
     return result_;
   }
 

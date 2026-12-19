@@ -15,6 +15,7 @@ class TestLuaCatsLexer {
         private const val TAG_DIAGNOSTIC: Int = _LuaCatsLexer.TAG_DIAGNOSTIC
         private const val TAG_ENUM: Int = _LuaCatsLexer.TAG_ENUM
         private const val TAG_FIELD: Int = _LuaCatsLexer.TAG_FIELD
+        private const val TAG_FIELD_SCOPE: Int = _LuaCatsLexer.TAG_FIELD_SCOPE
         private const val TAG_MODULE: Int = _LuaCatsLexer.TAG_MODULE
         private const val TAG_OPERATOR: Int = _LuaCatsLexer.TAG_OPERATOR
         private const val TAG_PARAM: Int = _LuaCatsLexer.TAG_PARAM
@@ -258,14 +259,33 @@ class TestLuaCatsLexer {
             Token(" ", LuaCatsTokenTypes.LCATS_WHITESPACE),
         )
 
+        // A scope keyword is read only where `@field` leaves the lexer, before the field's name.
         testLexer(
             "private height number",
-            TAG_FIELD,
+            TAG_FIELD_SCOPE,
             Token("private", LuaCatsTokenTypes.LCATS_KEYWORD),
             Token(" ", LuaCatsTokenTypes.LCATS_WHITESPACE),
             Token("height", LuaCatsTokenTypes.LCATS_NAME),
             Token(" ", LuaCatsTokenTypes.LCATS_WHITESPACE),
             Token("number", LuaCatsTokenTypes.LCATS_NAME),
+        )
+
+        // BUG-137: `package` is a scope keyword too, unless one lone name follows it (then it is the name).
+        testLexer(
+            "package _f number",
+            TAG_FIELD_SCOPE,
+            Token("package", LuaCatsTokenTypes.LCATS_KEYWORD),
+            Token(" ", LuaCatsTokenTypes.LCATS_WHITESPACE),
+            Token("_f", LuaCatsTokenTypes.LCATS_NAME),
+            Token(" ", LuaCatsTokenTypes.LCATS_WHITESPACE),
+            Token("number", LuaCatsTokenTypes.LCATS_NAME),
+        )
+        testLexer(
+            "package string",
+            TAG_FIELD_SCOPE,
+            Token("package", LuaCatsTokenTypes.LCATS_NAME),
+            Token(" ", LuaCatsTokenTypes.LCATS_WHITESPACE),
+            Token("string", LuaCatsTokenTypes.LCATS_NAME),
         )
 
         testLexer(

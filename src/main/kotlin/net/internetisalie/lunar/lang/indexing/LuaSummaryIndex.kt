@@ -34,7 +34,8 @@ class LuaSummaryIndex : FileBasedIndexExtension<String, LuaSummaryEntry>() {
 
     override fun getIndexer(): DataIndexer<String, LuaSummaryEntry, FileContent> = indexer
 
-    override fun getVersion(): Int = 6
+    // 6 -> 7 (BUG-137/BUG-138): `@field package` is a scope, and a `---` block after a `--` line is read.
+    override fun getVersion(): Int = 7
 
     override fun dependsOnFileContent(): Boolean = true
 

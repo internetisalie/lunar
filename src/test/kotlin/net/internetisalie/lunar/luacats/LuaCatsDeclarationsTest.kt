@@ -79,6 +79,38 @@ class LuaCatsDeclarationsTest : BasePlatformTestCase() {
         assertEquals(listOf("string", "number"), fields.map { it.typeName })
     }
 
+    /** BUG-137: `package` is a scope keyword like the other three, not the field's name. */
+    @Test
+    fun testPackageScopeKeywordDoesNotLeakIntoTheName() {
+        val fields = fieldsOf("---@class C\n---@field package _f number\n---@field g number\nlocal C = {}\n")
+        assertEquals(listOf("_f", "g"), fields.map { it.name })
+        assertEquals(listOf("number", "number"), fields.map { it.typeName })
+    }
+
+    /** BUG-137, LuaLS's rule: a scope word followed by one name and nothing else is the field's name. */
+    @Test
+    fun testScopeWordFollowedByALoneTypeIsTheFieldName() {
+        val fields = fieldsOf("---@class C\n---@field package string\n---@field private number\nlocal C = {}\n")
+        assertEquals(listOf("package", "private"), fields.map { it.name })
+        assertEquals(listOf("string", "number"), fields.map { it.typeName })
+    }
+
+    /** BUG-137: a scope word is read as one only before the name, so `package` still names a type. */
+    @Test
+    fun testScopeWordInTypePositionIsAType() {
+        val fields = fieldsOf("---@class C\n---@field public loaded package the loader table\nlocal C = {}\n")
+        assertEquals(listOf("loaded"), fields.map { it.name })
+        assertEquals(listOf("package"), fields.map { it.typeName })
+    }
+
+    /** BUG-137: the bundled rockspec stubs name their `package` field after an explicit scope. */
+    @Test
+    fun testScopedFieldNamedPackageKeepsItsName() {
+        val fields = fieldsOf("---@class C\n---@field public package string Package name (required).\nlocal C = {}\n")
+        assertEquals(listOf("package"), fields.map { it.name })
+        assertEquals(listOf("string"), fields.map { it.typeName })
+    }
+
     /** Quick-doc renders what was written; the engine renders what it resolved. */
     @Test
     fun testDisplayNameKeepsTheMarkerThatTheMemberNameDrops() {

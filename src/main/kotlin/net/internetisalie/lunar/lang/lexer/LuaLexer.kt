@@ -194,7 +194,7 @@ class MultiLineMergingLexerAdapter(
                 if (delegate.tokenType == TokenType.WHITE_SPACE && delegate.tokenText == "\n") {
                     val lexerPosition = delegate.currentPosition
                     delegate.advance()
-                    if (delegate.tokenType != elementType) {
+                    if (delegate.tokenType != elementType || startsCatsLine(delegate)) {
                         delegate.restore(lexerPosition)
                         break
                     }
@@ -204,4 +204,8 @@ class MultiLineMergingLexerAdapter(
             return@MergeFunction elementType
         }
     }
+
+    /** A `---` line opens a LuaCATS block, so a run of plain `--` lines must not swallow it (BUG-138). */
+    private fun startsCatsLine(delegate: Lexer): Boolean =
+        delegate.bufferSequence.startsWith("---", delegate.tokenStart)
 }

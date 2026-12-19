@@ -96,9 +96,7 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | TARGET-13 | LuaJIT 2.1 syntax extensions backported from LuaJIT 3.0 (`?.`, `??`, `?:`, compound assignment, `continue`, `const`, bit and customary operators, …) — accept on the LuaJIT target only | todo | M | TARGET-12 *(done)* | withdraws MAINT-55's `luals-syntax` deviation | ✓ |
 | TARGET-14 | Read LuaLS/EmmyLua project configuration (`.luarc.json`, `.luarc.jsonc`, `.emmyrc.json`): `runtime.path`, `workspace.library`, `runtime.version` | todo | M | — | was BUG-124; found on go-screeps, 2026-11-28 | ✓ |
 | TARGET-15 | Installable platforms: definition libraries carry runtime settings (LuaLS addon `config.json` `settings` + scoped search roots + preloaded modules); built-in platforms become bundled libraries | todo | L | TARGET-08 *(done)*, TARGET-09 | plan with TARGET-14; found on loom-desktop, 2026-12-05 | ✓ |
-| BUG-137 | `@field package _f number` declares a field named `package` of type `_f` | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-139 | Every LuaCATS comment opens folded, hiding a definition file's declarations | todo | S | — | — | ✓ |
-| BUG-138 | A LuaCATS block directly after a plain `--` line is not read | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-141 | A cyclic class hierarchy across two files overflows the stack in member lookup and assignability | todo | S | — | found by a TYPE-25-05 planning probe; editor surface unconfirmed | ✓ |
 | BUG-145 | A table whose metatable defines __call is not callable to the type engine | todo | M | — | both engines; linked converter limit in TYPE-25 Gap 2.11 | ✓ |
 | BUG-146 | A @class host local whose initializer is a base-class value is checked as the union of both | todo | S | — | TYPE-25-06 (DR-11) | ✓ |

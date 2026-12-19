@@ -144,6 +144,25 @@ class LuaSummarizerTest : BasePlatformTestCase() {
         assertEquals(listOf(tableB), summary.classParts.getValue("B"))
     }
 
+    /** BUG-137: `package` is a scope keyword, so the class part holds `_f`, not a field named `package`. */
+    fun testFieldPackageScopeNamesTheFieldAfterIt() {
+        val summary =
+            summarize("---@class Inst\n---@field package _f number\n---@field g number\nlocal M = {}\nreturn M\n")
+
+        assertEquals(setOf("_f", "g"), summary.parts("Inst").flatMap { it.fields.keys }.toSet())
+    }
+
+    /** BUG-138: a `---` block right after a plain `--` line is still a LuaCATS comment. */
+    fun testCatsBlockAfterAPlainCommentIsAClassPart() {
+        val summary =
+            summarize(
+                "-- a plain comment\n--- @class CTrig\n--- @field id integer\n\n--- @type CTrig\n" +
+                    "local trigger = { id = -1 }\nfunction trigger.go() end\nreturn trigger\n",
+            )
+
+        assertTrue(summary.parts("CTrig").any { it.fields.containsKey("id") })
+    }
+
     fun testMethodCallForm() {
         val summary = summarize("local o = require(\"o\"); return o:a(1):b()\n")
 

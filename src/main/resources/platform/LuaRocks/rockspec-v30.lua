@@ -82,7 +82,7 @@ local RockSpecDeploy = {}
 --- Root class representing a complete LuaRocks rockspec.
 ---@class RockSpec
 ---@field rockspec_format?       string                              RockSpec format version (e.g. `"1.0"`, `"3.0"`). Defaults to `"1.0"`.
----@field package                string                              Package name (case-insensitive).
+---@field public package         string                              Package name (case-insensitive).
 ---@field version                string                              Package version plus rockspec revision, e.g. `"1.2.3-1"`.
 ---@field description?           RockSpecDescription                 Package metadata (summary, license, homepage, …).
 ---@field supported_platforms?   string[]                            Platforms this rock supports (e.g. `"linux"`, `"!windows"`).

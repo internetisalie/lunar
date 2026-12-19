@@ -76,9 +76,13 @@ DIAGNOSTIC={ALPHA_LOWER}+(-({ALPHA_LOWER}|{DIGIT})+)*
 STRINGS={APOS}{NAME}{APOS}
 STRINGD={QUOTE}[^\"\r\n]*{QUOTE}
 STRINGV=("5.1"|"5.2"|"5.3"|"5.4"|"JIT")
+FIELD_SCOPE=("private"|"protected"|"public"|"package")
+// LuaLS reads a scope word as the field's name when one lone name follows it (`@field package string`).
+NAME_STOP=[^ \t\f\r\n[:letter:][:digit:]_.*\-]
+FIELD_AFTER_SCOPE={WHITESPACE}+({NAME}({WHITESPACE}+{NOT_WHITESPACE}|{NAME_STOP})|{NAME_STOP})
 
 %state COMMENT_START, COMMENT_DATA
-%state TAG_CAST, TAG_CLASS, TAG_DIAGNOSTIC, TAG_ENUM, TAG_FIELD, TAG_META, TAG_MODULE, TAG_OPERATOR
+%state TAG_CAST, TAG_CLASS, TAG_DIAGNOSTIC, TAG_ENUM, TAG_FIELD, TAG_FIELD_SCOPE, TAG_META, TAG_MODULE, TAG_OPERATOR
 %state TAG_PARAM, TAG_RETURN, TAG_SEE, TAG_SOURCE, TAG_TYPE, TAG_VERSION
 %state OPTION
 
@@ -100,7 +104,7 @@ STRINGV=("5.1"|"5.2"|"5.3"|"5.4"|"JIT")
     "@deprecated"           { yybegin(COMMENT_DATA); return LCATS_TAG; }
     "@diagnostic"           { yybegin(TAG_DIAGNOSTIC); return LCATS_TAG; }
     "@enum"                 { yybegin(TAG_ENUM); return LCATS_TAG; }
-    "@field"                { yybegin(TAG_FIELD); return LCATS_TAG; }
+    "@field"                { yybegin(TAG_FIELD_SCOPE); return LCATS_TAG; }
     "@generic"              { yybegin(TAG_TYPE); return LCATS_TAG; }
     "@meta"                 { yybegin(TAG_META); return LCATS_TAG; }
     "@module"               { yybegin(TAG_MODULE); return LCATS_TAG; }
@@ -129,10 +133,10 @@ STRINGV=("5.1"|"5.2"|"5.3"|"5.4"|"JIT")
     {PLUS}|{MINUS}          { return LCATS_SYMBOL; }
 }
 
-<TAG_FIELD> {
-    "private"               { return LCATS_KEYWORD; }
-    "protected"             { return LCATS_KEYWORD; }
-    "public"                { return LCATS_KEYWORD; }
+// A scope keyword stands only before the field's name; anywhere else the word is a name (BUG-137).
+<TAG_FIELD_SCOPE> {
+    {FIELD_SCOPE} / {FIELD_AFTER_SCOPE}  { yybegin(TAG_FIELD); return LCATS_KEYWORD; }
+    [^]                     { yypushback(1); yybegin(TAG_FIELD); }
 }
 
 <TAG_RETURN> {

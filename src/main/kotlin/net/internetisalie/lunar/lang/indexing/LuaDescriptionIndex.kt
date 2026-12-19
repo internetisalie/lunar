@@ -46,7 +46,8 @@ class LuaDescriptionIndex : FileBasedIndexExtension<String, String>() {
     // 4 -> 5 (BUG-503): values are written with `IOUtil.writeUTF`, whose encoding differs from
     // `DataOutput.writeUTF`, so a persisted index would fail to read (`EOFException`).
     // 5 -> 6 (BUG-9): `owner.catsComment` no longer reaches across a blank line, so values change.
-    override fun getVersion(): Int = 6
+    // 6 -> 7 (BUG-138): a `---` block after a `--` line is a LuaCATS comment, so values change.
+    override fun getVersion(): Int = 7
 
     override fun dependsOnFileContent(): Boolean = true
 

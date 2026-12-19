@@ -105,7 +105,7 @@ local RockspecTest = {}
 --- Root class representing a complete LuaRocks rockspec.
 ---@class Rockspec
 ---@field rockspec_format?      string                            Rockspec format version (e.g. `"1.0"`, `"3.1"`).
----@field package               string                            Package name (case-insensitive, required).
+---@field public package        string                            Package name (case-insensitive, required).
 ---@field version               string                            Package version plus rockspec revision (e.g. `"1.2.3-1"`, required).
 ---@field description?          RockspecDescription               Package metadata (summary, license, homepage, …).
 ---@field supported_platforms?  table<string, string>             Platforms this rock supports (e.g. `"linux"`, `"!windows"`).

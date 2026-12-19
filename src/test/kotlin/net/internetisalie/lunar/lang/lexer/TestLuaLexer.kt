@@ -225,6 +225,16 @@ class TestLuaLexer {
                     Token(261, "\n", TokenType.WHITE_SPACE),
                 ),
             ),
+            TestCase(
+                "BUG-138: a cats block after plain lines is its own comment",
+                "-- plain 1\n-- plain 2\n--- @class C\n--- @field id integer\n",
+                listOf(
+                    Token(0, "-- plain 1\n-- plain 2", LuaElementTypes.SHORTCOMMENT),
+                    Token(21, "\n", TokenType.WHITE_SPACE),
+                    Token(22, "--- @class C\n--- @field id integer", LuaLazyElementTypes.LUACATS_COMMENT),
+                    Token(56, "\n", TokenType.WHITE_SPACE),
+                ),
+            ),
         )
     }
 }

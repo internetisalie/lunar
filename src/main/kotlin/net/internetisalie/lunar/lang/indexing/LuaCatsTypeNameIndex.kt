@@ -51,7 +51,8 @@ class LuaCatsTypeNameIndex : FileBasedIndexExtension<String, String>() {
     // persisted index keeps its `.lua`-only entries and the fix is invisible on any machine
     // that has indexed before it.
     // 2 -> 3 (TYPE-14-08): a parameterized class is keyed by its head (`Box`, not `Box<T>`).
-    override fun getVersion(): Int = 3
+    // 3 -> 4 (BUG-138): a `---` block after a `--` line is a LuaCATS comment, so its classes are indexed.
+    override fun getVersion(): Int = 4
 
     override fun dependsOnFileContent(): Boolean = true
 
