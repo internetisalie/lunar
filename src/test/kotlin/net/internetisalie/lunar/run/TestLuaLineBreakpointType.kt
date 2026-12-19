@@ -5,14 +5,15 @@ import com.intellij.openapi.application.runReadAction
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.EdtTestUtil
 import com.intellij.xdebugger.XDebuggerManager
+import com.intellij.xdebugger.XDebuggerUtil
 import com.intellij.xdebugger.breakpoints.XBreakpointManager
 import com.intellij.xdebugger.breakpoints.XBreakpointProperties
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint
 import com.intellij.xdebugger.breakpoints.XLineBreakpointType
 import net.internetisalie.lunar.BaseDocumentTest
 import net.internetisalie.lunar.lang.LuaFileType
-import org.junit.jupiter.api.Disabled
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -28,13 +29,69 @@ class TestLuaLineBreakpointType : BaseDocumentTest() {
     }
 
     /**
-     * The first statement of a block is refused today: the parent walk in `canPutAt` stops at the
-     * BLOCK (which starts on the same line) and BLOCK is not a `LuaStatement`. Un-ignore with BUG-485.
+     * BUG-485: the first statement of the file's block is breakable. Mutation: walking up to the
+     * outermost ancestor starting on the line (which is the BLOCK) turns this red.
      */
     @Test
-    @Disabled("BUG-485: canPutAt refuses the first statement of every block")
     fun testCanPutAtFirstStatementOfBlock() {
         assertTrue(canPutAt(configureCanPutAtFixture(), 1))
+    }
+
+    /** BUG-485: the first statement of a function body is breakable. */
+    @Test
+    fun testCanPutAtFirstStatementOfFunctionBody() {
+        val file = configureLua("local function f()\n  local a = 1\n  return a\nend\n")
+        assertTrue(canPutAt(file, 1))
+    }
+
+    /** BUG-485: the first statement of a `for`, `while` and `repeat` body is breakable. */
+    @Test
+    fun testCanPutAtFirstStatementOfLoopBodies() {
+        val file =
+            configureLua(
+                "for i = 1, 3 do\n  print(i)\nend\nwhile x do\n  print(x)\nend\nrepeat\n  print(1)\nuntil x\n",
+            )
+        assertTrue(canPutAt(file, 1), "for body")
+        assertTrue(canPutAt(file, 4), "while body")
+        assertTrue(canPutAt(file, 7), "repeat body")
+    }
+
+    /** BUG-485: the first statement of an `if`, `elseif` and `else` branch is breakable. */
+    @Test
+    fun testCanPutAtFirstStatementOfIfBranches() {
+        val file = configureLua("if x then\n  print(1)\nelseif y then\n  print(2)\nelse\n  print(3)\nend\n")
+        assertTrue(canPutAt(file, 1), "if branch")
+        assertTrue(canPutAt(file, 3), "elseif branch")
+        assertTrue(canPutAt(file, 5), "else branch")
+    }
+
+    /**
+     * A block's closing line is not a statement and stays refused: the nearest statement of `end`
+     * starts on an earlier line. Mutation: dropping the start-line check turns this red.
+     */
+    @Test
+    fun testCanPutAtRefusesBlockEndLine() {
+        val file = configureLua("local function f()\n  local a = 1\nend\n")
+        assertFalse(canPutAt(file, 2))
+    }
+
+    /**
+     * BUG-485: in an ordinary (non-Redis) project the only line breakpoint type that accepts a block's
+     * first statement is the Lua one. The platform offers every type whose `canPutAt` accepts the line
+     * and creates the breakpoint silently when exactly one does, so this list is what Ctrl+F8 picks
+     * from. Mutations: the BLOCK walk leaves only the Redis type; dropping the Redis target gate in
+     * `LuaLdbBreakpointType` adds it back next to the Lua one.
+     */
+    @Test
+    fun testPlainLuaFileFirstStatementGetsOnlyLuaType() {
+        val file = configureLua("local function f()\n  local a = 1\nend\n")
+        val accepting =
+            runReadAction {
+                XDebuggerUtil.getInstance().lineBreakpointTypes.filter {
+                    it.canPutAt(file.virtualFile, 1, myFixture.project)
+                }
+            }
+        assertEquals(listOf("lua-line"), accepting.map { it.id })
     }
 
     /**
@@ -58,11 +115,9 @@ class TestLuaLineBreakpointType : BaseDocumentTest() {
         assertFalse(canPutAt(plain, 0))
     }
 
-    private fun configureCanPutAtFixture(): PsiFile =
-        myFixture.configureByText(
-            LuaFileType,
-            "-- header\nlocal x = 1\nlocal y = 2\n\nprint(x)\n",
-        )
+    private fun configureCanPutAtFixture(): PsiFile = configureLua("-- header\nlocal x = 1\nlocal y = 2\n\nprint(x)\n")
+
+    private fun configureLua(text: String): PsiFile = myFixture.configureByText(LuaFileType, text)
 
     private fun canPutAt(
         file: PsiFile,

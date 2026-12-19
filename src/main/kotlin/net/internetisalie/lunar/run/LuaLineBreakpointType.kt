@@ -20,7 +20,11 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Ref
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.psi.*
+import com.intellij.psi.PsiComment
+import com.intellij.psi.PsiDocumentManager
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiManager
+import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.xdebugger.XDebuggerUtil
 import com.intellij.xdebugger.XSourcePosition
@@ -42,49 +46,32 @@ class LuaLineBreakpointType :
         return "Line ${sourcePosition.line + 1} in file $displayPath"
     }
 
+    /** A line is breakable when a non-comment element on it belongs to a [LuaStatement] that starts on that line. */
     override fun canPutAt(
         file: VirtualFile,
         line: Int,
         project: Project,
     ): Boolean {
         val luaFile = PsiManager.getInstance(project).findFile(file) as? LuaFile ?: return false
-        val document: Document = PsiDocumentManager.getInstance(project).getDocument(luaFile) ?: return false
+        val document = PsiDocumentManager.getInstance(project).getDocument(luaFile) ?: return false
 
-        val result = Ref.create<Boolean?>(false)
-        XDebuggerUtil.getInstance().iterateLine(project, document, line) { element: PsiElement? ->
-            var element: PsiElement? = element
-
-            // avoid comments
-            if ((element is PsiWhiteSpace) ||
-                (
-                    PsiTreeUtil.getParentOfType<PsiComment?>(
-                        element,
-                        PsiComment::class.java,
-                    ) !=
-                        null
-                )
-            ) {
-                return@iterateLine true
-            }
-
-            var parent: PsiElement? = element
-            while (element != null) {
-                val offset: Int = element.textOffset
-                if (offset >= 0) {
-                    if (document.getLineNumber(offset) != line) {
-                        break
-                    }
-                }
-                parent = element
-                element = element.getParent()
-            }
-
-            if (parent is LuaStatement) {
-                result.set(true)
-            }
+        val result = Ref.create(false)
+        XDebuggerUtil.getInstance().iterateLine(project, document, line) { element ->
+            if (!isComment(element) && startsStatementOnLine(element, document, line)) result.set(true)
             true
         }
-
         return result.get() ?: false
+    }
+
+    private fun isComment(element: PsiElement?): Boolean =
+        element is PsiWhiteSpace || PsiTreeUtil.getParentOfType(element, PsiComment::class.java) != null
+
+    private fun startsStatementOnLine(
+        element: PsiElement?,
+        document: Document,
+        line: Int,
+    ): Boolean {
+        val statement = PsiTreeUtil.getParentOfType(element, LuaStatement::class.java, false) ?: return false
+        return document.getLineNumber(statement.textOffset) == line
     }
 }

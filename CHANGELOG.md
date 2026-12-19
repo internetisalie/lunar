@@ -2,6 +2,12 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **A line breakpoint can be set on the first statement of any block** (BUG-485, BUG-161). The first
+  statement of a file, a function body, a loop body or an `if`/`else` branch refused a Lua line
+  breakpoint, and Ctrl+F8 there created a Redis Lua line breakpoint instead, which a Lua debug
+  session never stops at. These lines now take a Lua line breakpoint, and Redis Lua line breakpoints
+  are offered only in projects whose target is Redis or Valkey. The Breakpoints dialog also shows a
+  Redis breakpoint's line number correctly, where it showed the line above.
 - **Debugging works in an environment Lunar provisioned** (BUG-538). The debugger needs luasocket,
   and a provisioned environment did not have it, so Debug stopped with *module 'socket' not found*.
   Provisioning an environment with LuaRocks now installs luasocket into it, and warns if that

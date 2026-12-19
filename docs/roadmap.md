@@ -118,7 +118,6 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-158 | A debuggee that does not connect within 5 s is reported as an IDE internal error | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | BUG-159 | Debugger values ignore serpent's shared-reference fixups and `1/0` | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | BUG-160 | Each watch is evaluated twice after every pause | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
-| BUG-161 | A Redis Lua line breakpoint's display text is one line low | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | TYPE-15 | Too many arguments to an unannotated function, as a weak warning from its own inspection (today a hidden hypothesis), with an *Add parameter* fix | todo | S | BUG-74 | withdraws MAINT-55's `undeclared-arity` deviation | ✓ |
 | TYPE-16 | `@overload` signatures in the type engine: a call fitting any overload is accepted and typed by it, one fitting none is reported | todo | M | — | TYPE-18; seen on go-screeps (12 false *Too many arguments* errors on `getRangeTo(x, y)`) | ✓ |
 | TYPE-17 | Inline generic function types `fun<T>(...)` in `@field` and `@type` (LuaLS #1170, 3.17.0) | todo | S | TYPE-14 *(done)* | — | ✓ |
@@ -241,7 +240,6 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-482 | A multi-line argument list is joined onto the call line instead of continuation-indented | todo | S | — | `testArgs` revived by BUG-461; also FORMAT-01-17's description is wrong | ✓ |
 | BUG-483 | A multi-line local declaration gets no continuation indent on its names | todo | S | — | `testLocalVarDecl` revived by BUG-461 | ✓ |
 | BUG-484 | A `::label::` in a nested block is flushed to column 0 | todo | S | — | FORMAT-01-22; `testLabel` pins it | ✓ |
-| BUG-485 | A line breakpoint cannot be placed on the first statement of any block | todo | S | — | `canPutAt` parent walk ends on the BLOCK; found writing real canPutAt tests (BUG-461) | ✓ |
 | BUG-463 | Step/watchpoint pauses have never had a source position — every non-breakpoint pause renders `<internal C>` | todo | S | — | shipped defect, no requirement row; DEBUG-05 Phase 1 fixes it incidentally — do not fix twice | — |
 | BUG-464 | Ragged requirement tables render the wrong status — 36 rows, 11 files | todo | C | — | REFACT-01's own table rendered **Full** beside "grep is empty"; the durable half is a `lint_docs.py` table-shape check | ✓ |
 | BUG-458 | Safe Delete of a label leaves `::::`, unparseable on every Lua version | todo | C | — | — | ✓ |

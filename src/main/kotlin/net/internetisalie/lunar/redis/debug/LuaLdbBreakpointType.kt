@@ -17,7 +17,9 @@ import com.intellij.xdebugger.breakpoints.XLineBreakpoint
 import com.intellij.xdebugger.breakpoints.XLineBreakpointTypeBase
 import net.internetisalie.lunar.lang.psi.LuaFile
 import net.internetisalie.lunar.lang.psi.LuaStatement
+import net.internetisalie.lunar.platform.LuaPlatform
 import net.internetisalie.lunar.run.LuaDebuggerEditorsProvider
+import net.internetisalie.lunar.settings.LuaProjectSettings
 
 /**
  * The Redis-LDB line breakpoint type (design §2.5, §3.9).
@@ -26,6 +28,11 @@ import net.internetisalie.lunar.run.LuaDebuggerEditorsProvider
  * the MobDebug `"lua-line"` type. [canPutAt] mirrors `run/LuaLineBreakpointType` — a position is
  * breakable iff its enclosing element on that line is a [LuaStatement] — but guards the iteration
  * result with an Elvis default instead of the MobDebug `result.get()!!` (contract §1; design §3.9).
+ *
+ * The type applies only where a Redis script can be debugged: a project whose target is Redis or
+ * Valkey (BUG-485). The platform offers every type whose [canPutAt] accepts a line and creates the
+ * breakpoint silently when only one does, so accepting lines in an ordinary Lua project would hand
+ * MobDebug a breakpoint it never sends.
  */
 class LuaLdbBreakpointType :
     XLineBreakpointTypeBase(
@@ -36,7 +43,7 @@ class LuaLdbBreakpointType :
     override fun getDisplayText(breakpoint: XLineBreakpoint<XBreakpointProperties<*>?>): String {
         val sourcePosition: XSourcePosition = breakpoint.sourcePosition ?: return "Unknown position"
         val displayPath = FileUtil.toSystemDependentName(sourcePosition.file.path)
-        return "Line ${sourcePosition.line} in file $displayPath"
+        return "Line ${sourcePosition.line + 1} in file $displayPath"
     }
 
     override fun canPutAt(
@@ -44,6 +51,7 @@ class LuaLdbBreakpointType :
         line: Int,
         project: Project,
     ): Boolean {
+        if (!isRedisProject(project)) return false
         val luaFile = PsiManager.getInstance(project).findFile(file) as? LuaFile ?: return false
         val document = PsiDocumentManager.getInstance(project).getDocument(luaFile) ?: return false
 
@@ -53,6 +61,16 @@ class LuaLdbBreakpointType :
             true
         }
         return result.get() ?: false
+    }
+
+    private fun isRedisProject(project: Project): Boolean {
+        val platform =
+            LuaProjectSettings
+                .getInstance(project)
+                .state
+                .getTarget()
+                .platform
+        return platform == LuaPlatform.REDIS || platform == LuaPlatform.VALKEY
     }
 
     private fun isComment(element: PsiElement?): Boolean =
