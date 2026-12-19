@@ -15,45 +15,25 @@
  */
 package net.internetisalie.lunar.run
 
-import com.intellij.openapi.project.Project
 import com.intellij.xdebugger.frame.XExecutionStack
 import com.intellij.xdebugger.frame.XStackFrame
 import net.internetisalie.lunar.LuaBundle
 
+/**
+ * The paused thread's frames, built once per pause (BUG-160). [getTopFrame] is the first of the
+ * same frames [computeStackFrames] lists: the platform adopts the top frame on the pause, and the
+ * Frames view adopts its first frame again unless it is that same object, evaluating every watch
+ * each time.
+ */
 class LuaExecutionStack(
-    private val project: Project,
-    private val controller: LuaDebuggerController,
-    private val topFrame: LuaStackFrame?,
-    private val stack: LuaRemoteStack,
+    private val frames: List<XStackFrame>,
 ) : XExecutionStack(LuaBundle.message("debug.stack.thread.main")) {
-    override fun getTopFrame(): XStackFrame? = topFrame
+    override fun getTopFrame(): XStackFrame? = frames.firstOrNull()
 
     override fun computeStackFrames(
         firstFrameIndex: Int,
         container: XStackFrameContainer,
     ) {
-        val entries = stack.entries.drop(firstFrameIndex)
-        val frames =
-            entries.map {
-                if (it.frame.file == "=[C]") {
-                    LuaStackFrame(
-                        project,
-                        controller,
-                        null,
-                        it.frame.index,
-                    )
-                } else {
-                    LuaStackFrame(
-                        project,
-                        controller,
-                        LuaPosition.createLocalPosition(it.frame.virtualFile, it.frame.line),
-                        it.frame.name,
-                        it.frame.index,
-                        it,
-                    )
-                }
-            }
-
-        container.addStackFrames(frames, true)
+        container.addStackFrames(frames.drop(firstFrameIndex), true)
     }
 }

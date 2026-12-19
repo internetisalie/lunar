@@ -24,6 +24,7 @@ class LuaDebugValueParser(
             is LuaFuncDef -> evaluateFuncDef(expr)
             is LuaPrefixExpr -> evaluatePrefixExpr(expr)
             is LuaUnOpExpr -> evaluateUnOpExpr(expr)
+            is LuaBinOpExpr -> evaluateSpecialNumber(expr)
             else -> {
                 log.warn("Unsupported expression type: ${expr::class.simpleName}")
                 null
@@ -193,7 +194,24 @@ class LuaDebugValueParser(
         }
     }
 
-    private fun evaluateVar(`var`: LuaVar): LuaValue? {
+    /**
+     * Serpent writes the numbers a literal cannot spell as a division by zero: `1/0`, `-1/0` and
+     * `0/0`. Only that form is read; any other binary expression is not a value serpent emits.
+     */
+    private fun evaluateSpecialNumber(expr: LuaBinOpExpr): LuaValue? {
+        val dividend = evaluateExpression(expr.left)?.numberValue
+        val divisor = evaluateExpression(expr.right)?.numberValue
+        if (expr.binOp.text != "/" || dividend == null || divisor == null || divisor != 0.0) {
+            log.warn("Unsupported binary expression: ${expr.text}")
+            return null
+        }
+        return LuaValue.newNumber(dividend / divisor)
+    }
+
+    private fun evaluateVar(
+        `var`: LuaVar,
+        suffixCount: Int = `var`.varSuffixList.size,
+    ): LuaValue? {
         // var ::= (nameRef | '(' expr ')') varSuffix*
         // varSuffix ::= nameAndArgs* indexExpr
         val nameRef = `var`.nameRef
@@ -213,7 +231,7 @@ class LuaDebugValueParser(
             }
 
         // Handle var suffixes (index operations like [key] or .field)
-        for (suffix in varSuffixList) {
+        for (suffix in varSuffixList.take(suffixCount)) {
             // Check for unsupported function calls
             if (suffix.nameAndArgsList.isNotEmpty()) {
                 return null
@@ -230,47 +248,16 @@ class LuaDebugValueParser(
         baseValue: LuaValue,
         indexExpr: LuaIndexExpr,
     ): LuaValue {
-        if (baseValue.kind != LuaValueKind.Table || baseValue.tableValue == null) {
-            return LuaValue(kind = LuaValueKind.Nil)
-        }
+        val table = baseValue.checkTable() ?: return LuaValue.NIL
+        val key = indexKey(indexExpr) ?: return LuaValue.NIL
+        return table.get(key)
+    }
 
-        val table = baseValue.tableValue
-
-        // Handle bracket notation: t[expr]
-        val expr = indexExpr.expr
-        if (expr != null) {
-            val keyValue = evaluateExpression(expr)
-            if (keyValue != null) {
-                // Positional lookup for integer subscripts: Lua t[1] → 0-based indexed[0] (#52).
-                if (keyValue.kind == LuaValueKind.Number) {
-                    val k = keyValue.numberValue?.toInt()
-                    if (k != null && k > 0) {
-                        val positional = table.indexed.getOrNull(k - 1)
-                        if (positional != null) return positional
-                    }
-                }
-
-                val key =
-                    when (keyValue.kind) {
-                        LuaValueKind.String -> keyValue.stringValue
-                        LuaValueKind.Number -> keyValue.numberValue?.toInt()?.toString()
-                        else -> null
-                    }
-
-                if (key != null) {
-                    return table.getByName(key)?.second ?: LuaValue.NIL
-                }
-            }
-        }
-
-        // Handle dot notation: t.field
+    /** The key of `t[expr]` or `t.name`, or null when the subscript is not a value this parser reads. */
+    private fun indexKey(indexExpr: LuaIndexExpr): LuaValue? {
         val nameRef = indexExpr.nameRef
-        if (nameRef != null) {
-            val fieldName = nameRef.text
-            return table.getByName(fieldName)?.second ?: LuaValue.NIL
-        }
-
-        return LuaValue.NIL
+        if (nameRef != null) return LuaValue.newString(nameRef.text)
+        return evaluateExpression(indexExpr.expr)
     }
 
     fun parse(doStatement: LuaDoStatement): LuaTable {
@@ -283,25 +270,7 @@ class LuaDebugValueParser(
             val isLastStatement = i == statements.size - 1
 
             when {
-                isLastStatement && stmt is LuaFinalStatement -> {
-                    // Process return statement - if it's a single table, return it directly
-                    val exprList = stmt.exprList?.exprList ?: emptyList()
-                    if (exprList.size == 1) {
-                        val value = evaluateExpression(exprList[0])
-                        if (value != null && value.kind == LuaValueKind.Table && value.tableValue != null) {
-                            return value.tableValue
-                        }
-                    }
-                    // Otherwise wrap multiple return values in a table
-                    val table = LuaTable()
-                    for (expr in exprList) {
-                        val value = evaluateExpression(expr)
-                        if (value != null) {
-                            table.push(value)
-                        }
-                    }
-                    return table
-                }
+                isLastStatement && stmt is LuaFinalStatement -> return returnedTable(stmt)
 
                 stmt is LuaLocalVarDecl -> {
                     // Execute local variable declaration
@@ -311,10 +280,7 @@ class LuaDebugValueParser(
                 }
 
                 stmt is LuaAssignmentStatement -> {
-                    // Execute assignment
-                    val vars = stmt.varList.varList.map { it.text }
-                    val exprs = stmt.exprList.exprList
-                    executeAssignment(vars, exprs)
+                    executeAssignment(stmt.varList.varList, stmt.exprList.exprList)
                 }
 
                 stmt is LuaEmptyStatement -> {}
@@ -344,19 +310,54 @@ class LuaDebugValueParser(
         }
     }
 
+    private fun returnedTable(stmt: LuaFinalStatement): LuaTable {
+        // Process return statement - if it's a single table, return it directly
+        val exprList = stmt.exprList?.exprList ?: emptyList()
+        if (exprList.size == 1) {
+            val value = evaluateExpression(exprList[0])
+            if (value != null && value.kind == LuaValueKind.Table && value.tableValue != null) {
+                return value.tableValue
+            }
+        }
+        // Otherwise wrap multiple return values in a table
+        val table = LuaTable()
+        for (expr in exprList) {
+            val value = evaluateExpression(expr)
+            if (value != null) {
+                table.push(value)
+            }
+        }
+        return table
+    }
+
+    /**
+     * Assigns like Lua: every value is evaluated before any target is written. A target with
+     * subscripts writes into the table it names, which is how serpent's trailing fixups
+     * (`_[2][3]._ENV[1]=_[1][3]._ENV[1]`) restore shared and self references.
+     */
     fun executeAssignment(
-        vars: List<String>,
+        vars: List<LuaVar>,
         exprs: List<LuaExpr>,
     ) {
-        for ((i, varName) in vars.withIndex()) {
-            val value =
-                if (i < exprs.size) {
-                    evaluateExpression(exprs[i])
-                } else {
-                    null
-                }
-            localScope[varName] = value ?: LuaValue(kind = LuaValueKind.Nil)
+        val values = vars.indices.map { evaluateExpression(exprs.getOrNull(it)) ?: LuaValue.NIL }
+        vars.zip(values).forEach { (target, value) -> assign(target, value) }
+    }
+
+    /** A target that does not resolve to a table is skipped, as is a call in its subscripts. */
+    private fun assign(
+        target: LuaVar,
+        value: LuaValue,
+    ) {
+        val suffixes = target.varSuffixList
+        if (suffixes.isEmpty()) {
+            target.nameRef?.let { localScope[it.text] = value }
+            return
         }
+        val last = suffixes.last()
+        if (last.nameAndArgsList.isNotEmpty()) return
+        val table = evaluateVar(target, suffixes.size - 1)?.checkTable() ?: return
+        val key = indexKey(last.indexExpr) ?: return
+        table.set(key, value)
     }
 
     companion object {

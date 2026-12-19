@@ -104,8 +104,6 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-164 | Every linked summary wants pg:string, which merges SCCs and may slow linking | todo | S | — | TYPE-25-06 (sweep) | ✓ |
 | BUG-157 | A debug session neither ends nor listens again when the debuggee disconnects | todo | M | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | BUG-158 | A debuggee that does not connect within 5 s is reported as an IDE internal error | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
-| BUG-159 | Debugger values ignore serpent's shared-reference fixups and `1/0` | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
-| BUG-160 | Each watch is evaluated twice after every pause | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | TYPE-15 | Too many arguments to an unannotated function, as a weak warning from its own inspection (today a hidden hypothesis), with an *Add parameter* fix | todo | S | BUG-74 | withdraws MAINT-55's `undeclared-arity` deviation | ✓ |
 | TYPE-16 | `@overload` signatures in the type engine: a call fitting any overload is accepted and typed by it, one fitting none is reported | todo | M | — | TYPE-18; seen on go-screeps (12 false *Too many arguments* errors on `getRangeTo(x, y)`) | ✓ |
 | TYPE-17 | Inline generic function types `fun<T>(...)` in `@field` and `@type` (LuaLS #1170, 3.17.0) | todo | S | TYPE-14 *(done)* | — | ✓ |
@@ -200,7 +198,6 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-520 | The require-based cross-file completion phase never returns anything, and its two tests cannot fail (reopens July review #24 / MAINT-28 TC-24) | todo | S | — | found in the third-pass review (#100); read and grepped, not run; self-`require` lead unconfirmed | ✓ |
 | BUG-521 | The Color Scheme page offers five colour keys that nothing applies; the highlighter maps node types the lexer never emits | todo | S | — | found in the third-pass review (#98); verified by grep, not run | ✓ |
 | BUG-522 | "Enable type inference" and "Add additional completions" do nothing — decision: remove both settings | todo | S | — | found in the third-pass review (#106); verified by grep, not run | ✓ |
-| BUG-523 | The debugger's initial top frame is built without its stack entry, so it has no variables | todo | S | BUG-463, DEBUG-05 Phase 1 *(same lines — fix together)* | found in the third-pass review (#109); read against platform source, not run | — |
 | RUN-09 | Lunar-shipped busted output handler: nested describe suites and live results (RUN-05-06 residual) | todo | M | — | — | ✓ |
 | BUG-529 | LuaRenameConflictTest's cancellation-count test fails intermittently on the 2026.2 platform | todo | S | — | — | ✓ |
 | BUG-532 | LuaRocks new-project page: typing a project name does not clear "Project name must not be empty" | todo | S | — | — | ✓ |

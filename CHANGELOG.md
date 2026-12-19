@@ -2,6 +2,11 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **The debugger shows shared tables and infinite numbers, and evaluates each watch once per pause**
+  (BUG-159, BUG-160, BUG-523). A table that appeared in more than one place, such as `_ENV` in a second stack
+  frame or `_G` inside `_ENV`, showed as `nil`, and `math.huge` was missing from its table. These now
+  show the table itself, and `inf`, `-inf` and `nan`. Every watch was evaluated twice after each pause
+  and step; it is now evaluated once, and the top frame's variables are there from the start of the pause.
 - **`---@field package` fields, and LuaCATS blocks after a plain comment, are read** (BUG-137, BUG-138).
   `---@field package _f number` declared a field named `package` of type `_f`; `package` is now a scope
   keyword like `private`, `protected` and `public`, and as in LuaLS a scope word followed by a single name

@@ -71,14 +71,7 @@ data class LuaValue(
         when (kind) {
             LuaValueKind.Nil -> "nil"
             LuaValueKind.Boolean -> (boolValue ?: false).toString()
-            LuaValueKind.Number -> {
-                val num = numberValue ?: 0.0
-                if (num == num.toLong().toDouble()) {
-                    num.toLong().toString()
-                } else {
-                    num.toString()
-                }
-            }
+            LuaValueKind.Number -> numberText(numberValue ?: 0.0)
             LuaValueKind.String -> stringValue ?: ""
             LuaValueKind.Function -> "function"
             LuaValueKind.Userdata -> "userdata"
@@ -99,6 +92,15 @@ data class LuaValue(
                 LuaElementTypes.FUNCTION -> LuaValueKind.Function
                 LuaElementTypes.LCURLY -> LuaValueKind.Table
                 else -> LuaValueKind.None
+            }
+
+        /** A number as Lua's `tostring` writes it: `inf`, `-inf` and `nan` for the IEEE specials. */
+        private fun numberText(num: Double): String =
+            when {
+                num.isNaN() -> "nan"
+                num.isInfinite() -> if (num > 0) "inf" else "-inf"
+                num == num.toLong().toDouble() -> num.toLong().toString()
+                else -> num.toString()
             }
 
         fun newString(value: String): LuaValue = LuaValue(kind = LuaValueKind.String, stringValue = value)
@@ -137,6 +139,38 @@ open class LuaTable(
     }
 
     fun getByIndex(index: Int): LuaValue? = indexed.getOrNull(index)
+
+    /** `t[key]`: a positive integer key reads the array part first, then the hash part. */
+    fun get(key: LuaValue): LuaValue =
+        positionOf(key)?.let { indexed.getOrNull(it) } ?: named[hashKey(key)] ?: LuaValue.NIL
+
+    /** `t[key] = value`: an existing array slot is replaced in place; any other key goes to the hash part. */
+    fun set(
+        key: LuaValue,
+        value: LuaValue,
+    ) {
+        val position = positionOf(key)
+        if (position != null && position < indexed.size) {
+            indexed[position] = value
+        } else {
+            named[hashKey(key)] = value
+        }
+    }
+
+    private fun positionOf(key: LuaValue): Int? =
+        key.numberValue
+            ?.takeIf { key.kind == LuaValueKind.Number }
+            ?.toInt()
+            ?.takeIf { it > 0 }
+            ?.minus(1)
+
+    /** Number keys live in the hash part under their integer text, as table constructors store `[n]=`. */
+    private fun hashKey(key: LuaValue): LuaValue =
+        when (key.kind) {
+            LuaValueKind.Number -> LuaValue.newString(key.numberValue?.toInt().toString())
+            LuaValueKind.String -> LuaValue.newString(key.stringValue ?: "")
+            else -> key
+        }
 
     fun addByName(
         name: String,

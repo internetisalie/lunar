@@ -21,6 +21,7 @@ import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.project.Project
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.XSourcePosition
 import com.intellij.xdebugger.breakpoints.XBreakpoint
@@ -70,6 +71,10 @@ class LuaDebuggerController(
     private var workingDir: File
 
     fun workingDirectory(): File = workingDir
+
+    /** The session's project, read through the controller so a suspend context need not hold it. */
+    val project: Project
+        get() = session.project
 
     init {
         session.setPauseActionSupported(false)
@@ -316,12 +321,12 @@ class LuaDebuggerController(
                 val stack = variables()
                 if (bp != null) {
                     // Breakpoint fired
-                    val ctx = LuaSuspendContext(session.project, this@LuaDebuggerController, bp, stack)
+                    val ctx = LuaSuspendContext(this@LuaDebuggerController, stack, bp.sourcePosition)
                     session.breakpointReached(bp, null, ctx)
                 } else {
                     // Watchpoint fired / Step completed
                     val sp: XSourcePosition? = pos.localPosition(LuaPathMapper.identity(workingDirectory()))
-                    val ctx = LuaSuspendContext(session.project, this@LuaDebuggerController, sp, stack)
+                    val ctx = LuaSuspendContext(this@LuaDebuggerController, stack, sp)
                     session.positionReached(ctx)
                 }
             }

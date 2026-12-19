@@ -3,7 +3,7 @@ id: "BUG-523"
 title: "The debugger's initial top frame is built without its stack entry, so it has no variables"
 type: "bug"
 parent_id: "BUG"
-status: "todo"
+status: "done"
 priority: "medium"
 folders:
   - "[[features/bug-fixes|bug-fixes]]"
@@ -53,3 +53,23 @@ Not planned. Plan with `plan-bug`, together with BUG-463 and DEBUG-05 Phase 1. T
 frame list once in `LuaExecutionStack` from `stack.entries` and return frames[0] as `getTopFrame()`. Rewrite the
 class to the `LuaLdbSuspendContext` shape: one primary constructor `(controller, stack, position)` holding no
 `Project`.
+
+## 5. Root cause (confirmed)
+
+Confirmed in a live MobDebug session, where it showed as BUG-160: each watch's `EXEC` was sent twice after
+every pause. `LuaSuspendContext` built the top frame on its own, with no stack entry, and
+`LuaExecutionStack.computeStackFrames` built new frames on every call. The session adopted the first; the
+Frames view then adopted frames[0], a different object, and `setCurrentStackFrame` fired `stackFrameChanged`,
+so watches and Variables were computed again. The #110 items were as read: the `breakpoint` field was never
+read, the two constructors took 4 parameters, and the context held the `Project` for the pause.
+
+## 6. Fix
+
+- `LuaSuspendContext` builds the frames once from the STACK entries. `LuaExecutionStack` takes that list and
+  returns its first frame from `getTopFrame()` and the same objects from `computeStackFrames`. The top frame keeps
+  the pause position; a pause with no stack entries still gets the position-only frame.
+- `LuaSuspendContext` has `LuaLdbSuspendContext`'s shape: one constructor `(controller, stack, position)` and no
+  `Project`. Frames read the project through `LuaDebuggerController.project`. A breakpoint pause passes the
+  breakpoint's source position, which is all the removed breakpoint constructor used.
+
+Tests: `TestLuaSuspendContextFrames` (see BUG-160).

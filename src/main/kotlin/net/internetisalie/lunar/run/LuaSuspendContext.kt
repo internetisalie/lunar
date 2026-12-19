@@ -15,54 +15,44 @@
  */
 package net.internetisalie.lunar.run
 
-import com.intellij.openapi.project.Project
 import com.intellij.xdebugger.XSourcePosition
-import com.intellij.xdebugger.breakpoints.XBreakpoint
 import com.intellij.xdebugger.frame.XExecutionStack
 import com.intellij.xdebugger.frame.XSuspendContext
 
-class LuaSuspendContext : XSuspendContext {
-    private val controller: LuaDebuggerController
-    private val project: Project
-    private val stack: LuaRemoteStack
-    private val breakpoint: XBreakpoint<*>?
-    private val position: XSourcePosition?
-    private val executionStack: LuaExecutionStack
-
-    constructor(
-        project: Project,
-        controller: LuaDebuggerController,
-        breakpoint: XBreakpoint<*>?,
-        stack: LuaRemoteStack,
-    ) {
-        this.project = project
-        this.controller = controller
-        this.breakpoint = breakpoint
-        this.position = breakpoint?.sourcePosition
-        this.stack = stack
-        this.executionStack = initExecutionStack()
-    }
-
-    constructor(
-        project: Project,
-        controller: LuaDebuggerController,
-        position: XSourcePosition?,
-        stack: LuaRemoteStack,
-    ) {
-        this.project = project
-        this.controller = controller
-        this.breakpoint = null
-        this.position = position
-        this.stack = stack
-        this.executionStack = initExecutionStack()
-    }
+/**
+ * The suspend context raised on each pause. Builds the frames once from the STACK reply, so the top
+ * frame the session adopts is the first frame the Frames view lists (BUG-160, BUG-523). Holds no
+ * `Project`; frames take it from [controller]. Mirrors `redis/debug/LuaLdbSuspendContext`.
+ */
+class LuaSuspendContext(
+    private val controller: LuaDebuggerController,
+    private val stack: LuaRemoteStack,
+    private val position: XSourcePosition?,
+) : XSuspendContext() {
+    private val executionStack: LuaExecutionStack = initExecutionStack()
 
     override fun getActiveExecutionStack(): XExecutionStack = executionStack
 
+    override fun getExecutionStacks(): Array<XExecutionStack?> = arrayOf(executionStack)
+
     private fun initExecutionStack(): LuaExecutionStack {
-        val frame = LuaStackFrame(project, controller, position, 0)
-        return LuaExecutionStack(project, controller, frame, stack)
+        val frames = stack.entries.mapIndexed { index, entry -> stackFrame(entry, index == 0) }
+        return LuaExecutionStack(frames.ifEmpty { listOf(LuaStackFrame(controller.project, controller, position, 0)) })
     }
 
-    override fun getExecutionStacks(): Array<XExecutionStack?> = arrayOf(executionStack)
+    /** The top frame shows the pause position, which is where the platform draws the execution point. */
+    private fun stackFrame(
+        entry: LuaRemoteStackEntry,
+        isTop: Boolean,
+    ): LuaStackFrame {
+        val frame = entry.frame
+        if (frame.file == C_FRAME_FILE) return LuaStackFrame(controller.project, controller, null, frame.index)
+        val framePosition = LuaPosition.createLocalPosition(frame.virtualFile, frame.line)
+        val shownPosition = if (isTop) position ?: framePosition else framePosition
+        return LuaStackFrame(controller.project, controller, shownPosition, frame.name, frame.index, entry)
+    }
+
+    private companion object {
+        const val C_FRAME_FILE = "=[C]"
+    }
 }
