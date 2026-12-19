@@ -112,6 +112,11 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-154 | A call through a fun-typed member is arity-checked at WARNING under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-155 | An empty-bodied method shows a nil return hint under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-156 | A colon method with an optional parameter is reported against a declared string\|fun() under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-157 | A debug session neither ends nor listens again when the debuggee disconnects | todo | M | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
+| BUG-158 | A debuggee that does not connect within 5 s is reported as an IDE internal error | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
+| BUG-159 | Debugger values ignore serpent's shared-reference fixups and `1/0` | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
+| BUG-160 | Each watch is evaluated twice after every pause | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
+| BUG-161 | A Redis Lua line breakpoint's display text is one line low | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | TYPE-15 | Too many arguments to an unannotated function, as a weak warning from its own inspection (today a hidden hypothesis), with an *Add parameter* fix | todo | S | BUG-74 | withdraws MAINT-55's `undeclared-arity` deviation | ✓ |
 | TYPE-16 | `@overload` signatures in the type engine: a call fitting any overload is accepted and typed by it, one fitting none is reported | todo | M | — | TYPE-18; seen on go-screeps (12 false *Too many arguments* errors on `getRangeTo(x, y)`) | ✓ |
 | TYPE-17 | Inline generic function types `fun<T>(...)` in `@field` and `@type` (LuaLS #1170, 3.17.0) | todo | S | TYPE-14 *(done)* | — | ✓ |

@@ -4,7 +4,7 @@ title: "A line breakpoint cannot be placed on the first statement of any block"
 type: "bug"
 parent_id: "BUG"
 status: "todo"
-priority: "medium"
+priority: "high"
 folders:
   - "[[features/bug-fixes|bug-fixes]]"
 ---
@@ -27,6 +27,12 @@ uncollected or vacuous tests actually run. Measured on `e762dc74`.
   not a `LuaStatement`. Test: `TestLuaLineBreakpointType.testCanPutAtFirstStatementOfBlock`
   (`@Disabled("BUG-485 …")`). The file-start case is the one measured; whether a first statement inside a
   function body also fails is not established — the same walk suggests it does.
+
+## Live consequence (2026-12-19)
+A MobDebug session in GoLand (main `c4071cd1`) shows the function-body and loop-body cases fail too, and that the
+refused line is not left empty: `LuaLdbBreakpointType.canPutAt` accepts it, so Ctrl+F8 on the first statement of a
+block silently creates a **Redis** Lua line breakpoint. It looks the same in the gutter, but a MobDebug session never
+sends it (no `SETB` for that line in the capture), so the breakpoint is never hit. Evidence: `~/.cache/claude-scratch/lunar/loom-desktop-debug/` (screenshots s28, s29).
 
 ## Fix strategy
 
