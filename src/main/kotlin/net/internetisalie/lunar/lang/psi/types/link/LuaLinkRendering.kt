@@ -3,8 +3,9 @@ package net.internetisalie.lunar.lang.psi.types.link
 /**
  * Renders a linked value (design §3.5's rendering): a value is `{a|b}`; `Prim` is its kind, `Unknown`
  * is `?<reason>`, `Class` is `C:<name>` with `<…>` around its rendered arguments; a node's first visit
- * is `T<n>[:class]{k=v;…}B[bases][I<index>]` or `F<n>[S][G[…]](p:type,…)->[D[…]]I[…]`, numbered by first visit
- * across the whole rendering, and a later visit is `#<n>`.
+ * is `T<n>[:class]{[!]k=v;…}B[bases][I<index>]` or `F<n>[S][P][G[…]](p[?]:type,…)->[D[…]]I[…]`, numbered
+ * by first visit across the whole rendering, and a later visit is `#<n>`. `!` marks a declared field, `P` a
+ * function declared with `---@param` tags, and `?` an optional parameter.
  */
 object LuaLinkRendering {
     fun render(
@@ -69,10 +70,13 @@ private class LuaLinkRenderer(
     ) {
         out.append('F').append(number)
         if (function.implicitSelf) out.append('S')
+        if (function.paramTagged) out.append('P')
         if (function.generics.isNotEmpty()) out.append("G[").append(function.generics.joinToString(",")).append(']')
         out.append('(')
         function.params.forEach { param ->
-            out.append(param.name).append(':')
+            out.append(param.name)
+            if (param.optional) out.append('?')
+            out.append(':')
             param.type?.let { value(reader.evalAt(atom, it)) }
             out.append(',')
         }
@@ -90,6 +94,7 @@ private class LuaLinkRenderer(
         table.className?.let { out.append(':').append(it) }
         out.append('{')
         table.fields.keys.sorted().forEach { name ->
+            if (name in table.declaredFields) out.append('!')
             out.append(name).append('=')
             table.fields[name]?.let { value(reader.evalAt(atom, it)) }
             out.append(';')

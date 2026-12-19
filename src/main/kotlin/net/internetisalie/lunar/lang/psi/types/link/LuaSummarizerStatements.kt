@@ -273,11 +273,30 @@ internal class LuaSummarizerStatements(
         targets.filter { LuaSummaryPsi.isFieldTarget(it) }.forEach { state.declare("field", compact(it.text), it) }
         val values = slotValues(LuaSummaryPsi.exprs(statement), targets.size, scope)
         val cats = LuaCatsHosting.assignmentCats(statement)?.also { state.hosted += it }
+        val typed = cats?.typeTagList?.isNotEmpty() == true
         targets.forEachIndexed { i, target ->
             var value = values[i] ?: LuaSymType.Unknown("multi-return")
             if (i == 0 && cats != null) value = state.annotations.annotate(cats, value, scope) ?: value
-            assignTo(target, value, scope)
+            if (i == 0 && typed) declareTo(target, value, scope) else assignTo(target, value, scope)
             state.bind(target, value)
+        }
+    }
+
+    /** I8: a `---@type` field write declares the field, so a later write adds nothing to it. */
+    private fun declareTo(
+        target: LuaVar,
+        value: LuaSymType,
+        scope: LuaWalkScope,
+    ) {
+        if (target.varSuffixList.isEmpty()) {
+            assignTo(target, value, scope)
+            return
+        }
+        val (base, key) = expressions.writeTarget(target, scope)
+        if (key != null) {
+            state.writes.declaredFieldWrite(base, key, value)
+        } else {
+            state.writes.fieldWrite(base, null, value)
         }
     }
 
@@ -346,6 +365,7 @@ internal class LuaSummarizerStatements(
         function.implicitSelf = site.self != null
         if (site.element is LuaFuncDef) state.collectOwn(site.element)
         val cats = LuaCatsHosting.functionCats(site.element)
+        function.paramTagged = isParamTagged(cats)
         function.generics = cats.flatMap { LuaCatsDeclarations.genericParameters(it).map { generic -> generic.name } }
         val frame =
             Frame(site, cats, function, scope.functionBody(id, function.generics.associateWith { functionScope(id) }))
@@ -360,13 +380,19 @@ internal class LuaSummarizerStatements(
         val typeScope = state.annotations.scopeOf(frame.scope.allGenerics(), frame.site.selfClass)
         val tags = frame.cats.flatMap { it.paramTagList }.associateBy { it.argName?.text.orEmpty() }
         frame.site.parList?.nameList?.nameRefList?.forEach { param ->
-            val declared = tags[param.text]?.let { state.annotations.readArg(it.argType, typeScope) }
-            frame.function.params += LuaSymParam(param.text, declared)
+            val tag = tags[param.text]
+            val declared = tag?.let { state.annotations.readArg(it.argType, typeScope) }
+            val optional = tag?.let(LuaCatsDeclarations::isOptionalParam) == true
+            frame.function.params += LuaSymParam(param.text, declared, optional)
             frame.scope.vars[param.text] = state.variableWith(declared ?: LuaSymType.Unknown("parameter"))
         }
         if (hasVararg(frame.site.parList)) frame.function.params += LuaSymParam("...", null)
         frame.function.declaredSignature = frame.function.params.any { it.type != null }
     }
+
+    /** BUG-38's rule: `---@param` tags and no `@overload`, whose signatures the engines do not model. */
+    private fun isParamTagged(cats: List<LuaCatsComment>): Boolean =
+        cats.any { it.paramTagList.isNotEmpty() } && cats.none { it.overloadTagList.isNotEmpty() }
 
     /** The grammar keeps `...` outside `nameList`, as a bare child of the parameter list. */
     private fun hasVararg(parList: LuaParList?): Boolean =

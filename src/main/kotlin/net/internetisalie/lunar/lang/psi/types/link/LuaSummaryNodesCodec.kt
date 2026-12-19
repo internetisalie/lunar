@@ -42,6 +42,7 @@ internal object LuaSummaryNodesCodec {
         writeNullableTerm(out, table.indexValue, indexOf)
         DataInputOutputUtil.writeINT(out, table.nameFromBase + 1)
         out.writeBoolean(table.methodPart)
+        writeStrings(out, table.declaredFields.sorted())
     }
 
     private fun readTable(
@@ -58,7 +59,9 @@ internal object LuaSummaryNodesCodec {
         val bases = readInts(input).map { terms[it] }
         val indexValue = readNullableTerm(input, terms)
         val nameFromBase = DataInputOutputUtil.readINT(input) - 1
-        return LuaSymTable(local, className, fields, bases, indexValue, nameFromBase, input.readBoolean())
+        val methodPart = input.readBoolean()
+        val declared = readStrings(input).toSortedSet()
+        return LuaSymTable(local, className, fields, bases, indexValue, nameFromBase, methodPart, declared)
     }
 
     private fun writeFunction(
@@ -71,12 +74,14 @@ internal object LuaSummaryNodesCodec {
         function.params.forEach {
             IOUtil.writeUTF(out, it.name)
             writeNullableTerm(out, it.type, indexOf)
+            out.writeBoolean(it.optional)
         }
         out.writeBoolean(function.declaredReturns != null)
         function.declaredReturns?.let { writeInts(out, it.map(indexOf)) }
         writeInts(out, function.inferredReturns.map(indexOf))
         out.writeBoolean(function.declaredSignature)
         out.writeBoolean(function.implicitSelf)
+        out.writeBoolean(function.paramTagged)
     }
 
     private fun readFunction(
@@ -85,14 +90,22 @@ internal object LuaSummaryNodesCodec {
         terms: List<LuaSymType>,
     ): LuaSymFunction {
         val generics = readStrings(input)
-        val params =
-            List(
-                DataInputOutputUtil.readINT(input),
-            ) { LuaSymParam(IOUtil.readUTF(input), readNullableTerm(input, terms)) }
+        val params = List(DataInputOutputUtil.readINT(input)) { readParam(input, terms) }
         val declared = if (input.readBoolean()) readInts(input).map { terms[it] } else null
         val inferred = readInts(input).map { terms[it] }
         val declaredSignature = input.readBoolean()
-        return LuaSymFunction(local, generics, params, declared, inferred, declaredSignature, input.readBoolean())
+        val implicitSelf = input.readBoolean()
+        val paramTagged = input.readBoolean()
+        return LuaSymFunction(local, generics, params, declared, inferred, declaredSignature, implicitSelf, paramTagged)
+    }
+
+    private fun readParam(
+        input: DataInput,
+        terms: List<LuaSymType>,
+    ): LuaSymParam {
+        val name = IOUtil.readUTF(input)
+        val type = readNullableTerm(input, terms)
+        return LuaSymParam(name, type, input.readBoolean())
     }
 
     private fun writeNullableTerm(

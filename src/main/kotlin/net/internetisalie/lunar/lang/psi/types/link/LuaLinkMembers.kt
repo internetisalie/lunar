@@ -67,13 +67,17 @@ internal class LuaLinkMembers(
             },
         )
 
-    /** The parts that hold the member, one contribution each; else every part's bases. */
+    /**
+     * The parts that hold the member, one contribution each, only the parts declaring it when any does (design §3.2
+     * I4, I5); else every part's bases.
+     */
     private fun classMember(
         atom: LuaLinkAtom.Class,
         name: String,
     ): LuaLinkValue {
         val parts = classParts(atom.name)
-        val own = parts.filter { (_, table) -> name in table.fields }
+        val holding = parts.filter { (_, table) -> name in table.fields }
+        val own = holding.filter { (_, table) -> name in table.declaredFields }.ifEmpty { holding }
         if (own.isNotEmpty()) {
             return eval.join(
                 own.mapNotNull { (file, table) ->

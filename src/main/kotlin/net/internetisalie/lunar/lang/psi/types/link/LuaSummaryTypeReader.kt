@@ -3,6 +3,7 @@ package net.internetisalie.lunar.lang.psi.types.link
 import com.intellij.psi.util.PsiTreeUtil
 import net.internetisalie.lunar.luacats.lang.psi.LuaCatsArgType
 import net.internetisalie.lunar.luacats.lang.psi.LuaCatsArrayType
+import net.internetisalie.lunar.luacats.lang.psi.LuaCatsDeclarations
 import net.internetisalie.lunar.luacats.lang.psi.LuaCatsDictionaryType
 import net.internetisalie.lunar.luacats.lang.psi.LuaCatsDistinctType
 import net.internetisalie.lunar.luacats.lang.psi.LuaCatsElementTypes
@@ -155,7 +156,9 @@ internal object LuaSummaryTypeReader {
         val function = scope.raw.functions[id]
         function.declaredSignature = true
         signature.functionSignatureArgumentList.forEach { argument ->
-            function.params += LuaSymParam(argument.argName?.text ?: "_", argument.argType?.let { readArg(it, scope) })
+            val type = argument.argType?.let { readArg(it, scope) }
+            val optional = LuaCatsDeclarations.isOptionalArgument(argument)
+            function.params += LuaSymParam(argument.argName?.text ?: "_", type, optional)
         }
         val returned =
             PsiTreeUtil.findChildOfType(

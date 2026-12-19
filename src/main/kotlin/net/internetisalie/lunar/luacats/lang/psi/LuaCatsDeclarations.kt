@@ -114,6 +114,17 @@ object LuaCatsDeclarations {
     fun isOptionalParam(tag: LuaCatsParamTag): Boolean =
         tag.argSymbol?.text == "?" || hasOptionalMark(tag.description) || hasNilArm(tag.argType)
 
+    /**
+     * `fun(p?: T)` and `fun(p: T?)` let a call omit `p`; `fun(p: T|nil)` does not. `?` is a bare leaf, which
+     * PSI `children` skips, so the AST is the only place the marker shows.
+     */
+    fun isOptionalArgument(argument: LuaCatsFunctionSignatureArgument): Boolean =
+        argument.node.getChildren(null).any { it.text == "?" } ||
+            argument.argType
+                ?.text
+                ?.trimEnd()
+                ?.endsWith("?") == true
+
     /** Whether a top-level arm of the union [argType] writes is `nil` (BUG-81). */
     private fun hasNilArm(argType: LuaCatsArgType): Boolean =
         PsiTreeUtil

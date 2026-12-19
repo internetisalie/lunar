@@ -14,9 +14,15 @@ internal class LuaSummaryWrites(
         key: String?,
         value: LuaSymType,
     ) {
-        val tables = tablesOf(base).ifEmpty { listOfNotNull(augmentedTable(base)) }
+        val tables = targetTables(base)
         if (tables.isNotEmpty()) {
-            tables.forEach { if (key == null) it.index += value else it.field(key) += value }
+            tables.forEach {
+                if (key == null) {
+                    it.index += value
+                } else if (key !in it.declared) {
+                    it.field(key) += value
+                }
+            }
             return
         }
         if (key == null) return
@@ -29,6 +35,26 @@ internal class LuaSummaryWrites(
             patchOnRoot(base, key, value)
         }
     }
+
+    /** I8: a `---@type` field write into an own table declares [key] there, replacing what was written before. */
+    fun declaredFieldWrite(
+        base: LuaSymType,
+        key: String,
+        value: LuaSymType,
+    ) {
+        val tables = targetTables(base)
+        if (tables.isEmpty()) return fieldWrite(base, key, value)
+        tables.forEach {
+            it.declared += key
+            val writes = it.field(key)
+            writes.clear()
+            writes += value
+        }
+    }
+
+    /** The own tables a write through [base] lands in: [base]'s tables, else the I11 augmented table. */
+    private fun targetTables(base: LuaSymType): List<LuaRawTable> =
+        tablesOf(base).ifEmpty { listOfNotNull(augmentedTable(base)) }
 
     /** I7: a function, or a write through `self`, is a member of the class; any other write is a `pc:` patch. */
     private fun attachToClass(

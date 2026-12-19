@@ -125,4 +125,33 @@ class LuaFileSummaryExternalizerTest : TestCase() {
         raw.export += LuaSymType.FunctionRef(function)
         return LuaCanonicalForm.of(raw)
     }
+
+    /** TYPE-25-06 S-1 and S-3: `---@param t? table` over `function f(t) end`. */
+    fun testOptionalParamAndParamTaggedRoundTrip() {
+        val raw = LuaRawSummary()
+        val function = raw.newFunction(0)
+        raw.functions[function].params += LuaSymParam("t", LuaSymType.Prim("table"), optional = true)
+        raw.functions[function].declaredSignature = true
+        raw.functions[function].paramTagged = true
+        raw.export += LuaSymType.FunctionRef(function)
+
+        val read = roundTrip(LuaCanonicalForm.of(raw)).functions.single()
+
+        assertTrue(read.params.single().optional)
+        assertTrue(read.paramTagged)
+    }
+
+    /** TYPE-25-06 S-2: `---@class C` / `---@field n number` / `local C = {}` / `return C`. */
+    fun testDeclaredFieldsRoundTrip() {
+        val raw = LuaRawSummary()
+        val table = raw.newTable(0)
+        raw.tables[table].className = "C"
+        raw.tables[table].field("n") += LuaSymType.Prim("number")
+        raw.tables[table].declared += "n"
+        raw.export += LuaSymType.TableRef(table)
+
+        val read = roundTrip(LuaCanonicalForm.of(raw)).tables.single()
+
+        assertEquals(setOf("n"), read.declaredFields)
+    }
 }

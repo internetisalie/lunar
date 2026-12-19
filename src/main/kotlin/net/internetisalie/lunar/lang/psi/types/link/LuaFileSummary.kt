@@ -13,11 +13,15 @@ class LuaSymTable(
     val nameFromBase: Int,
     /** Holds only members attached to a class by name. */
     val methodPart: Boolean,
+    /** Fields a `@field` or a `---@type` field write declares; a later write adds nothing to them (I4, I5, I8). */
+    val declaredFields: Set<String> = emptySet(),
 )
 
 data class LuaSymParam(
     val name: String,
     val type: LuaSymType?,
+    /** A call may omit it: `---@param p? T`, `p T?`, `p T|nil`, or `fun(p?: T)` (Gap 2.11). */
+    val optional: Boolean = false,
 )
 
 class LuaSymFunction(
@@ -28,6 +32,8 @@ class LuaSymFunction(
     val inferredReturns: List<LuaSymType>,
     val declaredSignature: Boolean,
     val implicitSelf: Boolean,
+    /** Declared with `---@param` tags and no `@overload`: a caller in another file counts its arguments (BUG-38). */
+    val paramTagged: Boolean = false,
 )
 
 /** A write into a table this file does not own (rule I12). */

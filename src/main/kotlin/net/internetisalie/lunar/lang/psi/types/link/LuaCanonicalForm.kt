@@ -146,7 +146,16 @@ internal object LuaCanonicalForm {
             source.fields.toSortedMap().forEach { (name, writes) -> fields[name] = term(unionOf(writes)) }
             val bases = source.bases.map(::term)
             val indexValue = if (source.index.isEmpty()) null else term(unionOf(source.index))
-            return LuaSymTable(id, source.className, fields, bases, indexValue, source.nameFromBase, source.methodPart)
+            return LuaSymTable(
+                id,
+                source.className,
+                fields,
+                bases,
+                indexValue,
+                source.nameFromBase,
+                source.methodPart,
+                source.declared.toSortedSet(),
+            )
         }
 
         private fun functionId(rawIndex: Int): Int {
@@ -164,7 +173,7 @@ internal object LuaCanonicalForm {
             id: Int,
             source: LuaRawFunction,
         ): LuaSymFunction {
-            val params = source.params.map { LuaSymParam(it.name, it.type?.let(::term)) }
+            val params = source.params.map { LuaSymParam(it.name, it.type?.let(::term), it.optional) }
             val declared = source.declaredReturns?.map(::term)
             val inferred = source.inferred.map { term(unionOf(it)) }
             return LuaSymFunction(
@@ -175,6 +184,7 @@ internal object LuaCanonicalForm {
                 inferred,
                 source.declaredSignature,
                 source.implicitSelf,
+                source.paramTagged,
             )
         }
 

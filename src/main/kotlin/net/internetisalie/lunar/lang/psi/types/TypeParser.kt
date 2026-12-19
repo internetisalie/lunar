@@ -235,13 +235,7 @@ object TypeParser {
         val argName = arg.argName?.text ?: "_"
         val argTypeNode = PsiTreeUtil.findChildOfType(arg.argType, LuaCatsType::class.java)
         val argType = if (argTypeNode != null) parseType(argTypeNode, context, typeParameters) else LuaPrimitiveType.ANY
-        // `p?: T` marks the name; `p: T?` admits nil. Either way the argument may be omitted.
-        val isOptional =
-            hasOptionalMarker(arg) ||
-                arg.argType
-                    ?.text
-                    ?.trimEnd()
-                    ?.endsWith("?") == true
+        val isOptional = LuaCatsDeclarations.isOptionalArgument(arg)
         return LuaParameter(argName, argType, isOptional, isVararg = argName == "...")
     }
 

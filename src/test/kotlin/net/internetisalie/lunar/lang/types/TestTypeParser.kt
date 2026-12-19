@@ -97,6 +97,15 @@ class TestTypeParser : BasePlatformTestCase() {
         assertTrue(func.params[0].isOptional)
     }
 
+    /** TYPE-25-06 S-1: `p?:` or a type ending in `?` is optional; a `nil` arm is not, in a `fun(...)` type. */
+    @Test
+    fun testOptionalArgumentByMarkerOrTrailingQuestionMark() {
+        val file = myFixture.configureByText("dummy.lua", "")
+
+        val func = TypeParser.parse("fun(a?: number, b: number|nil, c: number, d: number?)", file) as LuaFunctionType
+        assertEquals(listOf(true, false, false, true), func.params.map { it.isOptional })
+    }
+
     /** BUG-542: an optional table key admits nil, as `@field name?` does (BUG-401). */
     @Test
     fun testOptionalTableKeyAdmitsNil() {

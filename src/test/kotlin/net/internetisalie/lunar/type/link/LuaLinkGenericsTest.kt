@@ -435,7 +435,7 @@ class LuaLinkGenericsTest : BasePlatformTestCase() {
             val export = requireNotNull(s.export(h.virtualFile))
             val box = s.reader.member(export, "box")
             val fb = s.reader.member(export, "fb")
-            assertEquals("{T0:Box{__index={#0};v={?generic};}B[]}", s.render(fb))
+            assertEquals("{T0:Box{__index={#0};!v={?generic};}B[]}", s.render(fb))
             assertEquals(s.render(box), s.render(fb))
             assertEquals(box.atoms.single().key, fb.atoms.single().key)
             assertFalse(

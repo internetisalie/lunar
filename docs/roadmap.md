@@ -112,6 +112,8 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-154 | A call through a fun-typed member is arity-checked at WARNING under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-155 | An empty-bodied method shows a nil return hint under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-156 | A colon method with an optional parameter is reported against a declared string\|fun() under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-162 | A later self-write is unioned into a field's type under the linked engine instead of the first write winning | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-163 | A method defined on a class from a file without @class loses to a receiver write under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-157 | A debug session neither ends nor listens again when the debuggee disconnects | todo | M | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | BUG-158 | A debuggee that does not connect within 5 s is reported as an IDE internal error | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | BUG-159 | Debugger values ignore serpent's shared-reference fixups and `1/0` | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |

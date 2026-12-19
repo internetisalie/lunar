@@ -10,6 +10,7 @@ internal class LuaRawTable(
     val index = mutableListOf<LuaSymType>()
     var nameFromBase = -1
     var methodPart = false
+    val declared = mutableSetOf<String>()
 
     fun field(name: String): MutableList<LuaSymType> = fields.getOrPut(name) { mutableListOf() }
 }
@@ -23,6 +24,7 @@ internal class LuaRawFunction(
     val inferred = mutableListOf<MutableList<LuaSymType>>()
     var declaredSignature = false
     var implicitSelf = false
+    var paramTagged = false
 
     fun slot(i: Int): MutableList<LuaSymType> {
         while (inferred.size <= i) inferred += mutableListOf<LuaSymType>()

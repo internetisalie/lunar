@@ -1,5 +1,6 @@
 package net.internetisalie.lunar.lang.psi.types.link
 
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiManager
@@ -70,7 +71,7 @@ internal class LuaLinkedTypeConverter(
         converted[atom.key]?.let { return it }
         val type =
             when (atom) {
-                is LuaLinkAtom.Prim -> LuaPrimitiveType.PRIMITIVES[atom.kind] ?: LuaPrimitiveType.UNKNOWN
+                is LuaLinkAtom.Prim -> primType(atom.kind)
                 is LuaLinkAtom.Unknown -> LuaPrimitiveType.UNKNOWN
                 is LuaLinkAtom.Class -> classAtomType(atom)
                 is LuaLinkAtom.Node -> if (atom.ref.kind == NodeKind.TABLE) tableType(atom) else functionType(atom)
@@ -78,6 +79,11 @@ internal class LuaLinkedTypeConverter(
         converted[atom.key] = type
         return type
     }
+
+    /** `thread` and `userdata` are classes the bundled `builtin.lua` declares, named by a lazy reference. */
+    private fun primType(kind: String): LuaType =
+        LuaPrimitiveType.PRIMITIVES[kind]
+            ?: if (kind in BUILTIN_CLASSES) LuaTypeReference(kind, context) else LuaPrimitiveType.UNKNOWN
 
     private fun classAtomType(atom: LuaLinkAtom.Class): LuaType {
         val reference = LuaTypeReference(atom.name, context)
@@ -165,7 +171,7 @@ internal class LuaLinkedTypeConverter(
         val params =
             function.params.map { param ->
                 val type = param.type?.let { termType(node, it) } ?: LuaPrimitiveType.UNKNOWN
-                LuaParameter(param.name, type, isVararg = param.name == "...")
+                LuaParameter(param.name, type, isOptional = param.optional, isVararg = param.name == "...")
             }
         val returned = (function.declaredReturns ?: function.inferredReturns).firstOrNull()
         return LuaFunctionType(
@@ -174,7 +180,15 @@ internal class LuaLinkedTypeConverter(
             typeParameters = function.generics.map { LuaGenericType(it) },
             declaredSignature = function.declaredSignature,
             implicitSelf = function.implicitSelf,
+            countsArguments = function.paramTagged && isProjectSource(node.ref.fileId),
         )
+    }
+
+    /** BUG-38: the file is the project's own source, not a library root (`LuaTypesVisitor.isProjectSource`'s rule). */
+    private fun isProjectSource(fileId: Int): Boolean {
+        val file = VirtualFileManager.getInstance().findFileById(fileId) ?: return false
+        val index = ProjectFileIndex.getInstance(context.project)
+        return index.isInContent(file) && !index.isInLibrary(file)
     }
 
     /**
@@ -222,6 +236,9 @@ internal class LuaLinkedTypeConverter(
 
     companion object {
         private val UNBOUND = LuaLinkValue.of(LuaLinkAtom.Unknown("generic"))
+
+        /** The builtin type names that have a `---@class` in every bundled `builtin.lua`; `lightuserdata` has none. */
+        private val BUILTIN_CLASSES = setOf("thread", "userdata")
 
         /** DR-19: false skips every source lookup, so a sweep can price it. */
         @TestOnly

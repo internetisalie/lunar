@@ -63,4 +63,34 @@ class LuaLinkRenderingTest : LuaRelinkTestCase() {
         assertEquals(generation, bumpedAt(m))
         assertTrue("bumpedAt ${bumpedAt(m)} > $w", bumpedAt(m) > w)
     }
+
+    /** TYPE-25-06 S-1: an optional parameter renders as `name?:`, so adding or removing `?` moves the digest. */
+    fun testOptionalParamMovesTheRendering() {
+        val f = add("f.lua", "---@param t? table", "function f(t) end")
+        val optional = globalOf("f")
+        refreshEdit(f, lua("---@param t table", "function f(t) end"))
+        val required = globalOf("f")
+        assertTrue(optional, "t?:" in optional)
+        assertFalse(optional == required)
+    }
+
+    /** TYPE-25-06 S-2: a declared field renders as `!name=`, so declaring a written field moves the digest. */
+    fun testDeclaredFieldMovesTheRendering() {
+        val c = add("c.lua", "---@class C", "---@field n number", "local C = {}", "return C")
+        val declared = exportOf(c)
+        refreshEdit(c, lua("---@class C", "local C = {}", "C.n = 1", "return C"))
+        val written = exportOf(c)
+        assertTrue(declared, "!n=" in declared)
+        assertFalse(written, declared == written)
+    }
+
+    /** TYPE-25-06 S-3: a `---@param`-tagged function's flags hold `P`, so removing the last tag moves the digest. */
+    fun testParamTaggedFunctionMovesTheRendering() {
+        val f = add("f.lua", "---@param s string", "function f(s) end")
+        val tagged = globalOf("f")
+        refreshEdit(f, lua("function f(s) end"))
+        val untagged = globalOf("f")
+        assertTrue(tagged, Regex("F[0-9]+S?P\\(").containsMatchIn(tagged))
+        assertFalse(untagged, tagged == untagged)
+    }
 }

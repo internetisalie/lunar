@@ -70,25 +70,19 @@ internal class LuaSummaryAnnotations(
         return id
     }
 
+    /** I4: each `@field` names its member in `declared` and replaces what was written to it (last wins). */
     private fun addFields(
         table: LuaRawTable,
         cats: LuaCatsComment,
         scope: LuaSummaryTypeScope,
     ) {
         LuaCatsDeclarations.fieldMembers(cats).forEach { member ->
+            table.declared += member.name
             val writes = table.field(member.name)
-            if (writes.isEmpty()) {
-                val type = member.tag?.let { readArg(it.argType, scope) } ?: LuaSymType.Unknown("opaque")
-                writes +=
-                    if (member.typeName.endsWith(
-                            "| nil",
-                        )
-                    ) {
-                        LuaSymType.Union(listOf(type, LuaSymType.Prim("nil")))
-                    } else {
-                        type
-                    }
-            }
+            writes.clear()
+            val type = member.tag?.let { readArg(it.argType, scope) } ?: LuaSymType.Unknown("opaque")
+            val nilable = member.typeName.endsWith("| nil")
+            writes += if (nilable) LuaSymType.Union(listOf(type, LuaSymType.Prim("nil"))) else type
         }
     }
 }

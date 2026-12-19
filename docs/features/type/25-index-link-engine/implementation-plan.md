@@ -1981,7 +1981,7 @@ and in their DR rows.
   (deletion).
 - **Size:** L. **Depends on:** TYPE-25-03, TYPE-25-05, and the bugs in Prerequisites below.
 - **DRs before its detailed plan:** DR-20 (done). DR-11 is its acceptance gate, run in Phase 3.
-- **Status:** planned. Step 9 PASS; Phase 6's per-test table is reviewed when Phase 6 starts.
+- **Status:** in progress: Phase 1 done. Step 9 PASS; Phase 6's per-test table is reviewed when Phase 6 starts.
 
 #### Detailed plan
 New production code is in `net.internetisalie.lunar.lang.psi.types.link` unless a bullet names another package;
@@ -2005,6 +2005,7 @@ replaced until Phase 6. DR-20 is the one home for the triage this plan rests on;
 | BUG-150 (linked member source elements) | Phase 3 | documentation and navigation of `@field` and method members |
 | BUG-151 (generic detail dropped by conversion) | Phase 3 | Gap 2.11's generic findings |
 | BUG-152 to BUG-156 (DR-20's suite table) | Phase 3 | each changes a finding or an R-07 surface |
+| BUG-162, BUG-163 (DR-20's two unverified tests, still failing after Phase 1) | Phase 3 | each changes a finding |
 
 **Re-running DR-11.** DR-11's verdicts hold for the commit they ran at. Any change that lands after Phase 3's runs and
 moves a finding digest of a MAINT-60 sweep file, a corpus baseline line, or a type golden (a prerequisite's fix, a
@@ -2012,7 +2013,17 @@ rebase onto `main`, a Phase 4 expectation change in production code) reruns Phas
 Phase 4's flip lands; the older evidence directory is kept as `dr11-<sha>/`. A change that moves none of them (a test
 expectation, a doc) does not.
 
-#### Phase 1: pre-gate fixes (PR 1) [Must]
+#### Phase 1: pre-gate fixes (PR 1) [Must] — done
+**Result.** `test --tests 'net.internetisalie.lunar.type.*'` (CTRF): 360 tests, 0 failed. `test -PlinkedEngine`:
+`4214 tests completed, 86 failed, 4 skipped`, against DR-20's 121: the 35 in its S-1, S-2, S-3 and S-1/S-2 rows
+pass, the other 86 are each in their DR-20 row, and none is new. The five in the S-4 row now differ only in its
+equivalent primitives (`integer`, `table`), Phase 4's. Every mutation below was shown red. The two unverified tests
+still fail, each at an assertion S-2 does not cover:
+`LuaFileDeclarationScanTest.testFirstWriteWinsAcrossReceiverAndSelfWrites` (`v` is `number | string`, expected
+`string`), and `MemberEnumerationMaterializationTest.testFirstWinsWithinAReceiver`, whose `@field` assertion passes
+and whose `shared` return is `number` (from `w.shared`), expected `string` (from `Widget.shared` in a file with no
+`@class` tag).
+
 The switch default stays `false`. Every summary-format change in this phase shares one `LuaSummaryIndex.getVersion()`
 bump to the next version (`LuaSummaryIndex.kt:37`); without it a test sandbox that kept the index misreads every
 summary (DR-20, Results: prototypes).
@@ -2123,11 +2134,11 @@ from its fixture: every fixture's callee is cross-file, so the converted signatu
 | S-2 | `q.lua` = `---@class Q` / `---@field id integer` / `---@field new fun(a: integer): Q` / (blank) / `---@type Q` / `local q = {}` / `function q.new(a) return q end` / `return q` (DR-20's `queue.lua` reduction) | `q.lua`'s errors are `Missing required field 'id'` only | dropping the `declaredFields` restriction in `classMember` adds `Missing required field 'new'` (the field becomes a union, which `checkTableCompatibility` does not exempt, `LuaTypeGraph.kt:1404-1406`) |
 | S-2 | `LuaFieldAssignmentReportTest`, `LuaFieldDeclarationCheckTest`, run under `-PlinkedEngine` | pass | either S-2 mutation |
 | S-2 | `LuaLinkRenderingTest`: `---@class C` / `---@field n number` / `local C = {}` / `return C` renders | its table node holds `!n=` | the rendering dropping `!` |
-| S-2 | `LuaLinkRenderingTest`: the digests of that file and of the same file with `C.n = 1` in place of the `@field` line | differ | the same |
+| S-2 | `LuaLinkRenderingTest`: the digests of that file and of `---@class C` / `local C = {}` / `C.n = 1` / `return C` | differ | the same |
 | S-2 | `LuaFileSummaryExternalizerTest`: that summary round-trips | the read table's `declaredFields` is `{n}` | not writing the declared names |
 | S-3 | `LuaCrossFileArityTest` and `LuaOpenEndedCallArityTest.testNoArgumentsIsStillReportedCrossFile`, under `-PlinkedEngine` | pass | `countsArguments = false` in the converter |
 | S-3 | `d.lua` = `---@param s string` / `---@overload fun(n: number, m: number)` / `function over(s) end`; `caller.lua` = `over()` | no `WARNING:Too few arguments` | dropping the `overloadTagList` term from `paramTagged` |
-| S-3 | `lib.lua` = `---@type fun(a: number)` / `g = function(a) end`; `main.lua` = `g()` / `g(1, 2)`; read with the switch off, then on (`Registry.get(LuaTypeEngineSwitch.KEY).setValue(…, testRootDisposable)`) | no `Too few arguments` and no `Too many arguments` under either engine (executed: DR-20, Results: the trace) | setting `paramTagged` from `declaredSignature` |
+| S-3 | `lib.lua` = `local _ = 0` / `---@type fun(a: number)` / `g = function(a) end` (on a file's first line the `@type` does not reach `g`'s summary, and the mutation stays green); `main.lua` = `g()` / `g(1, 2)`; read with the switch off, then on (`Registry.get(LuaTypeEngineSwitch.KEY).setValue(…, testRootDisposable)`) | no `Too few arguments` and no `Too many arguments` under either engine (executed: DR-20, Results: the trace) | setting `paramTagged` from `declaredSignature` |
 | S-3 | `LuaLinkRenderingTest`: the digests of `---@param s string` / `function f(s) end` and `function f(s) end` | differ, the first node's flags holding `P` | the rendering dropping `P` |
 | S-3 | `LuaFileSummaryExternalizerTest`: the `---@param` summary round-trips | the read function's `paramTagged` is `true` | not writing the boolean |
 | S-4 | `LuaLinkedPreGateTest.testBuiltinClassNamesConvertToClasses`: `---@type thread` / `local a`, `---@type userdata` / `local b` in one file, each local's linked type read through `LuaLinkedTypes.declarationType` | `a` is a `LuaTypeReference` whose `name` is `thread`, `b` one whose `name` is `userdata` | mapping every unknown `Prim` to `UNKNOWN` |
