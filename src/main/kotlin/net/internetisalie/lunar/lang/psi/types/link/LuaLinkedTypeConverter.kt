@@ -173,15 +173,28 @@ internal class LuaLinkedTypeConverter(
                 val type = param.type?.let { termType(node, it) } ?: LuaPrimitiveType.UNKNOWN
                 LuaParameter(param.name, type, isOptional = param.optional, isVararg = param.name == "...")
             }
-        val returned = (function.declaredReturns ?: function.inferredReturns).firstOrNull()
         return LuaFunctionType(
             params,
-            returned?.let { termType(node, it) } ?: LuaPrimitiveType.VOID,
+            returnType(node, function),
             typeParameters = function.generics.map { LuaGenericType(it) },
             declaredSignature = function.declaredSignature,
             implicitSelf = function.implicitSelf,
             countsArguments = function.paramTagged && isProjectSource(node.ref.fileId),
         )
+    }
+
+    /**
+     * The first declared return, else the first inferred one. A signature that declares none (`fun()`) returns
+     * `VOID`, as `TypeParser` reads it; a function that declares and infers none returns `UNKNOWN`, as the
+     * recursive engine reads a method with no `---@return` and an empty body's return slot (BUG-155).
+     */
+    private fun returnType(
+        node: LuaLinkAtom.Node,
+        function: LuaSymFunction,
+    ): LuaType {
+        val returned = (function.declaredReturns ?: function.inferredReturns).firstOrNull()
+        if (returned != null) return termType(node, returned)
+        return if (function.declaredReturns != null) LuaPrimitiveType.VOID else LuaPrimitiveType.UNKNOWN
     }
 
     /** BUG-38: the file is the project's own source, not a library root (`LuaTypesVisitor.isProjectSource`'s rule). */

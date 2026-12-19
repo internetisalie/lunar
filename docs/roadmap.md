@@ -105,10 +105,6 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-149 | A suffixed colon call a.b:m() does not resolve under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-150 | Under the linked engine a @field member has no source element and a method member's is its declaration | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-151 | The linked conversion drops a generic's bound, a generic base's arguments and a member type that mentions a class generic | todo | M | — | TYPE-25-06 (DR-11) | ✓ |
-| BUG-153 | Instance colon completion offers a fun-typed field under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
-| BUG-154 | A call through a fun-typed member is arity-checked at WARNING under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
-| BUG-155 | An empty-bodied method shows a nil return hint under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
-| BUG-156 | A colon method with an optional parameter is reported against a declared string\|fun() under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
 | BUG-164 | Every linked summary wants pg:string, which merges SCCs and may slow linking | todo | S | — | TYPE-25-06 (sweep) | ✓ |
 | BUG-157 | A debug session neither ends nor listens again when the debuggee disconnects | todo | M | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | BUG-158 | A debuggee that does not connect within 5 s is reported as an IDE internal error | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |

@@ -206,6 +206,7 @@ class LuaLinkedTypeConverterTest : LuaLinkedTestCase() {
         assertEquals(listOf("V"), names(keep.typeParameters))
     }
 
+    /** BUG-155: a function that declares and infers no return is `unknown`; a `fun()` that declares none is `void`. */
     fun testReturnSlots() {
         file(
             "f.lua",
@@ -213,7 +214,9 @@ class LuaLinkedTypeConverterTest : LuaLinkedTestCase() {
             "local function inferred() return \"s\" end",
             "---@return number",
             "local function declared() return \"s\" end",
-            "return { none = none, inferred = inferred, declared = declared }",
+            "---@type fun()",
+            "local signature",
+            "return { none = none, inferred = inferred, declared = declared, signature = signature }",
         )
         val export = module("f")
         val returns =
@@ -221,8 +224,11 @@ class LuaLinkedTypeConverterTest : LuaLinkedTestCase() {
                 "none",
                 "inferred",
                 "declared",
+                "signature",
             ).map { (member(export, it).type as LuaFunctionType).returnType }
-        assertEquals(listOf(LuaPrimitiveType.VOID, LuaPrimitiveType.STRING, LuaPrimitiveType.NUMBER), returns)
+        val expected =
+            listOf(LuaPrimitiveType.UNKNOWN, LuaPrimitiveType.STRING, LuaPrimitiveType.NUMBER, LuaPrimitiveType.VOID)
+        assertEquals(expected, returns)
     }
 
     fun testCyclicTable() {

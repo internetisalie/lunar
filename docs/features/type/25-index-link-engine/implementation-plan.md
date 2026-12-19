@@ -2004,7 +2004,8 @@ replaced until Phase 6. DR-20 is the one home for the triage this plan rests on;
 | BUG-149 (a suffixed colon call unresolved) | Phase 3 | navigation and arity on `a.b:m()` |
 | BUG-150 (linked member source elements) | Phase 3 | documentation and navigation of `@field` and method members |
 | BUG-151 (generic detail dropped by conversion) | Phase 3 | Gap 2.11's generic findings |
-| BUG-153 to BUG-156 (DR-20's suite table) | Phase 3 | each changes a finding or an R-07 surface |
+| BUG-153, BUG-154, BUG-156 (DR-20's suite table) | cancelled | not linked-engine defects. BUG-153 and BUG-154 are the recursive engine leaving compound `@field` types untyped, an accepted change whose expectations Phase 4 updates. BUG-156's remainder is hypotheses-only. |
+| BUG-155 (DR-20's suite table) | done | the converter's return for a function that declares and infers none |
 
 **Re-running DR-11.** DR-11's verdicts hold for the commit they ran at. Any change that lands after Phase 3's runs and
 moves a finding digest of a MAINT-60 sweep file, a corpus baseline line, or a type golden (a prerequisite's fix, a
@@ -2099,8 +2100,8 @@ cannot carry the rule; the summary gains a marker that only the first sets.
   `ProjectFileIndex.isInContent && !isInLibrary`, the rule of `LuaTypesVisitor.isProjectSource` (`:1094`, private
   to the visitor).
 - A cross-file call through a `fun(...)`-typed *member* (`M.f = function(a) end` under `---@type fun(a: number)`)
-  is arity-checked at `WARNING` today with the switch on, through CALL demand rather than `countsArguments`; that is
-  BUG-154, fixed before Phase 3, not by S-3.
+  is arity-checked at `WARNING` today with the switch on, through CALL demand rather than `countsArguments`. That
+  is correct, and the recursive engine's silence is the defect (BUG-154, cancelled); Phase 4 updates the expectation.
 
 **S-4: builtin class names.** `thread`, `userdata` and `lightuserdata` are `builtinType` in the LuaCATS grammar
 (`luacats.bnf:220`), so the summary reads them as `Prim` (`LuaSummaryTypeReader.kt:85`), and the converter maps a

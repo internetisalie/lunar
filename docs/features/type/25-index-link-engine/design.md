@@ -952,7 +952,10 @@ A value's atoms convert one by one, in atom order, into a set of distinct types:
   declaredSignature = fn.declaredSignature, implicitSelf = fn.implicitSelf, countsArguments)`: each
   `LuaSymParam(p, type, optional)` is `LuaParameter(p, type?.let { termType(node, it) } ?: UNKNOWN, isOptional =
   optional, isVararg = p == "...")`; `returnType` is
-  `termType` of the first of `fn.declaredReturns ?: fn.inferredReturns`, else `LuaPrimitiveType.VOID`;
+  `termType` of the first of `fn.declaredReturns ?: fn.inferredReturns`; with none, `LuaPrimitiveType.VOID` when
+  `fn.declaredReturns` is non-null (a `fun()` that declares no return, as `TypeParser` reads it) and
+  `LuaPrimitiveType.UNKNOWN` when it is null (no `---@return` and nothing inferred, as the recursive engine reads a
+  method with no `---@return` and an empty body's return slot; BUG-155);
   `typeParameters` is `fn.generics.map { LuaGenericType(it) }`. `countsArguments` is `fn.paramTagged`
   and the node's file in project content and not in a library (`ProjectFileIndex`), the recursive
   engine's rule for BUG-38 (`LuaTypesVisitor.countsArguments`).
