@@ -2140,7 +2140,7 @@ The `-PlinkedEngine` run includes `LuaFileDeclarationScanTest.testFirstWriteWins
 `MemberEnumerationMaterializationTest.testFirstWinsWithinAReceiver`, which DR-20 marks unverified: any of their
 assertions still failing becomes a filed bug that blocks Phase 3, never a pin.
 
-#### Phase 2: parity tooling (PR 2) [Must]
+#### Phase 2: parity tooling (PR 2) [Must] (done)
 The switch stays off; PR 2 changes no production code.
 Design §4.2's four measurements come from four runs here, because three already exist: the export paths from the
 link export sweep, the findings population from two MAINT-60 sweeps, the corpus findings from the corpus sweep, and
@@ -2205,6 +2205,18 @@ only the findings detail (`-PwithLinkParity`) is new.
 
 Gate: `cd tooling/corpus && python3 -m unittest test_link_parity` passes, each mutation shown red; the opt-in test
 compiles and is excluded from `run test`.
+
+**Phase 2 result: done.** `test_link_parity.py` has 8 tests, all pass, and each named mutation went red
+(`nextInt(i + 1)` gives `[p02, p03, p09]`; truncation gives `0.9501`). `sample` raises `ValueError` when `n` exceeds
+the population, as Python's `random.sample` does, so that `test_draw_small`'s mutation (`sample(rows, n)` without the
+`min`) is red; a slice would have passed it. The new `-PwithLinkParity` opt-in also accepts a missing
+`-PlinkParityDiffers` (the test then writes nothing). `LuaLinkParityFindingsTest` has one test per corpus member
+(like the sweeps) and skips a member with no `differs` line; a finding's message has its newlines folded to spaces
+so each finding stays on one line. `corpus-changes.tsv` goes to the on-dir and `differing-findings.tsv` to the
+findings dir. `compileTestKotlin ktlintCheck --rerun-tasks` is green. The two opt-ins were each run for one member
+on the libvirt builder: `LuaLinkExportSweepTest.testM01Telescope` (`mismatches.tsv` held the 2 rows that
+`engineKnownPaths=73 - engineKnownEqual=71` gives) and `LuaLinkParityFindingsTest` on two `ldoc` files
+(its pairs fed to `link_parity.py findings`).
 
 #### Phase 3: the parity gate, DR-11 (PR 3) [Must]
 All runs at one commit, PR 3's head with every prerequisite bug fixed, on the libvirt builder, after

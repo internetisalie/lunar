@@ -482,6 +482,19 @@ tasks {
             val linkSweepDir = layout.buildDirectory.dir("link-sweep").get().asFile
             doFirst { linkSweepDir.deleteRecursively() }
         }
+        // TYPE-25-06 Phase 2: the parity gate's findings detail. Its own opt-in (BUG-418):
+        // `./gradlew test -PwithLinkParity -PlinkParityDiffers=<file> --tests '*LinkParityFindings*'`, <file> holding
+        // `digest_agreement.py`'s `differs <member> <file>` lines.
+        if (!project.hasProperty("withLinkParity")) {
+            filter {
+                excludeTestsMatching("*LinkParityFindings*")
+                isFailOnNoMatchingTests = false
+            }
+        } else {
+            val linkParityDir = layout.buildDirectory.dir("link-parity").get().asFile
+            doFirst { linkParityDir.deleteRecursively() }
+            systemProperty("lunar.linkParity.differs", project.findProperty("linkParityDiffers")?.toString() ?: "")
+        }
         // TYPE-25-04 Phase 5: the relink sweep over the type corpus. Its own opt-in (BUG-418):
         // `./gradlew test -PwithRelinkSweep [-PnoSettle] --tests '*RelinkSweep*'`.
         if (!project.hasProperty("withRelinkSweep")) {

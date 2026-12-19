@@ -413,8 +413,7 @@ class LuaLinkExportSweepTest : BasePlatformTestCase() {
     ): LinkSweepRow {
         val files = run.files
         val sccs = forward.export.sccs
-        val coverage = Coverage()
-        files.forEach { coverage.add(run.engine[it.path], linkedKinds(forward.session, it.file)) }
+        val coverage = coverageOf(run, forward.session)
         return LinkSweepRow(
             member = run.name,
             files = files.size,
@@ -431,6 +430,21 @@ class LuaLinkExportSweepTest : BasePlatformTestCase() {
             engineKnownPaths = coverage.engineKnownPaths,
             engineKnownEqual = coverage.engineKnownEqual,
         )
+    }
+
+    /** DR-02's figure for one member; its mismatches go to `mismatches.tsv` (TYPE-25-06 design 4.2). */
+    private fun coverageOf(
+        run: MemberRun,
+        session: LuaLinkSession,
+    ): Coverage {
+        val coverage = Coverage()
+        run.files.forEach {
+            coverage.add(FileKinds(run.name, it.path, run.engine[it.path], linkedKinds(session, it.file)))
+        }
+        if (coverage.mismatches.isNotEmpty()) {
+            File(outputDir, "mismatches.tsv").appendText(coverage.mismatches.joinToString("") { it + "\n" })
+        }
+        return coverage
     }
 
     /** `R` from the export, `G:<name>` from R2's value of each global the file's summary declares. */
@@ -494,16 +508,23 @@ class LuaLinkExportSweepTest : BasePlatformTestCase() {
     }
 }
 
+/** One file's engine-known kinds against the linker's, for [Coverage.add] (TYPE-25-06 design 4.2). */
+private class FileKinds(
+    val member: String,
+    val file: String,
+    val engine: Map<String, String>?,
+    val linked: Map<String, String>,
+)
+
 /** DR-02's figure: engine-known paths whose kinds match, over engine-known paths. */
 private class Coverage {
     var engineKnownPaths = 0
     var engineKnownEqual = 0
     var engineNotRead = 0
+    val mismatches = mutableListOf<String>()
 
-    fun add(
-        engine: Map<String, String>?,
-        linked: Map<String, String>,
-    ) {
+    fun add(kinds: FileKinds) {
+        val engine = kinds.engine
         if (engine == null) {
             engineNotRead++
             return
@@ -511,7 +532,12 @@ private class Coverage {
         engine.forEach { (path, kind) ->
             if (kind != "?") {
                 engineKnownPaths++
-                if (linked[path] == kind) engineKnownEqual++
+                val linkedKind = kinds.linked[path]
+                if (linkedKind == kind) {
+                    engineKnownEqual++
+                } else {
+                    mismatches += "${kinds.member}\t${kinds.file}\t$path\t$kind\t$linkedKind"
+                }
             }
         }
     }
