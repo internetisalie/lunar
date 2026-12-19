@@ -35,7 +35,8 @@ class LuaSummaryIndex : FileBasedIndexExtension<String, LuaSummaryEntry>() {
     override fun getIndexer(): DataIndexer<String, LuaSummaryEntry, FileContent> = indexer
 
     // 6 -> 7 (BUG-137/BUG-138): `@field package` is a scope, and a `---` block after a `--` line is read.
-    override fun getVersion(): Int = 7
+    // 7 -> 8 (BUG-152/BUG-162/BUG-163): class tables keep first writes and adopt a bare-tagged global's fields.
+    override fun getVersion(): Int = 8
 
     override fun dependsOnFileContent(): Boolean = true
 

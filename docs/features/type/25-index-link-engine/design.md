@@ -287,7 +287,7 @@ and nothing after it can be summarized. A file's summary is a function of its PS
 A collected comment that no site hosts is a bare tag.
 
 After the pass it processes only what it collected: bare `@class` and `@alias` tags, then each
-deferred I5 write. Canonical numbering and serialization are one further walk, over the summary, not the PSI.
+deferred I5 write, then the first-write rule of I5 over every table with a `className`. Canonical numbering and serialization are one further walk, over the summary, not the PSI.
 
 Rules, each one an engine behaviour the summary must keep:
 
@@ -296,8 +296,8 @@ Rules, each one an engine behaviour the summary must keep:
 | I1 | `return e` at top level | `export` gets slot 0 of `e` |
 | I2 | `local x = e`, `x = e`, `function x()`, Lua 5.5 `global x = e` and `global function x()` (`LuaGlobalVarDecl`, `LuaGlobalFuncDecl`) | the variable's cell gets `e`; the 5.5 forms always make a `globals` entry; a variable stays a `VarRef` in every expression that reads it (it is never folded into its value). A free name not declared in the file becomes `Global(name)` on read and a `globals` entry on write |
 | I3 | `{ k = v, ... }` | a `LuaSymTable` with those fields; positional values join `indexValue` |
-| I4 | `---@class C: A, B<T>` with `@field`s, hosted or bare | the annotated table (or a new table inheriting the host's non-table value) gets `className = C`, bases `ClassRef(A)`, `ClassRef(B, [T])`, fields from `LuaCatsDeclarations.fieldMembers`, each named in `declaredFields` and replacing any value written to it before (so a repeated `@field` is last-wins); listed in `classParts[C]` |
-| I5 | `function C:m`, `function C.f`, `C.x = v`, `self.x = v` in a method of C | the field joins C's table when C names an in-file table, unless the table's `declaredFields` holds it, when the write adds nothing. When `C` is not declared in the file, the write is a class part **only if** the file has a `---@class` tag whose `LuaCatsDeclarations.classHeadName` is `C`: then a `methodPart` table for class C, listed in `classParts[C]`. Otherwise it is a `pg:C` patch (I12). Whether `C` is declared is decided at the write, during the walk: `C` is declared when a local `C` is in scope or `C`'s variable has a table value written before the write. The `@class` test reads only the file's own text, and is decided after the walk from the heads it collected. Every direct member write rooted at `C` is deferred this way, whatever form it takes (`function C:m`, `C.x = v`, `self.x = v`); a deeper write such as `C.a.b = v` is always a `pg:C` patch, and the patches that were not class parts are added after the walk, in walk order |
+| I4 | `---@class C: A, B<T>` with `@field`s, hosted or bare | the annotated table (or a new table inheriting the host's non-table value) gets `className = C`, bases `ClassRef(A)`, `ClassRef(B, [T])`, fields from `LuaCatsDeclarations.fieldMembers`, each named in `declaredFields` and replacing any value written to it before (so a repeated `@field` is last-wins); listed in `classParts[C]`. A bare tag whose head `C` is a global the file assigns (as `---@class wx` above a file's first statement `wx = {}`, which hosts nothing) also takes the fields of the tables the file assigns to that global, except those its `@field`s declare, and declares those the global's table declares; the global's own value is unchanged (BUG-152) |
+| I5 | `function C:m`, `function C.f`, `C.x = v`, `self.x = v` in a method of C | the field joins C's table when C names an in-file table, unless the table's `declaredFields` holds it, when the write adds nothing. When `C` is not declared in the file, the write is a class part **only if** the file has a `---@class` tag whose `LuaCatsDeclarations.classHeadName` is `C`: then a `methodPart` table for class C, listed in `classParts[C]`. Otherwise it is a `pg:C` patch (I12). Whether `C` is declared is decided at the write, during the walk: `C` is declared when a local `C` is in scope or `C`'s variable has a table value written before the write. The `@class` test reads only the file's own text, and is decided after the walk from the heads it collected. Every direct member write rooted at `C` is deferred this way, whatever form it takes (`function C:m`, `C.x = v`, `self.x = v`); a deeper write such as `C.a.b = v` is always a `pg:C` patch, and the patches that were not class parts are added after the walk, in walk order. A field of a table with a `className` keeps only its first write in source order, a method body's `self` writes included, as the engine's class door keeps the first (BUG-162); other tables keep the union of their writes |
 | I6 | `X:extend()`, `:derive()`, `:inherit()`, `:new_class()`, `:subclass()`; `Class(Base)`, `class("Name", Base)`, `subClass(Base)`; `setmetatable(t, mt)` | a table inheriting `X`, the first non-string, non-constructor argument, or `Field(mt, "__index")`; `nameFromBase` points at that base. A table-constructor argument (`Class{ ... }`, `class("N", Base, { ... })`) holds the class's members and is the class table itself, walked like any table, so its methods and writes appear; every non-string argument is walked in source order, and the first one that is not a table constructor is the base |
 | I7 | `p.k = v` where `p` is declared `---@param p C` or `---@type C` | attached to class C as a `methodPart` **only if** `v` is a function definition, or `p` is `self` inside a method of C. Otherwise it is a `pc:C` patch (I12), seen only through reads rooted at a `C`-typed variable, never as a class member (Risk 1.3) |
 | I8 | `---@type T`, `---@return T`, `---@param p T`, `---@alias N T` | `LuaSummaryTypeReader.read` of the tag's `LuaCatsType`: a declared type replaces the inferred one, as the engine's declaration wins. `---@type T` on a field write `t.k = v` into an own table also names `k` in `declaredFields`, replacing what was written to it before |
@@ -387,7 +387,11 @@ in the same session that hits it records what the first did.
   - `Class(n, args)`, with `n`'s class generics bound to `args` (as `<T>@c:<n>`), over every `classParts[n]` table of every
     owner of `c:n`: if any part has `k`, the join of those parts' `fields[k]`, one contribution per part, restricted
     to the parts whose `declaredFields` holds `k` when any does;
-    else the join over every part's bases, one contribution per base as above;
+    else the join over every part's bases, one contribution per base as above. Except: when no part declares `k`
+    and some owner of `pg:n` has a function-valued patch of path `[k]`, the answer is the join of those patches
+    (`LuaLinkPatches.classFunctions`), as the engine's class door reads `function n.k()` anywhere before a write to
+    the declaring local (BUG-163); a class's member names include those patches' names
+    (`LuaLinkPatches.classFunctionNames`);
   - `Prim(string)`: `member(Class("string", []), k)`, as the string metatable does;
   - any other atom: `Unknown("field-of-<kind>")`.
 
@@ -563,8 +567,8 @@ by URL. Owners are exactly the files whose summary declares the name or carries 
 
 **Wants.** A summary wants, for every occurrence in its roots and reachable nodes: for `Require(m)`, module
 `m` and key `p:m`; for `Global(g)`, `g:g` and `pg:g`; for `ClassRef(n)`, a table's `className = n` and a
-`---@type`/`---@param` class root, `c:n` and `pc:n`; for `Str(v)`, `c:v`. Every summary also wants
-`c:string`, for R3 on `Prim(string)`.
+`---@type`/`---@param` class root, `c:n`, `pc:n` and `pg:n`; for `Str(v)`, `c:v` and `pg:v`. Every summary also wants
+`c:string` and `pg:string`, for R3 on `Prim(string)`. The `pg:` keys are R3's class functions.
 
 **Edges** go from a file to R1's module file for each wanted module, and to every file of `owners(key)`
 for each wanted key. A patch's cell belongs to the patcher, and every reader whose chain can match it
@@ -597,7 +601,8 @@ kind 5 to 15 for STRUCT_VAR, STRUCT_TABLE, STRUCT_FUNCTION, CLASS, ALIAS, GLOBAL
 MODULE, DECL and SUMMARY. The STRUCT kinds carry a file id and the variable's, table's or function's canonical id; CLASS,
 ALIAS and GLOBAL_DECL a file id and a name id; DECL a file id and the name id of a declaration path; SUMMARY a
 file id and index 0; PATCH_KEY the patcher's file id and the name id of `<key>|<path>`
-(the patch key of §3.4, `LuaPatchKeys.keyOf`, and the dotted field path); OWNERS and MODULE file id 0 and the
+(the patch key of §3.4, `LuaPatchKeys.keyOf`, and the dotted field path), or of `<key>|`, whose rendering is the
+sorted names of the file's one-step function patches under that key, read by R3's member names; OWNERS and MODULE file id 0 and the
 name id of the index key or module string. Entries are fine-grained because a per-file STRUCT or PATCHES entry
 seeds every reader of anything in the file: a patch in a file owning `pg:vim` keys then reseeds every `vim.*`
 lookup (DR-14, Coarse entries). An index must fit 28 bits: `LuaLinkKeys` rejects a larger one, and the relink

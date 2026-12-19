@@ -69,7 +69,8 @@ internal class LuaLinkMembers(
 
     /**
      * The parts that hold the member, one contribution each, only the parts declaring it when any does (design §3.2
-     * I4, I5); else every part's bases.
+     * I4, I5); else the functions declared on the class's global name in files without its `@class` (BUG-163), which
+     * the recursive engine's class door ranks above the declaring local's own writes; else every part's bases.
      */
     private fun classMember(
         atom: LuaLinkAtom.Class,
@@ -77,7 +78,12 @@ internal class LuaLinkMembers(
     ): LuaLinkValue {
         val parts = classParts(atom.name)
         val holding = parts.filter { (_, table) -> name in table.fields }
-        val own = holding.filter { (_, table) -> name in table.declaredFields }.ifEmpty { holding }
+        val declared = holding.filter { (_, table) -> name in table.declaredFields }
+        if (declared.isEmpty()) {
+            val functions = eval.patches.classFunctions(atom.name, name)
+            if (functions.atoms.isNotEmpty()) return functions
+        }
+        val own = declared.ifEmpty { holding }
         if (own.isNotEmpty()) {
             return eval.join(
                 own.mapNotNull { (file, table) ->
@@ -153,11 +159,13 @@ internal class LuaLinkMembers(
         if (!seen.add(atom.key)) return names
         when {
             atom is LuaLinkAtom.Node && atom.ref.kind == NodeKind.TABLE -> names += tableMemberNames(atom, seen)
-            atom is LuaLinkAtom.Class ->
+            atom is LuaLinkAtom.Class -> {
                 classParts(atom.name).forEach { (file, table) ->
                     names += table.fields.keys
                     names += baseMemberNames(LuaLinkSite(file, classEnv(file, atom)), table.bases, seen)
                 }
+                names += eval.patches.classFunctionNames(atom.name)
+            }
         }
         return names
     }

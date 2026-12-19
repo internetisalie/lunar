@@ -25,7 +25,7 @@ internal class LuaLinkShows(
             .associate { (key, indices) ->
                 LuaLinkKeys.entry(LuaLinkEntryKind.PATCH_KEY, fileId, names.id(key.orEmpty())) to
                     indices.joinToString("\n") { text.patch(summary.patches[it]) }
-            }
+            } + nameFunctionKeys(fileId, summary, names)
 
     val declarations: Map<Long, String> =
         summary.declarations.entries.associate { (path, term) ->
@@ -42,6 +42,26 @@ internal class LuaLinkShows(
     val globals: Set<String> = summary.globals.keys
 
     val definitions: Map<Long, String> = LuaShowDefinitions(fileId, summary, text).all()
+
+    /**
+     * BUG-163: per patch key, the path-less entry `<key>|` listing the one-step function patches' names, which a
+     * class's member enumeration reads (`LuaLinkPatches.classFunctionNames`), so a new `function C.m()` in a file
+     * that already owns the key moves it.
+     */
+    private fun nameFunctionKeys(
+        fileId: Int,
+        summary: LuaFileSummary,
+        names: LuaLinkNames,
+    ): Map<Long, String> =
+        summary.patches
+            .filter { LuaPatchKeys.isNameFunction(it) }
+            .groupBy { LuaPatchKeys.keyOf(it) { local -> summary.vars[local] } }
+            .filterKeys { it != null }
+            .entries
+            .associate { (key, patches) ->
+                LuaLinkKeys.entry(LuaLinkEntryKind.PATCH_KEY, fileId, names.id("$key|")) to
+                    patches.map { it.path.single() }.toSortedSet().joinToString(",")
+            }
 
     private fun patchKeyOf(
         summary: LuaFileSummary,

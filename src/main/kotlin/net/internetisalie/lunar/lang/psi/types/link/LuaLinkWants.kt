@@ -14,8 +14,11 @@ data class LuaLinkWants(
         /** Every summary wants `c:string`, for R3 on `Prim(string)`. */
         const val STRING_CLASS_KEY = "c:string"
 
+        /** And `pg:string`, the functions declared on the name `string` (`function string.trim()`, BUG-163). */
+        const val STRING_FUNCTIONS_KEY = "pg:string"
+
         fun of(summary: LuaFileSummary): LuaLinkWants {
-            val keys = sortedSetOf(STRING_CLASS_KEY)
+            val keys = sortedSetOf(STRING_CLASS_KEY, STRING_FUNCTIONS_KEY)
             val modules = sortedSetOf<String>()
             summary.terms.forEach { term -> addTermWants(term, keys, modules) }
             summary.tables.forEach { table -> table.className?.let { addClassWants(it, keys) } }
@@ -37,17 +40,22 @@ data class LuaLinkWants(
                     keys += "pg:${term.name}"
                 }
                 is LuaSymType.ClassRef -> addClassWants(term.name, keys)
-                is LuaSymType.Str -> keys += "c:${term.value}"
+                is LuaSymType.Str -> {
+                    keys += "c:${term.value}"
+                    keys += "pg:${term.value}"
+                }
                 else -> Unit
             }
         }
 
+        /** A class's parts, its typed-variable patches, and the functions declared on its global name (BUG-163). */
         private fun addClassWants(
             name: String,
             keys: MutableSet<String>,
         ) {
             keys += "c:$name"
             keys += "pc:$name"
+            keys += "pg:$name"
         }
     }
 }

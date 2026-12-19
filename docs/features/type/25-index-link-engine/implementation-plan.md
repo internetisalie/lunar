@@ -1998,14 +1998,13 @@ replaced until Phase 6. DR-20 is the one home for the triage this plan rests on;
 |---|---|---|
 | BUG-137 (`@field package`) | Phase 3 | it changes both engines' answers (Gap 2.8) |
 | BUG-138 (a LuaCATS block after a `--` line) | Phase 3 | the same; DR-20 sample S02 |
-| BUG-146 (a `@class` host local checked as the union) | Phase 3 | a linked-only false `ERROR` in druid's `component.create` modules (DR-20 S03) |
+| BUG-146 (a `@class` host local checked as the union) | Phase 3 | a false `ERROR` in druid's `component.create` modules (DR-20 S03); the cause is in the shared checker (the bug's trace) |
 | BUG-147 (a settled snapshot stale after a callee edit) | Phase 3 | a finding that does not follow an edit (DR-20's suite table) |
 | BUG-148 (a bare library `@class` has no members) | Phase 3 | completion and member findings on `package.` and on stub classes |
 | BUG-149 (a suffixed colon call unresolved) | Phase 3 | navigation and arity on `a.b:m()` |
 | BUG-150 (linked member source elements) | Phase 3 | documentation and navigation of `@field` and method members |
 | BUG-151 (generic detail dropped by conversion) | Phase 3 | Gap 2.11's generic findings |
-| BUG-152 to BUG-156 (DR-20's suite table) | Phase 3 | each changes a finding or an R-07 surface |
-| BUG-162, BUG-163 (DR-20's two unverified tests, still failing after Phase 1) | Phase 3 | each changes a finding |
+| BUG-153 to BUG-156 (DR-20's suite table) | Phase 3 | each changes a finding or an R-07 surface |
 
 **Re-running DR-11.** DR-11's verdicts hold for the commit they ran at. Any change that lands after Phase 3's runs and
 moves a finding digest of a MAINT-60 sweep file, a corpus baseline line, or a type golden (a prerequisite's fix, a

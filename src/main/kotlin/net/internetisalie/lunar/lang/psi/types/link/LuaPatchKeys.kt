@@ -34,4 +34,7 @@ internal object LuaPatchKeys {
             else -> null
         }
     }
+
+    /** A one-step patch whose value is a function: what `function C.m()` writes into a name the file does not declare. */
+    fun isNameFunction(patch: LuaSummaryPatch): Boolean = patch.path.size == 1 && patch.value is LuaSymType.FunctionRef
 }

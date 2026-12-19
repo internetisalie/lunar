@@ -63,10 +63,11 @@ internal class LuaLinkPatches(
         return writes.getOrNull(term.local)?.singleOrNull()?.let { chainOf(file, it, depth + 1) }
     }
 
-    /** The cells of [owner]'s patches with [target]'s key and path; records that PATCH_KEY entry. */
+    /** The cells of [owner]'s patches with [target]'s key and path, and [accepted] values; records that PATCH_KEY entry. */
     private fun matching(
         owner: LuaLinkFile,
         target: LuaLinkChain,
+        accepted: (LuaSymType) -> Boolean = { true },
     ): LuaLinkValue {
         eval.recorder?.takeIf { it.isOpen }?.named(
             LuaLinkEntryKind.PATCH_KEY,
@@ -76,11 +77,47 @@ internal class LuaLinkPatches(
         return LuaLinkEval.union(
             owner.summary.patches.indices
                 .filter { owner.patchKeys[it] == target.key && owner.summary.patches[it].path == target.path }
+                .filter { accepted(owner.summary.patches[it].value) }
                 .map { eval.cells.patch(owner, it) },
         )
     }
 
+    /**
+     * BUG-163: the functions declared on the global name of class [className] (`function C.m()`) in files with no
+     * `@class C`, member [name]: `pg:C` patches of path `[name]`, which the recursive engine's class door reads as
+     * methods of `C` wherever they are declared.
+     */
+    fun classFunctions(
+        className: String,
+        name: String,
+    ): LuaLinkValue {
+        val target = LuaLinkChain(classFunctionKey(className), listOf(name))
+        return LuaLinkEval.union(
+            eval.inputs.files
+                .owners(target.key)
+                .mapNotNull { eval.cells.summaryOf(it) }
+                .map { owner -> matching(owner, target) { it is LuaSymType.FunctionRef } },
+        )
+    }
+
+    /** The member names [classFunctions] answers for; records each owner's path-less PATCH_KEY entry of the key. */
+    fun classFunctionNames(className: String): Set<String> {
+        val key = classFunctionKey(className)
+        return eval.inputs.files
+            .owners(key)
+            .mapNotNull { eval.cells.summaryOf(it) }
+            .flatMapTo(sortedSetOf()) { owner ->
+                eval.recorder?.takeIf { it.isOpen }?.named(LuaLinkEntryKind.PATCH_KEY, owner.fileId, "$key|")
+                owner.summary.patches.indices
+                    .map { owner.summary.patches[it] to owner.patchKeys[it] }
+                    .filter { (patch, patchKey) -> patchKey == key && LuaPatchKeys.isNameFunction(patch) }
+                    .map { (patch, _) -> patch.path.single() }
+            }
+    }
+
     private companion object {
         const val MAX_CHAIN_DEPTH = 10
+
+        fun classFunctionKey(className: String): String = "pg:$className"
     }
 }

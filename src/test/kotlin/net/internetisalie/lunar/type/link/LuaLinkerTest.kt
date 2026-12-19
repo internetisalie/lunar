@@ -140,22 +140,24 @@ class LuaLinkerTest : BasePlatformTestCase() {
         }
     }
 
+    /** A plain table joins its writes; a class table keeps its first (BUG-162, design §3.2 I5). */
     fun testJoinKeepsOwnUnknown() {
-        add(
-            "l.lua",
-            lua(
-                "---@class L",
-                "local L = {}",
-                "function L:init(opts)",
-                "  self.items = opts.items",
-                "  self.items = {}",
-                "end",
-                "return L",
-            ),
-        )
+        val l =
+            add(
+                "l.lua",
+                lua(
+                    "local L = {}",
+                    "function L.init(opts)",
+                    "  L.items = opts.items",
+                    "  L.items = {}",
+                    "end",
+                    "return L",
+                ),
+            )
 
         inSession { session ->
-            assertEquals("{T0{}B[]}", session.render(session.linkedClass("L")?.members?.get("items")))
+            val export = requireNotNull(session.export(l.virtualFile))
+            assertEquals("{T0{}B[]}", session.render(session.reader.member(export, "items")))
         }
     }
 

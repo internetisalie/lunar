@@ -82,6 +82,23 @@ Each premise the design treats as fixed, and whether it is fixed.
   starts: narrowing the `pg:` wants of definition-library files (DR-04: telescope has 2242 library-to-library,
   790 member-to-library and 532 library-to-member `pg:` edges), and replacing the universal `c:string` want.
 - **Owner**: TYPE-25-04 (Phase 5), with design §3.4 reopened by the supervisor on a fail.
+- **`pg:` wants of BUG-163.** Every summary wants `pg:string`, and every class reference `pg:<class>`, so each file
+  that declares `function string.f()` (or `function C.f()` without `@class C`) is an edge target of every reader.
+  Its SCC then absorbs every file of its own require closure that reads strings. Measured with
+  `LuaLinkExportSweepTest` (`-PwithLinkSweep`), one run per side, `372e5b3a` against the fix; the sweep reports
+  SCCs and linked files, not edges, so the edge count is not measured:
+
+  | Member | String patchers | Largest SCC | SCCs | Linked files | Link ms (URL / reverse order) |
+  |---|---|---|---|---|---|
+  | snabb | `core/lib.lua` (`string:split`) | 26 → 44 | 30 → 14 | 60 → 60 | 238 → 239 / 89 → 122 |
+  | ldoc | `ldoc/builtin/string.lua` | 3 → 6 | 36 → 33 | 38 → 38 | 29 → 30 / 30 → 31 |
+  | luals, awesome, kong | 3, 2, 1 files | unchanged (20, 8, 68) | unchanged | unchanged | 300 → 345, 78 → 82, 914 → 764 / 177 → 271, 63 → 93, 715 → 570 |
+  | telescope, gitsigns, blinkcmp, differ (this risk's) | none | unchanged (190, 194, 233, 193) | unchanged | unchanged | 4278 → 5096, 2822 → 3007, 2669 → 3588, 2707 → 2908 / 3121 → 3344, 2513 → 2750, 2539 → 3702, 2481 → 2634 |
+
+  The four members of this risk have no string patcher and their SCCs do not move, yet all eight of their link times
+  rose (7% to 46%). One run per side does not separate that from noise, nor from the per-member `pg:<class>` owner
+  lookups that R3 now makes. Narrowing is open: `pg:string` wanted only where a string method is read, and the
+  class-function lookups cached per class.
 
 ### Risk 1.7: What DR-14 did not measure
 TYPE-25-04 ships the monotone link, the settled link and the DRed relink on DR-14's evidence. The first four
@@ -1848,21 +1865,21 @@ relink p99 at most 25 ms in differ and gitsigns.
   | No parameter optional (Gap 2.11) | 22 of 121 | S-1; the prototype turned all 22 green |
   | `countsArguments` not carried, so BUG-38's cross-file count never fires | 5 of 121 | S-3 |
   | Primitive conversion: `thread` and `userdata` become `unknown` (linked-wrong); `integer` against `number`, `table` against `{ }`, `void` against `unknown` (equivalent; `MemberEnumerationDestubTest.testAFileWithImplicitAssignmentsKeepsEveryMember` is a `table` against `{ }`) | 7 of 121 | S-4, and Phase 4's expectation updates |
-  | A declared `@field` widened by writes, so a wrong field value is not reported, or a duplicate `@field` joined rather than last-wins (`testUnhostedDuplicateFieldInOneCommentIsLastWins`), or a `@field` joined with a same-named write in its class's own file (`MemberEnumerationMaterializationTest.testFirstWinsWithinAReceiver`, unverified; `MemberEnumerationDestubTest.testADeclaredFieldStillOutranksAnImplicitAssignment`; `LuaImplicitFieldsTest.testExplicitFieldTakesPrecedence`) | 8 of 121 | S-2; the prototype turned the first 5 green; the 3 named were not run with it |
-  | First write wins without a `@field`: receiver and `self` writes of one field joined (`LuaFileDeclarationScanTest.testFirstWriteWinsAcrossReceiverAndSelfWrites`, unverified) | 1 of 121 | not covered by S-2; Phase 1's gate re-runs it, and a failure is a filed bug that blocks Phase 3 |
-  | Stale after an edit: the settled snapshot differs from a full rebuild | 3 of 121 | BUG-147 |
-  | A bare stdlib `@class` (`package`) has no members, and neither does a stub class's project-declared method | 3 of 121 | BUG-148 |
+  | A declared `@field` widened by writes, so a wrong field value is not reported, or a duplicate `@field` joined rather than last-wins (`testUnhostedDuplicateFieldInOneCommentIsLastWins`), or a `@field` joined with a same-named write in its class's own file (`MemberEnumerationMaterializationTest.testFirstWinsWithinAReceiver`, unverified; `MemberEnumerationDestubTest.testADeclaredFieldStillOutranksAnImplicitAssignment`; `LuaImplicitFieldsTest.testExplicitFieldTakesPrecedence`) | 8 of 121 | S-2; the prototype turned the first 5 green; the 3 named were not run with it. `testFirstWinsWithinAReceiver`'s `shared` assertion is BUG-163's, which makes it pass |
+  | First write wins without a `@field`: receiver and `self` writes of one field joined (`LuaFileDeclarationScanTest.testFirstWriteWinsAcrossReceiverAndSelfWrites`, unverified) | 1 of 121 | BUG-162, which makes it pass |
+  | Stale after an edit: the settled snapshot differs from a full rebuild | 3 of 121 | BUG-147. `LuaSourceChangeTrackerTest.testAMethodDeclaredLaterInAnotherFile_MAINT63_TC14_method` passes with BUG-163's fix (the later file's `function C.m()` is a class member and its PATCH_KEY entries are read) |
+  | A bare stdlib `@class` (`package`) has no members, and neither does a stub class's project-declared method | 3 of 121 | BUG-148. All 3 pass with the fixes of BUG-152 (a bare `@class` takes its global's fields) and BUG-163 (a class name's functions are members) |
   | A suffixed colon call `a.b:m()` does not resolve through the linked receiver | 1 of 121 | BUG-149 |
   | Member source elements: a `@field` member's is null, so it has no documentation; a method member's is its `LuaFuncDecl`, not inside its name | 7 of 121 | BUG-150 |
   | Generic limits of Gap 2.11: a bound, a generic base's arguments, a member that mentions a class generic | 8 of 121 | BUG-151 |
-  | A `@class` host local checked as a union: conformance case `assign-type-mismatch-030` moves `agree` to `false-report` | 1 of 121 | BUG-146 |
-  | A library `@class` hosted on a global assignment has no class-door members, and loses its methods from completion (`LuaReceiverMemberDoorParityTest` union and inheritance, `MemberEnumerationMetamethodTest` global class, `MemberEnumerationGoldenTest` `wx\|class\|<none>`, and `MemberEnumerationMaterializationTest.testEveryLuaFileTypeRegistrationContributesMembers`, which gets `[]`) | 5 of 121 | BUG-152 |
+  | A `@class` host local checked as a union: conformance case `assign-type-mismatch-030` moves `agree` to `false-report` | 1 of 121 | BUG-146: a defect of the shared checker, which flows a `@class` local's initializer into its variable alongside the class; a one-file `---@class B: A` / `local b = a` reports under both engines |
+  | A library `@class` hosted on a global assignment has no class-door members, and loses its methods from completion (`LuaReceiverMemberDoorParityTest` union and inheritance, `MemberEnumerationMetamethodTest` global class, `MemberEnumerationGoldenTest` `wx\|class\|<none>`, and `MemberEnumerationMaterializationTest.testEveryLuaFileTypeRegistrationContributesMembers`, which gets `[]`) | 5 of 121 | BUG-152. With it, the union, inheritance and file-type tests pass; the metamethod test fails only at BUG-153's assertion, and the golden only at other rows' lines |
   | Instance colon completion offers a `fun`-typed field (`v:` offers `__add`; `MemberEnumerationMetamethodTest` local class) | 1 of 121 | BUG-153 |
   | A cross-file call through a `fun(...)`-typed member is arity-checked at `WARNING` (`LuaDotCallExplicitSelfTest.testColonCallOfParameterlessFunFieldIsSilent`; the probe below) | 1 of 121 | BUG-154 |
   | An empty-bodied method gets a `: nil` return hint (`LuaParameterInlayHintsTest.testUnionMethodParameterHints`) | 1 of 121 | BUG-155 |
   | A colon method with an optional parameter, passed where `string\|fun()` is declared, is reported: `fun(opts?) is not assignable to union fun() \| string` (`LuaDotCallExplicitSelfTest`'s dry-run case) | 1 of 121 | BUG-156 |
   | Passes with the S-1 and S-2 prototypes together (`LuaMemberDemandHubTest` case05) | 1 of 121 | S-1, S-2 |
-  | Equivalent: the same conflict reported at the same site with each union arm named (`LuaDotCallExplicitSelfTest` `testDotFunctionValueCalledWithSelfStillReports`, `testDotRedefinitionOfColonMemberStillReports`), one supertype set de-duplicated (`testUnhostedClassAccumulatesDuplicateSupertypes`), and a dot and a colon declaration of one member joined where the recursive engine takes the first in file order (`MemberEnumerationMaterializationTest.testDotColonCollisionResolvesToTheFirstDeclarationInFileOrder`; at run time the last assignment wins, so neither engine's single answer is the rule) | 4 of 121 | Phase 4's expectation updates |
+  | Equivalent: the same conflict reported at the same site with each union arm named (`LuaDotCallExplicitSelfTest` `testDotFunctionValueCalledWithSelfStillReports`, `testDotRedefinitionOfColonMemberStillReports`), one supertype set de-duplicated (`testUnhostedClassAccumulatesDuplicateSupertypes`), and a dot and a colon declaration of one member joined where the recursive engine takes the first in file order (`MemberEnumerationMaterializationTest.testDotColonCollisionResolvesToTheFirstDeclarationInFileOrder`; at run time the last assignment wins, so neither engine's single answer is the rule; BUG-162's first-write rule makes it pass) | 4 of 121 | Phase 4's expectation updates |
   | Engine-wrong: the global door no longer hoists `Shapes.nested.deep` (BUG-430; `testTheCompletionDoorReproducesTheGlobalDoorExceptForBug430`) | 1 of 121 | Phase 4's expectation updates |
   | Hypotheses only: the expected lists hold `HYPOTHESIS` findings the linked engine does not raise, or the reverse (`LuaAnnotatedClassDiagnosticsTest` both, `LuaMemberDemandHubTest` case02 and case03, `LuaTableGuardComplementTest`) | 5 of 121 | Phase 4's expectation updates |
   | A measurement of the checker moved, no finding: graph closure size (`LuaMemberDemandHubTest` case01 `[1231, 2431, 4831]` against `[984, 1944, 3864]`, its ratio and ceiling bounds still holding; case07 61 against 48) and READ re-derivations (`LuaTypeGraphRootResolutionBudgetTest` 809 against a budget of 700) | 3 of 121 | Phase 4's expectation updates, with TYPE-25-R-09 as the cost gate |
@@ -1982,8 +1999,8 @@ relink p99 at most 25 ms in differ and gitsigns.
     (`countsArguments`), S-4 (builtin classes). S-1 and S-2 are prototyped above; S-3 and S-4 are specified from the
     failing tests' messages, the probe above and the code they name.
   - Fixed before DR-11 by their own bugs, each changing a finding or an R-07 surface: BUG-137, BUG-138, and
-    BUG-146 to BUG-156, each reproduced by the tests named in its row above. BUG-152 may share BUG-148's cause;
-    that has not been checked.
+    BUG-146 to BUG-156, each reproduced by the tests named in its row above. BUG-152 shares the cause of
+    BUG-148's `package` case (a bare `@class` on a file's first statement), and BUG-163 that of its stub-class case.
 
 ## Technical Debt & Future Work
 - **TBD: dynamic `require(expr)`.** A hole with no module name stays unknown (design §3.6). Resolving

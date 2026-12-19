@@ -31,7 +31,20 @@ class LuaLinkGraphTest : BasePlatformTestCase() {
 
         assertEquals(sortedSetOf("m"), wants.modules)
         assertEquals(
-            sortedSetOf("c:Box", "c:Name", "c:string", "g:Foo", "g:f", "p:m", "pc:Box", "pg:Foo", "pg:f"),
+            sortedSetOf(
+                "c:Box",
+                "c:Name",
+                "c:string",
+                "g:Foo",
+                "g:f",
+                "p:m",
+                "pc:Box",
+                "pg:Box",
+                "pg:Foo",
+                "pg:Name",
+                "pg:f",
+                "pg:string",
+            ),
             wants.keys,
         )
     }
