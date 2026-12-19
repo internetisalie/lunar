@@ -2,6 +2,11 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **A `@class` local built from another value is that class** (BUG-146). A local declared `---@class B: A` and
+  initialized from a value of another type, such as `local b = a` or `local M = component.create("p")`, was typed as
+  the union of that value and `B`, so `return self` in a method declared `---@return B` was reported as
+  *`{ ... } | A | B` is not assignable to `B`*. As in LuaLS, such a local is now its class; a table constructor
+  initializer (`local M = {}`) still supplies the class's fields.
 - **A debug session ends when its debuggee goes away** (BUG-157, BUG-158). When the debuggee closed its
   connection, the session stayed up showing *Connected*, or its last paused frames, and stepping did nothing; it now
   ends. A program that keeps running after closing its connection, as with `mobdebug.done()`, is detached rather

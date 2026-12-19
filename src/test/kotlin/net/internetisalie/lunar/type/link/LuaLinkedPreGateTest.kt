@@ -56,6 +56,29 @@ class LuaLinkedPreGateTest : LuaLinkedTestCase() {
         assertNoneContains(use, "Too few arguments")
     }
 
+    /** BUG-146: a `@class` host built by another file's factory is the class, not the factory's class with it. */
+    fun testAClassHostBuiltByACrossFileFactoryIsTheClass() {
+        add(
+            "component.lua",
+            "---@class Component",
+            "local C = {}",
+            "---@param name string|nil",
+            "---@return Component",
+            "function C.create(name) return {} end",
+            "return C",
+        )
+        val main =
+            add(
+                "main.lua",
+                "local component = require(\"component\")",
+                "---@class Progress: Component",
+                "local M = component.create(\"p\")",
+                "---@return Progress",
+                "function M:fill() return self end",
+            )
+        assertNoneContains(main, "is not assignable to Progress")
+    }
+
     fun testRequiredParamStillCountsCrossFile() {
         val use = optionalCallee("---@param t table")
         val found = messages(use)

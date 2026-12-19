@@ -1999,9 +1999,10 @@ replaced until Phase 6. DR-20 is the one home for the triage this plan rests on;
 |---|---|---|
 | BUG-137 (`@field package`) | Phase 3 | it changes both engines' answers (Gap 2.8) |
 | BUG-138 (a LuaCATS block after a `--` line) | Phase 3 | the same; DR-20 sample S02 |
-| BUG-146 (a `@class` host local checked as the union) | Phase 3 | a false `ERROR` in druid's `component.create` modules (DR-20 S03); the cause is in the shared checker (the bug's trace) |
-| BUG-147 (a settled snapshot stale after a callee edit) | Phase 3 | a finding that does not follow an edit (DR-20's suite table). TC22's cause is fixed (a STRUCT rendering missed Phase 1's fields); TC11 is blocked on risks-and-gaps Gap 2.13's decision |
+| BUG-146 (a `@class` host local checked as the union) | done | a false `ERROR` in druid's `component.create` modules (DR-20 S03); the shared graph flowed a non-table initializer into the host local beside its class, and now checks it against the class instead. Conformance `030`'s false report under the switch has another cause, BUG-165 (BUG-146 §4) |
+| BUG-147 (a settled snapshot stale after a callee edit) | done | a finding that does not follow an edit (DR-20's suite table). TC22: a STRUCT rendering missed Phase 1's fields; TC11: a linked snapshot depends on the lookup tracker for the lookups its build recorded (risks-and-gaps Gap 2.13) |
 | BUG-149 (a suffixed colon call unresolved) | done | navigation and arity on `a.b:m()` |
+| BUG-165 (`a.__index = a` checks the host's `{}` against the class) | todo | conformance case `assign-type-mismatch-030` stays `false-report` under the switch; the linked engine types `__index` as the exact class |
 | BUG-153, BUG-154, BUG-156 (DR-20's suite table) | cancelled | not linked-engine defects. BUG-153 and BUG-154 are the recursive engine leaving compound `@field` types untyped, an accepted change whose expectations Phase 4 updates. BUG-156's remainder is hypotheses-only. |
 | BUG-155 (DR-20's suite table) | done | the converter's return for a function that declares and infers none |
 
@@ -2313,8 +2314,15 @@ moves a digest, baseline or golden reruns this phase (Re-running DR-11).
 Design §4.4's list, with these settlements, each from a grep at `1d374e67`:
 - `LuaImplicitFields` and `LuaFileDeclarationScan` are deleted: their only callers are `LuaTypeManagerImpl`
   (`:472`, `:542`, `:568`) and each other; `LuaReceiverMemberIndex` names them in comments only.
-- The recording call sites go with `LuaIndexLookups`: `LuaNameReference.lookupKeys()` (`lang/LuaNameReference.kt:328-347`)
-  and its caller `LuaExpectedCallbackResolver.recordNameKeys` (`:75-78`).
+- The MAINT-69 lookup tracker stays for the lookups a linked build records (risks-and-gaps Gap 2.13, BUG-147):
+  `LuaIndexLookups.kt` whole; `LuaNameReference.lookupKeys()` and its caller
+  `LuaExpectedCallbackResolver.recordNameKeys`; `LuaTypeSourceRecorder.reportLookup` and `SourceFrame.lookups`,
+  with `reportLookup` writing only to `lookups` (the frame keeps no `urls`); and in `LuaSourceChangeTracker`
+  `lookupTrackerFor` and what it calls (`currentEpoch`, `answerOf`, `lookupTerm`, `currentAnswers`, `indexStamps`,
+  `stampOf`, `stampTotal`, `answerMemo`) with the classes it builds (`LuaTrackedSources`, `LuaTrackedAnswers`,
+  `LuaSourceSetTracker`, `LuaLookupState`, `LuaAnswerMemo`, `LuaStampTotal`, `INDEX_COUNT`, `DUMB_OFFSET`).
+  `lookupTrackerFor` drops `coveredLookups`, which only a type door fills, and `LuaSourceSetTracker` may be reduced
+  to the lookup term and the answering files' counters once pending frames and door reads are gone.
 - `LuaExportStyleDetector.detect` (`:32-35`) drops its stub fast path and always calls `detectFromPsi`; then
   `exportedTypeString` leaves `LuaFileStub`, `LuaFileStubImpl` and `LuaFileElementType` (`:33`, `:137`, `:144`),
   and `LuaFileElementType.getStubVersion()` goes from `12` to `13` (`:26`).
@@ -2366,21 +2374,22 @@ Design §4.4's list, with these settlements, each from a grep at `1d374e67`:
 - Gate: every component of design §4.4 is gone. `scripts/deleted_components.sh` (new, with this phase) is TC17's
   definition. It runs the checks below with `git grep -n -E`, drops every hit whose code text (after `file:line:`
   and leading spaces) begins with `//`, `*` or `/*`, prints the rest, and exits non-zero if any remains:
-  - whole files gone: `git ls-files src` lists none of `LuaTypeFingerprint.kt`, `LuaIndexLookups.kt`,
+  - whole files gone: `git ls-files src` lists none of `LuaTypeFingerprint.kt`,
     `LuaSnapshotRetention.kt`, `LuaImplicitFields.kt`, `LuaFileDeclarationScan.kt`, `LuaTypeEngineSwitch.kt`,
     `LuaTypeEngineSwitchTest.kt`, `LuaLinkParityFindingsTest.kt`, `LuaRecursiveEnginePin.kt`, and `git ls-files tooling` none of
     `link_parity.py`, `digest_agreement.py`;
-  - in `LuaTypeSourceRecorder.kt`, `(fun|val|var|class) (recordingDoor|isolated|reportDoorRead|report|reportFile|reportLookup|reportAbsence|reportRescuedGlobal|reportInProgressHit|reportWarmSnapshot|depth|isUnidentified|inProgressFrames|absorbCovered|urls|absences|unreplayedWarm|inProgressHits|rescuedGlobals|pendingFrames|lookups|coveredUrls|coveredLookups|doorReads|LuaDoorRead)\b`
-    (what stays is design §4.4's list);
+  - in `LuaTypeSourceRecorder.kt`, `(fun|val|var|class) (recordingDoor|isolated|reportDoorRead|report|reportFile|reportAbsence|reportRescuedGlobal|reportInProgressHit|reportWarmSnapshot|depth|isUnidentified|inProgressFrames|absorbCovered|urls|absences|unreplayedWarm|inProgressHits|rescuedGlobals|pendingFrames|coveredUrls|coveredLookups|doorReads|LuaDoorRead)\b`
+    (what stays is design §4.4's list, with `reportLookup` and `lookups`);
   - in `LuaSourceChangeTracker.kt`, any top-level or member declaration (`^( {4})?(private |internal )?(data )?(fun|val|var|class|object) `)
     whose name is not one design §4.4 keeps: `LuaSourceChangeTracker`, `fileCounters`, `structureEpoch`, `total`,
-    `fileChanged`, `structureChanged`, `countOf`, `totalCount`, `counts`, `structureCount` (the pattern does not match
+    `fileChanged`, `structureChanged`, `countOf`, `totalCount`, `counts`, `structureCount`, and the lookup tracker's
+    members and classes named above (the pattern does not match
     `companion object`, and its `getInstance` is nested deeper, so both stay; `targetProject` becomes a plain
     constructor parameter);
   - in `LuaTypeManagerImpl.kt`, `(fun|val|class) (CachedAnswer|recordInto|reportTypeAnswer|typeFingerprint|getModuleType|classExportOf|typeOfGlobalIn|globalTypeIn|materializeClass|materializeUnhostedClass|typeCache|moduleCache|globalCache|resolvingModules|resolvingTypes|resolvingGlobals|doResolveType|doResolveModule|doResolveGlobal|clearCache|logError|typeOrReference|catsClassTags|DeclaredParts|hostedParts|unhostedParts|collectMethodMembers|MemberSink|MethodScan|addMethodsOf|candidateScope|declaredMethod|DeclaredSignature|declaredSignatureOf|methodTypeParameters|funcTypeFromStub|genericTemplateOf|MethodSite|methodType|materializeAlias|record)\b`;
   - in `LuaTypes.kt`, `fun (isPinnable|churnDependencyFor|dependenciesFor|recursiveResult)\b`, and `reportInProgressHit|reportWarmSnapshot|LuaTypeSourceRecorder\.depth\(`
     (`forFile`'s reporting);
-  - in `src`, `(val|var|fun) (exportedTypeString|lookupKeys|recordNameKeys|locateSources)\b`,
+  - in `src`, `(val|var|fun) (exportedTypeString|locateSources)\b`,
     `registryKey key="lunar\.types\.linkedEngine"`, `LuaTypeEngineSwitch`, and `lunar\.snapshotCost\.(linkedEngine|noSources)`;
     in `build.gradle.kts`, `linkedEngine`, `linkedNoSources`, `withLinkParity`.
 

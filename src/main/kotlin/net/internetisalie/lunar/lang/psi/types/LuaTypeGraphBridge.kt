@@ -82,6 +82,7 @@ object LuaTypeGraphBridge {
      * @param variable   The [VariableNode] representing the annotated variable.
      * @param graph      The graph to add nodes and edges to.
      * @param context    A PSI element used as resolution context for [LuaTypeManager].
+     * @return the declared-type constraint on [variable], or null when nothing was injected.
      */
     fun injectTypeAnnotation(
         cats: LuaCatsComment,
@@ -89,18 +90,18 @@ object LuaTypeGraphBridge {
         variable: VariableNode,
         graph: LuaTypeGraph,
         context: PsiElement,
-    ) {
+    ): UseNode? {
         val typeTag = cats.getTypeTagList().firstOrNull()
         val classTag = cats.getClassTagList().firstOrNull()
 
         val typeName =
             typeTag?.let(LuaCatsDeclarations::typeName)
                 ?: classTag?.let { LuaCatsDeclarations.classHeadName(it) }
-                ?: return
+                ?: return null
 
         val typeParameters = typeParametersOf(cats, context)
 
-        val resolvedType = resolveTypeWithGenerics(typeName, context, typeParameters) ?: return
+        val resolvedType = resolveTypeWithGenerics(typeName, context, typeParameters) ?: return null
 
         val graphType = LuaGraphType.fromLuaType(resolvedType, graph)
 
@@ -113,6 +114,7 @@ object LuaTypeGraphBridge {
         val demand = if (typeTag == null) declaringTableDemand(graphType) else graphType
         val useNode = graph.use(element, demand, declaredDemand = true)
         graph.addEdge(variable, useNode)
+        return useNode
     }
 
     /** The table a `@class` annotates is the class, not an instance: it need hold no field (BUG-558). */

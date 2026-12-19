@@ -1022,7 +1022,10 @@ recursive engine only; digests use §3.5's rendering.
 reads the switch when it computes, and again after (§4.1): under it, `LuaLinkedSnapshots.result` takes `generation =
 refresh()`, builds the snapshot inside `LuaTypeSourceRecorder.recordingFor(psiFile)`, registers the frame in
 `LuaTypeSourceRecorder.snapshotFrames` as `forFile` does today, and depends on `psiFile`,
-`LuaLinkReadTracker(frame.linkKeys, generation)` (§3.5) and the target-modification tracker. A flip bumps the target
+`LuaLinkReadTracker(frame.linkKeys, generation)` (§3.5) and the target-modification tracker, and, when the build
+recorded MAINT-69 index lookups, on `LuaSourceChangeTracker.lookupTrackerFor(frame)`: a callback's callee that
+`LuaExpectedCallbackResolver` resolves by name is a read no link key covers (risks-and-gaps Gap 2.13), so the snapshot
+follows the files answering those lookups and whether that set of files moves. A flip bumps the target
 tracker (§4.1), so whatever the other engine stored is recomputed; one key keeps `forFile`'s in-progress and
 retention handling, and the MAINT-60 sweep's prebuilt probe, engine-independent. `LuaTypeManagerImpl`'s answer
 caches and type-door frames are bypassed: the link state and its conversion cache are the cache.
@@ -1133,14 +1136,14 @@ corpus baselines with a sample of their changed findings classified (§4.2), and
 
 ### 4.4 Deletion
 Deletion is the second half of TYPE-25-06, after the default is on. It removes the switch and, with it:
-- `LuaTypeSourceRecorder`, except what linked snapshots record their keys through (§3.7 Snapshot dependencies):
-  `SourceFrame` with `linkKeys` only, the frame stack, `recording`, `recordingFor`, `replay`, `reportLinkKey` and
-  `snapshotFrames`; and `LuaDoorRead`;
+- `LuaTypeSourceRecorder`, except what linked snapshots record their keys and lookups through (§3.7 Snapshot
+  dependencies): `SourceFrame` with `linkKeys` and `lookups` only, the frame stack, `recording`, `recordingFor`,
+  `replay`, `reportLinkKey`, `reportLookup` and `snapshotFrames`; and `LuaDoorRead`;
 - every part of `LuaSourceChangeTracker` except `fileChanged`, `structureChanged`, `countOf`, `counts` and
   `structureCount`, the fields `fileCounters` and `structureEpoch` that those methods read, and `totalCount` with its
-  `total` field, which `LuaLinkRefresh` reads as the change total of §3.5 step 1 (`LuaLinkRefresh.kt:25`);
+  `total` field, which `LuaLinkRefresh` reads as the change total of §3.5 step 1 (`LuaLinkRefresh.kt:25`), and the
+  lookup tracker (`lookupTrackerFor` and what it uses; the plan's Phase 6 names each);
 - `LuaTypeFingerprint`;
-- `LuaIndexLookups` (`LuaLookupIndex`, `LuaLookupScope`) and their recording calls;
 - in `LuaTypeManagerImpl`: `CachedAnswer`, the answer caches (`typeCache`, `moduleCache`, `globalCache`),
   `recordInto`, `reportTypeAnswer`, `typeFingerprint`, `getModuleType`, `classExportOf`, `typeOfGlobalIn`,
   `globalTypeIn`, `materializeClass`, `materializeUnhostedClass` and the method-collection helpers they alone use

@@ -3,7 +3,7 @@ id: "BUG-147"
 title: "A linked snapshot keeps a stale answer after another file's edit changes what a callee resolves to"
 type: "bug"
 parent_id: "BUG"
-status: "todo"
+status: "done"
 priority: "high"
 folders:
   - "[[features/bug-fixes|bug-fixes]]"
@@ -26,9 +26,8 @@ Run with `-PlinkedEngine`:
   `Too few arguments: expected at least 1, got 0` after the edit.
 
 ## 3. Where
-Not traced past the tests. Each edit adds or removes a declaration in a file the reader's snapshot had already
-resolved through, so the suspects are the snapshot's watches (design §3.7) and the relink's dirty set (design §3.5).
-The recursive engine passes all three. Found by TYPE-25-06's switch-on suite (TYPE-25 risks-and-gaps DR-20).
+TC22 in `LuaLinkShows`' STRUCT renderings (design §3.5 step 3); TC11 in a linked snapshot's dependencies,
+`LuaLinkedSnapshots.result` (design §3.7, Snapshot dependencies). The recursive engine passes all three. Found by TYPE-25-06's switch-on suite (TYPE-25 risks-and-gaps DR-20).
 Blocks TYPE-25-06 Phase 3 (DR-11).
 
 ## 4. Root Cause
@@ -55,9 +54,9 @@ The three tests have three causes.
   watch, the generation stays 0, and the snapshot is kept. With the switch off the same read is recorded as an
   index lookup (`recordNameKeys`, MAINT-69), whose tracker rebuilds the reader. Under the switch a snapshot
   depends on its file, its link keys' watches and the target tracker only (design §3.7, Snapshot dependencies),
-  so this read has no edge, and TYPE-25-06 Phase 6 deletes `recordNameKeys`. Closing it is a design decision,
-  recorded as TYPE-25 risks-and-gaps Gap 2.13, not a watch or Shows fix: no export key answers "the
-  declarations a name resolves to".
+  so this read has no edge. Closing it was a design decision, TYPE-25 risks-and-gaps Gap 2.13, not a watch or
+  Shows fix: no export key answers "the declarations a name resolves to". Gap 2.13 decided to keep the MAINT-69
+  lookup tracker for the lookups a linked build records, and `recordNameKeys` with it.
 
 ## 5. Fix
 TC22's cause is fixed. `LuaShowStructs` writes `?` after an optional parameter's name and `!` before a declared
@@ -66,7 +65,25 @@ STRUCT entry dirty and answers again every watch that read it. A rendering is co
 summary, so the summary format and `LuaSummaryIndex`'s version do not change. With the switch off nothing
 changes: the link state is used only under the linked engine.
 
-TC11 stays open, blocked on Gap 2.13's decision.
+TC11's cause is fixed under Gap 2.13's decision. A linked snapshot whose build recorded index lookups depends on the
+MAINT-69 tracker for those lookups, as a switch-off snapshot does. `LuaSourceChangeTracker.lookupTrackerFor` builds
+it from the frame's recorded lookups alone: the counters of the files answering them now, the structure count, and
+the lookup term, which re-checks the answering file ids when the index stamp epoch moves. `LuaLinkedSnapshots.result`
+adds it to the snapshot's dependencies when the frame recorded any lookup, and adds nothing when it recorded none.
+The frame's other sources are not tracked: what a door reads reaches the snapshot through its link keys. In TC11
+the lookup `GLOBAL_DECLARATION O69.f` keeps its answer (`od.lua`), and it is `od.lua`'s counter that moves.
+
+**Cost.** The lookups come from `LuaExpectedCallbackResolver.recordNameKeys`, the only recording call reached with
+the switch on, and it records for a call that passes a function literal even when the graph types the callee: a
+probe counted 2 lookups for `d.f(function(x) … end)` with `d` a required module whose `f` declares the callback.
+Why the resolver falls back there was not traced; the likely reason is that it reads the file's own snapshot while
+that snapshot is being built. Such a snapshot is rebuilt when a file that answers one of
+its lookups changes, which is a file declaring the callee's name as a global (`O69.f`), not the callee's module:
+`d.f` names no global, so no file answers it and a body edit to `cd.lua` keeps the reader
+(`LuaLinkedSnapshotTest.testABodyEditToARequiredCalleeKeepsTheCallbackReader`). The lookup term re-queries its keys
+once per index epoch, memoized across trackers (one query per key per epoch), which is what every switch-off snapshot
+already pays. A snapshot that recorded no lookup gets no tracker. Not measured on the MAINT-60 sweep; DR-11's on
+sweeps include it (TYPE-25-R-09, R-12).
 
 ## 6. Verification
 - `LuaTypeDoorReadTest.testAChangedMethodSignatureRechecksTheReader_TC22` was red under `-PlinkedEngine` and is
@@ -76,5 +93,11 @@ TC11 stays open, blocked on Gap 2.13's decision.
   export rendering moved, and the state equals a from-scratch link.
 - Mutations, one per marker, each turning its test red with the tracker still counting (525, 340, 317): the `?`
   marker removed (TC22 too), `paramTagged` removed, the `!` marker removed.
-- `LuaIndexLookupTest.testLosingOneOfTwoDeclarationsRetypesTheCallback_MAINT69_TC11` still fails under
-  `-PlinkedEngine` (Gap 2.13).
+- `LuaIndexLookupTest.testLosingOneOfTwoDeclarationsRetypesTheCallback_MAINT69_TC11` was red under `-PlinkedEngine`
+  (*expected:<[string]> but was:<[undefined]>*) and is green after.
+- `LuaLinkedSnapshotTest.testACalleeResolvedByNameFollowsItsDeclaringFile` is TC11 with the switch set by the test,
+  so the switch-off suite runs it: red before the fix (*expected not same*: the snapshot was kept), green after.
+  `testABodyEditToARequiredCalleeKeepsTheCallbackReader` is the cost control, green before and after.
+- Mutation: `lookupTrackerFor` built its tracker with no answering files (`LuaTrackedSources(emptySet(), …)`), so
+  only the lookup term remained. TC11 and `testACalleeResolvedByNameFollowsItsDeclaringFile` went red; restored
+  byte-identically.

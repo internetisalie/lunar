@@ -99,8 +99,8 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-139 | Every LuaCATS comment opens folded, hiding a definition file's declarations | todo | S | — | — | ✓ |
 | BUG-141 | A cyclic class hierarchy across two files overflows the stack in member lookup and assignability | todo | S | — | found by a TYPE-25-05 planning probe; editor surface unconfirmed | ✓ |
 | BUG-145 | A table whose metatable defines __call is not callable to the type engine | todo | M | — | both engines; linked converter limit in TYPE-25 Gap 2.11 | ✓ |
-| BUG-146 | A @class host local whose initializer is a base-class value is checked as the union of both | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
-| BUG-147 | A linked snapshot keeps a stale answer after another file's edit changes what a callee resolves to | todo | M | — | TYPE-25-06 (DR-11); TC11 under Gap 2.13's decision | ✓ |
+| BUG-165 | Under the linked engine, `a.__index = a` on a @class host reports the host's `{}` as missing `__index` | todo | M | — | TYPE-25-06 (DR-11); found by BUG-146's probe | ✓ |
+| BUG-166 | A test after a linked-engine test can see the engine switch flip and restart the daemon mid-highlighting | todo | C | — | — | ✓ |
 | BUG-164 | Every linked summary wants pg:string, which merges SCCs and may slow linking | todo | S | — | TYPE-25-06 (sweep) | ✓ |
 | TYPE-15 | Too many arguments to an unannotated function, as a weak warning from its own inspection (today a hidden hypothesis), with an *Add parameter* fix | todo | S | BUG-74 | withdraws MAINT-55's `undeclared-arity` deviation | ✓ |
 | TYPE-16 | `@overload` signatures in the type engine: a call fitting any overload is accepted and typed by it, one fitting none is reported | todo | M | — | TYPE-18; seen on go-screeps (12 false *Too many arguments* errors on `getRangeTo(x, y)`) | ✓ |

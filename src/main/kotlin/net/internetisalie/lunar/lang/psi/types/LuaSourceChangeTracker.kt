@@ -193,6 +193,23 @@ class LuaSourceChangeTracker(
     }
 
     /**
+     * TYPE-25 risks-and-gaps Gap 2.13 — for a linked snapshot, the tracker of the index lookups its
+     * build recorded (a callback's callee resolved by name, `LuaExpectedCallbackResolver`), or `null`
+     * when it recorded none. It counts the files answering those lookups now and whether the set of
+     * answering files moved (MAINT-69 design §3.4), and nothing else the frame recorded: what a door
+     * reads is covered by the snapshot's link keys, so it re-resolves no door read and needs no context.
+     */
+    fun lookupTrackerFor(frame: LuaTypeSourceRecorder.SourceFrame): ModificationTracker? {
+        val lookups = frame.lookups + frame.coveredLookups
+        if (lookups.isEmpty()) return null
+        val epoch = currentEpoch()
+        val sources = HashSet<String>()
+        val current = if (epoch == null) lookups.toList() else currentAnswers(lookups, epoch, sources)
+        val tracked = LuaTrackedSources(sources, emptyList(), LuaTrackedAnswers(current, emptyList(), ""))
+        return LuaSourceSetTracker(this, tracked, LuaLookupState(epoch ?: Long.MIN_VALUE))
+    }
+
+    /**
      * MAINT-67 design §3.5 — the frame's raw lookups re-taken as MAINT-69 does, and its covered
      * lookups re-taken at [epoch]. A file answering a covered lookup becomes one of [sources] unless
      * a door read lists it, and so does one the lookup did not record, whatever lists it.

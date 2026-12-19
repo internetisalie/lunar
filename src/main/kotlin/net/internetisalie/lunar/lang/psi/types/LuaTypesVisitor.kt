@@ -770,14 +770,46 @@ class LuaTypesVisitor : LuaRecursiveVisitor() {
             }
         elementNodes[o] = varNodes
 
-        graph.flowList(rhsNodes, varNodes)
-
-        // LuaCATS @type or @class injection
         val cats = o.catsComment
-        if (cats != null) {
-            varNodes.forEach { varNode ->
-                LuaTypeGraphBridge.injectTypeAnnotation(cats, o, varNode, graph, o)
+        if (cats == null || !hostsClass(cats)) {
+            graph.flowList(rhsNodes, varNodes)
+            cats?.let { comment ->
+                varNodes.forEach { LuaTypeGraphBridge.injectTypeAnnotation(comment, o, it, graph, o) }
             }
+            return
+        }
+        flowClassHost(o, cats, LocalFlows(exprs, rhsNodes, varNodes))
+    }
+
+    /** A `@class` with no `@type`: `injectTypeAnnotation` reads a `@type` first. */
+    private fun hostsClass(cats: LuaCatsComment): Boolean =
+        cats.getTypeTagList().isEmpty() && cats.getClassTagList().isNotEmpty()
+
+    /** A local declaration's initializer expressions, their nodes, and its variables, position for position. */
+    private class LocalFlows(
+        val exprs: List<LuaExpr>,
+        val rhsNodes: List<TypeNode>,
+        val varNodes: List<VariableNode>,
+    )
+
+    /**
+     * BUG-146: a local hosting a `@class` is the class. A table constructor is the class's own table and flows in,
+     * ahead of the class as before; any other initializer is checked against the class and adds no union arm, as
+     * LuaLS reads it (`script/vm/compiler.lua`, `compileLocal`).
+     */
+    private fun flowClassHost(
+        decl: LuaLocalVarDecl,
+        cats: LuaCatsComment,
+        flows: LocalFlows,
+    ) {
+        val ownTables = flows.rhsNodes.indices.filter { flows.exprs.getOrNull(it) is LuaTableConstructor }
+        ownTables.forEach { position ->
+            flows.varNodes.getOrNull(position)?.let { graph.addEdge(flows.rhsNodes[position], it) }
+        }
+        flows.varNodes.forEachIndexed { position, varNode ->
+            val demand = LuaTypeGraphBridge.injectTypeAnnotation(cats, decl, varNode, graph, decl)
+            val initializer = flows.rhsNodes.getOrNull(position)
+            if (initializer != null && position !in ownTables) graph.addEdge(initializer, demand ?: varNode)
         }
     }
 
