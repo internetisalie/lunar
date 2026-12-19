@@ -2,6 +2,12 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
+- **Debugger frames and the current line resolve for relative paths** (DEBUG-05, BUG-463). A
+  debuggee that reports its files relative to the debug base directory, such as a golua host or a
+  script started by a relative name, showed every frame as `<internal C>`, and a step or pause
+  left no current-line marker. Lunar now resolves stack frames and pause positions against the
+  session's working directory. Frames also read the untruncated file name, so a script whose path
+  is 60 characters or longer shows its frames too.
 - **A line breakpoint can be set on the first statement of any block** (BUG-485, BUG-161). The first
   statement of a file, a function body, a loop body or an `if`/`else` branch refused a Lua line
   breakpoint, and Ctrl+F8 there created a Redis Lua line breakpoint instead, which a Lua debug

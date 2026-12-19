@@ -259,6 +259,21 @@ rewritten and because *how* it survived is the transferable part.
   that `LuaRunConfiguration` and `LuaTestRunConfiguration` also build, which is exactly the coupling
   §2.10 was written to avoid. **No DR task**: this is decided.
 
+### Gap 2.5: a `/`-rooted session sends breakpoints absolute while mobdebug strips the `/`
+
+- **Found** while implementing Phase 1, from reading, not executed. For a `/` root, `toWire`
+  returns every path absolute (design §3.2 step 3: `canReplaceLocal` is `false`; TC-05-03d asserts
+  it). With `BASEDIR /`, mobdebug strips the leading `/` from each chunk name
+  (`src/main/lua/mobdebug/init.lua:657`), so `/home/u/a.lua` runs as `home/u/a.lua`. A
+  `SETB /home/u/a.lua` would then never match. The shipped `getRelativePath("/", …)` sent
+  `home/u/a.lua`, which did match.
+- **Reach**: a launched session gets a `/` root only when the configuration has no working directory
+  **and** `project.basePath` is null (`run/LuaDebuggerController.kt:80-90`). Phase 2's
+  `effectiveWorkDirectory()` derivation changes how often that happens.
+- **Not fixed in Phase 1**, which is held to the design. Run a probe first: launch a debuggee under
+  `BASEDIR /`, then send an absolute `SETB`. If it confirms the miss, step 3 needs a `/`-root case
+  that strips one leading `/`.
+
 ## What this feature believes is wrong elsewhere
 
 Recorded here rather than acted on, per the dispatcher's instruction that `requirements.md` is

@@ -287,7 +287,7 @@ class LuaDebuggerController(
     suspend fun variables(): LuaRemoteStack {
         val text = sendCommand(DebugCommand(DebugCommandKind.STACK))
         return ApplicationManager.getApplication().runReadAction<LuaRemoteStack> {
-            LuaRemoteStack.create(session.project, text)
+            LuaRemoteStack.create(session.project, text, LuaFrameResolver.identity(workingDirectory()))
         }
     }
 
@@ -320,7 +320,7 @@ class LuaDebuggerController(
                     session.breakpointReached(bp, null, ctx)
                 } else {
                     // Watchpoint fired / Step completed
-                    val sp: XSourcePosition? = pos.localPosition()
+                    val sp: XSourcePosition? = pos.localPosition(LuaPathMapper.identity(workingDirectory()))
                     val ctx = LuaSuspendContext(session.project, this@LuaDebuggerController, sp, stack)
                     session.positionReached(ctx)
                 }

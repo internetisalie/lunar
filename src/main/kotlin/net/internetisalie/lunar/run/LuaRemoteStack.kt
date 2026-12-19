@@ -2,7 +2,6 @@ package net.internetisalie.lunar.run
 
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiFile
 import com.intellij.psi.util.PsiTreeUtil
@@ -10,45 +9,37 @@ import net.internetisalie.lunar.lang.psi.*
 
 class LuaRemoteStack(
     stack: LuaTable?,
+    resolver: LuaFrameResolver = LuaFrameResolver.identity(null),
 ) {
-    private val virtualFiles: MutableMap<String, VirtualFile?> = mutableMapOf()
     val entries: List<LuaRemoteStackEntry> =
         stack?.indexed?.mapNotNull {
-            it.checkTable()?.let { table -> LuaRemoteStackEntry(table, virtualFiles) }
+            it.checkTable()?.let { table -> LuaRemoteStackEntry(table, resolver) }
         } ?: emptyList()
 
     companion object {
         fun create(
             project: Project,
             text: String,
-        ): LuaRemoteStack {
-            val table = LuaDebugValueParser.parseChunk(project, text)
-            return LuaRemoteStack(table)
-        }
+        ): LuaRemoteStack = LuaRemoteStack(LuaDebugValueParser.parseChunk(project, text))
 
-        fun create(file: PsiFile): LuaRemoteStack {
-            val table = LuaDebugValueParser.parseFile(file)
-            return LuaRemoteStack(table)
-        }
+        fun create(
+            project: Project,
+            text: String,
+            resolver: LuaFrameResolver,
+        ): LuaRemoteStack = LuaRemoteStack(LuaDebugValueParser.parseChunk(project, text), resolver)
+
+        fun create(file: PsiFile): LuaRemoteStack = LuaRemoteStack(LuaDebugValueParser.parseFile(file))
     }
 }
 
 // { {frame}, {locals}, {upvalues} }
 class LuaRemoteStackEntry(
     private val stackEntryTable: LuaTable,
-    private val virtualFiles: MutableMap<String, VirtualFile?>,
+    private val resolver: LuaFrameResolver,
 ) {
-    init {
-        val path = frame.path
-        if (!virtualFiles.contains(path)) {
-            val file = LocalFileSystem.getInstance().findFileByPath(path)
-            if (file != null) virtualFiles[path] = file
-        }
-    }
-
     // { "c", "stack.lua", 3, 5, "Lua", "local", "/home/mini/Documents/src/lua/test/stack.lua" }
     val frame: LuaRemoteStackFrame
-        get() = LuaRemoteStackFrame(stackEntryTable.indexed.get(0).checkTable(), virtualFiles)
+        get() = LuaRemoteStackFrame(stackEntryTable.indexed.get(0).checkTable(), resolver)
 
     // { f = { 3, "3" } }
     val locals: LuaRemoteScope
@@ -66,10 +57,12 @@ class LuaRemoteStackEntry(
 // { nil, "=[C]", -1, -1, "C", "", "[C]" }
 class LuaRemoteStackFrame(
     private val stackFrameTable: LuaTable?,
-    virtualFiles: MutableMap<String, VirtualFile?>,
+    private val resolver: LuaFrameResolver,
 ) {
     val name: String
         get() = stackFrameTable?.getByIndex(0)?.stringValue ?: ""
+
+    /** Field 2: the chunk name with `BASEDIR` stripped. Untruncated, so frames resolve from it. */
     val file: String
         get() = stackFrameTable?.getByIndex(1)?.stringValue ?: "unknown"
 
@@ -79,10 +72,11 @@ class LuaRemoteStackFrame(
     val line: Int
         get() = stackFrameTable?.getByIndex(3)?.numberValue?.toInt() ?: 0
 
+    /** Field 7: Lua's `short_src`, capped at `LUA_IDSIZE` and `...`-truncated; not used to resolve. */
     val path: String
         get() = stackFrameTable?.getByIndex(6)?.stringValue ?: ""
 
-    val virtualFile: VirtualFile? = virtualFiles.getOrDefault(path, null)
+    val virtualFile: VirtualFile? by lazy { resolver.resolve(file) }
 }
 
 class LuaRemoteScope(

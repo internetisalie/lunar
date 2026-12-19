@@ -31,15 +31,15 @@ section it realizes; no task requires a design decision.
   The other live local defect, the wildcard-bound listener ([[BUG-456]], `DEBUG-05-12`), is
   **Phase 2**, not this phase — see the note under the exit criteria.
 - **Tasks**:
-  - [ ] Create `net.internetisalie.lunar.run.LuaPathMapper` in `run/LuaPathMapper.kt` — realizes
+  - [x] Create `net.internetisalie.lunar.run.LuaPathMapper` in `run/LuaPathMapper.kt` — realizes
         design §2.1 and the `toWire`/`toLocalPath`/`baseDirArgument`/`isIdentity` algorithms of
         §3.2 — **including the `remoteRootPrefix` (`removeSuffix("/")`) guard**, without which a
         `/` root emits `BASEDIR //` and no breakpoint binds (TC-05-03d, §0 Probe O). Delegate all
         prefix arithmetic to `com.intellij.util.PathMappingSettings.PathMapping`.
-  - [ ] Create `net.internetisalie.lunar.run.LuaFrameResolver` in `run/LuaFrameResolver.kt` —
+  - [x] Create `net.internetisalie.lunar.run.LuaFrameResolver` in `run/LuaFrameResolver.kt` —
         realizes design §2.2 and the five-step `resolve` of §3.8, including the leading-`=` guard
         and negative caching.
-  - [ ] Edit `run/LuaPosition.kt` — add the `createRemotePosition(XSourcePosition, LuaPathMapper)`
+  - [x] Edit `run/LuaPosition.kt` — add the `createRemotePosition(XSourcePosition, LuaPathMapper)`
         overload and re-express the existing `File?` overload over
         `LuaPathMapper.identity(workingDir)` (§3.8). Change `localPosition()` to
         `localPosition(mapper: LuaPathMapper)`; update its single production call site,
@@ -50,7 +50,7 @@ section it realizes; no task requires a design decision.
         `LuaPathMapper(null, null)`.** With both roots null `toLocalPath` returns the wire path
         unchanged, [[BUG-463]] stays live in the pause path, and **no Phase-1 row would go red**:
         TC-05-08c pins `LuaPosition.localPosition` itself, not this call site.
-  - [ ] Edit `run/LuaRemoteStack.kt` — replace the `virtualFiles: MutableMap<String, VirtualFile?>`
+  - [x] Edit `run/LuaRemoteStack.kt` — replace the `virtualFiles: MutableMap<String, VirtualFile?>`
         field (`:14`) and the parameter threaded through `LuaRemoteStackEntry` (`:39`, `:51`) and
         `LuaRemoteStackFrame` (`:69`, `:85`) with a single `LuaFrameResolver`; **delete** the eager
         `init` block at `:41-47`; make `virtualFile` a `by lazy` keyed on `file` (index 1) rather
@@ -63,7 +63,7 @@ section it realizes; no task requires a design decision.
         add a third, `create(project, text, resolver)`. Under the default both roots are null, so
         `resolve` is a bare `findFileByPath(wireFile)` — design §3.8 records why that leaves all
         three tests in `TestLuaRemoteStackFrames` green (none asserts on `virtualFile`).
-  - [ ] Edit `run/LuaDebuggerController.kt` — `variables()` (`:290-295`) constructs its
+  - [x] Edit `run/LuaDebuggerController.kt` — `variables()` (`:290-295`) constructs its
         `LuaRemoteStack` with `LuaFrameResolver.identity(workingDirectory())`; `addBreakPoint`
         (`:220`), `removeBreakPoint` (`:230`) and `run/LuaDebugProcess.kt:82` keep passing the
         working directory through the retained `File?` overload. **No behaviour change intended in
@@ -81,6 +81,13 @@ section it realizes; no task requires a design decision.
   ship a behaviour change with **no** test that can go red — and Phase 2 deletes the line outright,
   so it would never acquire one. `openListener(target)` (§3.1) *is* the fix, TC-05-12a is its
   proof, and both land together in Phase 2.
+- **Result (2026-12-19): done.** All ten exit-criteria rows are green, and each went red on the
+  shipped behaviour first and on its named §9 mutation afterwards. Two further rows in
+  `TestLuaFrameResolver` pin the golua traffic recorded under `DEBUG-05-08`: a frame whose field 7
+  is `BASEDIR`-relative (`lunardbg/init.lua`) and the pause line `202 Paused lunardbg/init.lua 9`.
+  Both now resolve against the working directory, through `LuaPathMapper.toLocalPath`.
+  `TestLuaPosition`, `TestLuaRemoteStackFrames`, `TestLuaExecutionStack` and
+  `TestLuaDebugHarness` are unmodified and green.
 
 ### Phase 2: One target per session, differing roots, and a cancellable wait [Must]
 
@@ -316,9 +323,9 @@ section it realizes; no task requires a design decision.
 
 ## Verification Tasks
 
-- [ ] Create `src/test/kotlin/net/internetisalie/lunar/run/TestLuaPathMapper.kt` — TC-05-03a/b/d,
+- [x] Create `src/test/kotlin/net/internetisalie/lunar/run/TestLuaPathMapper.kt` — TC-05-03a/b/d,
       TC-05-07a/b. Built in **Phase 1**.
-- [ ] Create `src/test/kotlin/net/internetisalie/lunar/run/TestLuaFrameResolver.kt` — TC-05-08a/b/c,
+- [x] Create `src/test/kotlin/net/internetisalie/lunar/run/TestLuaFrameResolver.kt` — TC-05-08a/b/c,
       TC-05-09a/b. Refresh real files into the VFS with the
       `LuaFileUtilTest.kt:30-33` idiom before asserting.
 - [ ] Create `src/test/kotlin/net/internetisalie/lunar/run/TestLuaDebuggerListener.kt`, extending
@@ -434,7 +441,7 @@ Findings about go-screeps go to its maintainers; findings about Lunar are filed 
 
 | Phase | Status | Priority |
 | :-- | :-- | :-- |
-| Phase 1: Path translation + the `-09` frame-path defect | todo | Must |
+| Phase 1: Path translation + the `-09` frame-path defect | done | Must |
 | Phase 2: `LuaDebugTarget`, differing roots, cancellable wait, loopback bind (`-12`, [[BUG-456]]) | todo | Must |
 | Phase 3: The attach configuration | todo | Must |
 | Phase 4: Console output and stale breakpoints | todo | Should |

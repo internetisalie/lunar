@@ -15,7 +15,6 @@
  */
 package net.internetisalie.lunar.run
 
-import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.xdebugger.XDebuggerUtil
@@ -28,24 +27,27 @@ data class LuaPosition(
 ) {
     fun args(): List<String> = listOf(path, line.toString())
 
-    fun localPosition(): XSourcePosition? =
+    /** The IDE position of a pause line, whose [path] is relative to the `BASEDIR` or absolute. */
+    fun localPosition(mapper: LuaPathMapper): XSourcePosition? =
         createLocalPosition(
-            LocalFileSystem.getInstance().findFileByPath(path),
+            LocalFileSystem.getInstance().findFileByPath(mapper.toLocalPath(path)),
             line,
         )
 
     companion object {
         fun createRemotePosition(
             xSourcePosition: XSourcePosition,
-            workingDir: File?,
-        ): LuaPosition {
-            val target = File(xSourcePosition.file.path)
-            val relative = FileUtil.getRelativePath(workingDir, target) ?: target.path
-            return LuaPosition(
-                relative.replace('\\', '/'),
+            mapper: LuaPathMapper,
+        ): LuaPosition =
+            LuaPosition(
+                mapper.toWire(xSourcePosition.file.path).replace('\\', '/'),
                 xSourcePosition.line + 1,
             )
-        }
+
+        fun createRemotePosition(
+            xSourcePosition: XSourcePosition,
+            workingDir: File?,
+        ): LuaPosition = createRemotePosition(xSourcePosition, LuaPathMapper.identity(workingDir))
 
         fun createLocalPosition(
             virtualFile: VirtualFile?,
