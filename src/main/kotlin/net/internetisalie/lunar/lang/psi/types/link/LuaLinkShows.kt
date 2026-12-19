@@ -123,35 +123,49 @@ private class LuaShowStructs(
         local: Int,
     ): Long = LuaLinkKeys.entry(kind, fileId, local)
 
-    /** `<className>|<field=term ,>|<bases ,>|<indexValue>|<nameFromBase>|<methodPart>`. */
+    /**
+     * `<className>|<[!]field=term ,>|<bases ,>|<indexValue>|<nameFromBase>|<methodPart>`; `!` marks a declared field
+     * (BUG-147: a `---@type` added to a field write changes nothing else).
+     */
     private fun table(table: LuaSymTable): String =
         listOf(
             table.className?.let { raw(it) }.orEmpty(),
             table.fields.keys
                 .sorted()
-                .joinToString(",") { raw(it) + "=" + text.ref(table.fields.getValue(it)) },
+                .joinToString(",") { field(table, it) },
             text.list(table.bases),
             table.indexValue?.let { text.ref(it) }.orEmpty(),
             table.nameFromBase.toString(),
             table.methodPart.toString(),
         ).joinToString("|")
 
-    /** `<generics>|<name:type ,>|<declaredReturns ,>|<inferredReturns ,>|<declaredSignature>|<implicitSelf>`. */
+    private fun field(
+        table: LuaSymTable,
+        name: String,
+    ): String {
+        val declared = if (name in table.declaredFields) "!" else ""
+        return declared + raw(name) + "=" + text.ref(table.fields.getValue(name))
+    }
+
+    /**
+     * `<generics>|<name[?]:type ,>|<declaredReturns ,>|<inferredReturns ,>|<declaredSignature>|<implicitSelf>|
+     * <paramTagged>`; `?` marks an optional parameter (BUG-147: `---@param y?` changes nothing else).
+     */
     private fun function(function: LuaSymFunction): String =
         listOf(
             function.generics.joinToString(",") { raw(it) },
-            function.params.joinToString(",") {
-                raw(it.name) + ":" +
-                    it.type
-                        ?.let { type ->
-                            text.ref(type)
-                        }.orEmpty()
-            },
+            function.params.joinToString(",") { param(it) },
             function.declaredReturns?.let { text.list(it) } ?: "-",
             text.list(function.inferredReturns),
             function.declaredSignature.toString(),
             function.implicitSelf.toString(),
+            function.paramTagged.toString(),
         ).joinToString("|")
+
+    private fun param(param: LuaSymParam): String {
+        val optional = if (param.optional) "?" else ""
+        return raw(param.name) + optional + ":" + param.type?.let { text.ref(it) }.orEmpty()
+    }
 }
 
 /** Each cell's definition, by cell key: a variable's terms, the export, a global's value, a hole's term, a patch. */

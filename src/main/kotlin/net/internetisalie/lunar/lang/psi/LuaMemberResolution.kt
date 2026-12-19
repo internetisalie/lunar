@@ -37,6 +37,16 @@ object LuaMemberResolution {
         val steps: List<String>,
     )
 
+    /**
+     * A chain head's type. [fromLinkedDoor] is true for a linked door's conversion, which holds no demand-only
+     * member: a member without a source element there is one TYPE-25's converter does not locate (risks-and-gaps
+     * Gap 2.2), so a step may still pass through it (BUG-149).
+     */
+    private class HeadType(
+        val type: LuaType,
+        val fromLinkedDoor: Boolean,
+    )
+
     /** MAINT-53-09 observation seam: counts [typedTargets] calls made while the file's snapshot is being built. */
     @VisibleForTesting
     internal val TYPED_DURING_BUILD = AtomicInteger()
@@ -98,10 +108,13 @@ object LuaMemberResolution {
         }
 
     private fun receiverType(chain: MemberChain): LuaType? {
-        var current = headType(chain.head) ?: return null
+        val head = headType(chain.head) ?: return null
+        var current = head.type
         for (step in chain.steps) {
             ProgressManager.checkCanceled()
-            val member = membersNamed(current, step).firstOrNull { it.sourceElement != null } ?: return null
+            val member =
+                membersNamed(current, step).firstOrNull { it.sourceElement != null || head.fromLinkedDoor }
+                    ?: return null
             current = member.type.takeIf(::isKnown) ?: return null
         }
         return current
@@ -137,16 +150,17 @@ object LuaMemberResolution {
         return processor.result
     }
 
-    private fun headType(head: LuaNameRef): LuaType? {
+    private fun headType(head: LuaNameRef): HeadType? {
         val binding = bindingOf(head)
-        if (binding == null) {
-            val global = LuaTypeManager.getInstance(head.project).resolveGlobal(head.text, head)
-            if (isKnown(global)) return global
-        } else {
-            requiredModuleType(binding)?.let { return it }
-        }
+        val door =
+            if (binding == null) {
+                LuaTypeManager.getInstance(head.project).resolveGlobal(head.text, head)?.takeIf(::isKnown)
+            } else {
+                requiredModuleType(binding)
+            }
+        if (door != null) return HeadType(door, LuaTypeEngineSwitch.isLinked())
         val types = LuaTypesSnapshot.forFile(head.containingFile)
-        return types.graphTypeToLuaType(types.getValueType(head)).takeIf(::isKnown)
+        return types.graphTypeToLuaType(types.getValueType(head)).takeIf(::isKnown)?.let { HeadType(it, false) }
     }
 
     private fun initializerOf(binding: PsiElement): LuaExpr? {

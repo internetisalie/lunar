@@ -100,8 +100,7 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-141 | A cyclic class hierarchy across two files overflows the stack in member lookup and assignability | todo | S | — | found by a TYPE-25-05 planning probe; editor surface unconfirmed | ✓ |
 | BUG-145 | A table whose metatable defines __call is not callable to the type engine | todo | M | — | both engines; linked converter limit in TYPE-25 Gap 2.11 | ✓ |
 | BUG-146 | A @class host local whose initializer is a base-class value is checked as the union of both | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
-| BUG-147 | A linked snapshot keeps a stale answer after another file's edit changes what a callee resolves to | todo | M | — | TYPE-25-06 (DR-11) | ✓ |
-| BUG-149 | A suffixed colon call a.b:m() does not resolve under the linked engine | todo | S | — | TYPE-25-06 (DR-11) | ✓ |
+| BUG-147 | A linked snapshot keeps a stale answer after another file's edit changes what a callee resolves to | todo | M | — | TYPE-25-06 (DR-11); TC11 under Gap 2.13's decision | ✓ |
 | BUG-164 | Every linked summary wants pg:string, which merges SCCs and may slow linking | todo | S | — | TYPE-25-06 (sweep) | ✓ |
 | BUG-157 | A debug session neither ends nor listens again when the debuggee disconnects | todo | M | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |
 | BUG-158 | A debuggee that does not connect within 5 s is reported as an IDE internal error | todo | C | — | live MobDebug session against loom-desktop, 2026-12-19 | ✓ |

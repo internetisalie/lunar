@@ -578,6 +578,51 @@ class LuaRelinkTest : LuaRelinkTestCase() {
         assertMatchesScratch(d)
     }
 
+    /**
+     * BUG-147: an edit that only makes a parameter optional moves the export's watch. Its STRUCT_FUNCTION rendering
+     * carries the `?`, so the entry is dirty and the watch is answered again.
+     */
+    fun testOptionalParameterEditMovesTheWatch() {
+        assertStructEditMovesTheExport(
+            lua("local M = {}", "---@param x number", "function M.f(x) end", "return M"),
+            lua("local M = {}", "---@param x? number", "function M.f(x) end", "return M"),
+        )
+    }
+
+    /** BUG-147: an `---@overload` added to a `---@param`-tagged function changes only its `paramTagged`. */
+    fun testParamTaggedEditMovesTheWatch() {
+        assertStructEditMovesTheExport(
+            lua("local M = {}", "---@param x number", "function M.f(x) end", "return M"),
+            lua("local M = {}", "---@param x number", "---@overload fun()", "function M.f(x) end", "return M"),
+        )
+    }
+
+    /** BUG-147: a `---@type` added to a field write changes only the table's declared fields. */
+    fun testDeclaredFieldEditMovesTheWatch() {
+        assertStructEditMovesTheExport(
+            lua("local M = {}", "M.x = 1", "return M"),
+            lua("local M = {}", "---@type number", "M.x = 1", "return M"),
+        )
+    }
+
+    /** [before] linked and its export watched; after the edit to [after], the export's read tracker is stale. */
+    private fun assertStructEditMovesTheExport(
+        before: String,
+        after: String,
+    ) {
+        val d = add("d.lua", before)
+        val key = setOf(LuaExportKey.Module(idOf(d)))
+        val rendered = exportOf(d)
+        val tracker = runReadAction { service.readTracker(key, service.refresh()) }
+        assertTrue(tracker.modificationCount >= 0)
+
+        refreshEdit(d, after)
+
+        assertEquals(-1L, tracker.modificationCount)
+        assertFalse("the edit must change the export: $rendered", rendered == exportOf(d))
+        assertMatchesScratch(d)
+    }
+
     /** `d.lua` hidden by the seam; `x.lua` and `y.lua` each `require("d")`; `export(x.lua)` queried. */
     private fun hiddenModule(): Triple<VirtualFile, VirtualFile, VirtualFile> {
         val d = add("d.lua", "return 1")

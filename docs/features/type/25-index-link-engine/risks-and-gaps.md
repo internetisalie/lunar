@@ -383,6 +383,39 @@ and that reaches inherited members over the uncut bases (`LuaLinkMembers.kt:144`
   acyclic, so the `LuaClassType` walks end. Design §3.7, Cycle cut, states the outcome, and Gap 2.11 its loss.
 - **Status:** resolved.
 
+### Gap 2.13: A callee found by text resolution is a read no watch covers
+- **Found by**: BUG-147, `LuaIndexLookupTest.testLosingOneOfTwoDeclarationsRetypesTheCallback_MAINT69_TC11`
+  under `-PlinkedEngine`.
+- **The case**: `od.lua` = `---@param cb fun(x: string)` / `function O69.f(cb) end` / `function O69.f(cb) return 1
+  end`; `ob.lua` = `O69.f(function(x) print(x) end)`. Deleting `od.lua`'s second declaration leaves `x` in `ob.lua`'s
+  settled snapshot `undefined`, and a full rebuild gives `string`.
+- **Why the design does not deliver it**: `x`'s type comes from `LuaExpectedCallbackResolver.resolveCalleeDeclaration`,
+  which resolves `O69.f` by name (`LuaNameReference`, the GLOBAL_DECLARATION index) because the snapshot's graph
+  has nothing for it: `Global(O69)` is `{?global-external}`, since no file declares `O69` and R2 reads no patches.
+  Only the declaration it finds is read through a door (`Declaration`, design §3.7). The candidate set itself, an
+  index read of every file declaring `O69.f`, reaches no link key: a snapshot depends on its file, its link keys'
+  watches and the target tracker only (design §3.7, Snapshot dependencies). Executed: before the edit the name has
+  two targets and `resolve()` is null, so no door is asked; the keys are `Global(print)` and `Global(O69)`,
+  `od.lua` is not in the state, the edit moves neither watch, and the generation stays 0. With the switch off the
+  read is a recorded index lookup (`recordNameKeys`, MAINT-69), which TYPE-25-06 Phase 6 deletes.
+- **Options for the decision**:
+  - keep the MAINT-69 lookup tracker as a dependency of a linked snapshot for the lookups its frame recorded, and
+    keep `recordNameKeys` in Phase 6;
+  - an export key for the declarations a name resolves to, whose watch reads the owners and PATCH_KEY entries of
+    its declaring files;
+  - R2 answering an undeclared global's patches (R7), so the graph types `O69.f` and the resolver's text path is
+    not reached; this moves R2 for every patched global.
+
+  A watch that records OWNERS(`pg:O69`) for `Global(O69)` is not enough: it bumps only while the patcher is
+  outside the state, and an edit inside it dirties PATCH_KEY entries that `Global(O69)` does not read.
+- **Decision (2026-12-19)**: the first option. A linked snapshot whose frame fell back to text resolution depends
+  on the MAINT-69 lookup tracker for the lookups it recorded, and Phase 6 keeps `recordNameKeys`. The fallback
+  already is a name lookup, and the tracker is the existing record of what such a lookup read. The second option adds
+  a new key and watch for a path the linked engine should rarely take. The third moves R2 for every patched global
+  and widens the `pg:` wants BUG-164 is already narrowing. Revisit if a parity or sweep run shows the fallback is
+  common.
+- **Status**: decided; BUG-147's TC11 is fixed under that decision before TYPE-25-06 Phase 3.
+
 ## Pre-Implementation De-risking Tasks
 DR-01 and DR-02 are the prototype spikes that motivated this item. DR-03 was run for a design
 decision. The others are measurements owned by the story named in each row. Each must be run
@@ -1872,9 +1905,9 @@ relink p99 at most 25 ms in differ and gitsigns.
   | Primitive conversion: `thread` and `userdata` become `unknown` (linked-wrong); `integer` against `number`, `table` against `{ }`, `void` against `unknown` (equivalent; `MemberEnumerationDestubTest.testAFileWithImplicitAssignmentsKeepsEveryMember` is a `table` against `{ }`) | 7 of 121 | S-4, and Phase 4's expectation updates |
   | A declared `@field` widened by writes, so a wrong field value is not reported, or a duplicate `@field` joined rather than last-wins (`testUnhostedDuplicateFieldInOneCommentIsLastWins`), or a `@field` joined with a same-named write in its class's own file (`MemberEnumerationMaterializationTest.testFirstWinsWithinAReceiver`, unverified; `MemberEnumerationDestubTest.testADeclaredFieldStillOutranksAnImplicitAssignment`; `LuaImplicitFieldsTest.testExplicitFieldTakesPrecedence`) | 8 of 121 | S-2; the prototype turned the first 5 green; the 3 named were not run with it. `testFirstWinsWithinAReceiver`'s `shared` assertion is BUG-163's, which makes it pass |
   | First write wins without a `@field`: receiver and `self` writes of one field joined (`LuaFileDeclarationScanTest.testFirstWriteWinsAcrossReceiverAndSelfWrites`, unverified) | 1 of 121 | BUG-162, which makes it pass |
-  | Stale after an edit: the settled snapshot differs from a full rebuild | 3 of 121 | BUG-147. `LuaSourceChangeTrackerTest.testAMethodDeclaredLaterInAnotherFile_MAINT63_TC14_method` passes with BUG-163's fix (the later file's `function C.m()` is a class member and its PATCH_KEY entries are read) |
+  | Stale after an edit: the settled snapshot differs from a full rebuild | 3 of 121 | BUG-147. `LuaSourceChangeTrackerTest.testAMethodDeclaredLaterInAnotherFile_MAINT63_TC14_method` passes with BUG-163's fix (the later file's `function C.m()` is a class member and its PATCH_KEY entries are read). `LuaTypeDoorReadTest.testAChangedMethodSignatureRechecksTheReader_TC22` passes with BUG-147's fix (a STRUCT rendering carries an optional parameter, `paramTagged` and a declared field). `LuaIndexLookupTest.testLosingOneOfTwoDeclarationsRetypesTheCallback_MAINT69_TC11` is Gap 2.13, open |
   | A bare stdlib `@class` (`package`) has no members, and neither does a stub class's project-declared method | 3 of 121 | BUG-148, closed with no change of its own: all 3 pass with the fixes of BUG-152 (a bare `@class` takes its global's fields) and BUG-163 (a class name's functions are members) |
-  | A suffixed colon call `a.b:m()` does not resolve through the linked receiver | 1 of 121 | BUG-149 |
+  | A suffixed colon call `a.b:m()` does not resolve through the linked receiver | 1 of 121 | BUG-149, fixed: a chain step through a linked door's conversion passes a member with no source element (Gap 2.2) |
   | Member source elements: a `@field` member's is null, so it has no documentation; a method member's is its `LuaFuncDecl`, not inside its name | 7 of 121 | BUG-150, fixed: 6 pass. `LuaCatsStubAstParityTest.testSourceElementIsTagOnAstPathAndDeclOnStubPath` asserts the recursive engine's stub path (a host declaration, since a stub has no tag PSI), which the linked engine does not have: it gives the tag on both arms (Gap 2.2), an expectation for Phase 4 |
   | Generic limits of Gap 2.11: a bound, a generic base's arguments, a member that mentions a class generic | 8 of 121 | BUG-151, fixed: 7 pass. `ChainedCallResultTypeTest.testChainedMismatchStillReported` is not a generic limit: under the switch the chain types as `Node` and the mismatch is reported as `Missing required field 'proto'` (`ERROR`), which the test's `is not assignable` filter drops (BUG-151's trace); an expectation for Phase 4 |
   | A `@class` host local checked as a union: conformance case `assign-type-mismatch-030` moves `agree` to `false-report` | 1 of 121 | BUG-146: a defect of the shared checker, which flows a `@class` local's initializer into its variable alongside the class; a one-file `---@class B: A` / `local b = a` reports under both engines |

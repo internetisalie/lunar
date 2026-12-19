@@ -896,8 +896,9 @@ lands first.
   `structs: Map<Long, String>` (per STRUCT entry key), `patchKeys: Map<Long, String>` (per PATCH_KEY entry key),
   `declarations: Map<Long, String>` (per DECL entry key, the path's term by `LuaLinkTermText`), `classes: Map<String, String>`, `aliases: Map<String, String>`, `globals: Set<String>` and `definitions:
   Map<Long, String>`. Terms render by `LuaLinkTermText`, memoised per term by identity. A table is
-  `<className>|<field=term sorted by name ,>|<bases ,>|<indexValue>|<nameFromBase>|<methodPart>`; a function
-  `<generics>|<name:type ,>|<declaredReturns ,>|<inferredReturns ,>|<declaredSignature>|<implicitSelf>`; a
+  `<className>|<[!]field=term sorted by name ,>|<bases ,>|<indexValue>|<nameFromBase>|<methodPart>`, `!` before a
+  declared field; a function `<generics>|<name[?]:type ,>|<declaredReturns ,>|<inferredReturns ,>|
+  <declaredSignature>|<implicitSelf>|<paramTagged>`, `?` after an optional parameter (BUG-147); a
   variable its term list; a patch key the file's `<root>|<path>|<value>` lines with that key and path, in order;
   a class `<classParts[n]>|<classGenerics[n]>`. Definitions are design §3.5's, keyed by `LuaLinkKeys.cell`.
 - `LuaLinkState.kt`: `LuaLinkFileState(file: LuaLinkFile, digest: ByteArray, count: Long, owned: Set<String>,
@@ -1999,8 +2000,8 @@ replaced until Phase 6. DR-20 is the one home for the triage this plan rests on;
 | BUG-137 (`@field package`) | Phase 3 | it changes both engines' answers (Gap 2.8) |
 | BUG-138 (a LuaCATS block after a `--` line) | Phase 3 | the same; DR-20 sample S02 |
 | BUG-146 (a `@class` host local checked as the union) | Phase 3 | a false `ERROR` in druid's `component.create` modules (DR-20 S03); the cause is in the shared checker (the bug's trace) |
-| BUG-147 (a settled snapshot stale after a callee edit) | Phase 3 | a finding that does not follow an edit (DR-20's suite table) |
-| BUG-149 (a suffixed colon call unresolved) | Phase 3 | navigation and arity on `a.b:m()` |
+| BUG-147 (a settled snapshot stale after a callee edit) | Phase 3 | a finding that does not follow an edit (DR-20's suite table). TC22's cause is fixed (a STRUCT rendering missed Phase 1's fields); TC11 is blocked on risks-and-gaps Gap 2.13's decision |
+| BUG-149 (a suffixed colon call unresolved) | done | navigation and arity on `a.b:m()` |
 | BUG-153, BUG-154, BUG-156 (DR-20's suite table) | cancelled | not linked-engine defects. BUG-153 and BUG-154 are the recursive engine leaving compound `@field` types untyped, an accepted change whose expectations Phase 4 updates. BUG-156's remainder is hypotheses-only. |
 | BUG-155 (DR-20's suite table) | done | the converter's return for a function that declares and infers none |
 
