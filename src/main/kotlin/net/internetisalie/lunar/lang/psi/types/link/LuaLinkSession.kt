@@ -3,7 +3,7 @@ package net.internetisalie.lunar.lang.psi.types.link
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.newvfs.ManagingFS
 import org.jetbrains.annotations.TestOnly
 import java.util.SortedMap
 
@@ -147,7 +147,7 @@ internal class LuaLinkSession(
             ?.declarations
             ?.containsKey(path) == true
 
-    private fun fileOf(fileId: Int): VirtualFile? = VirtualFileManager.getInstance().findFileById(fileId)
+    private fun fileOf(fileId: Int): VirtualFile? = ManagingFS.getInstance().findFileById(fileId)
 
     /** Links every SCC of [file]'s closure not yet linked, dependencies first, telling [LuaLinkMeter] of each. */
     fun ensureLinked(file: VirtualFile) {

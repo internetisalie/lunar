@@ -2,7 +2,7 @@ package net.internetisalie.lunar.lang.psi.types.link
 
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.roots.ProjectFileIndex
-import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.newvfs.ManagingFS
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiManager
 import com.intellij.psi.util.PsiTreeUtil
@@ -270,7 +270,7 @@ internal class LuaLinkedTypeConverter(
 
     /** BUG-38: the file is the project's own source, not a library root (`LuaTypesVisitor.isProjectSource`'s rule). */
     private fun isProjectSource(fileId: Int): Boolean {
-        val file = VirtualFileManager.getInstance().findFileById(fileId) ?: return false
+        val file = ManagingFS.getInstance().findFileById(fileId) ?: return false
         val index = ProjectFileIndex.getInstance(context.project)
         return index.isInContent(file) && !index.isInLibrary(file)
     }
@@ -364,7 +364,7 @@ internal class LuaLinkedTypeConverter(
         offset: Int,
         kind: Class<T>,
     ): T? {
-        val file = VirtualFileManager.getInstance().findFileById(fileId) ?: return null
+        val file = ManagingFS.getInstance().findFileById(fileId) ?: return null
         val leaf = PsiManager.getInstance(context.project).findFile(file)?.findElementAt(offset) ?: return null
         return PsiTreeUtil.getParentOfType(leaf, kind, false)?.takeIf { it.textRange.startOffset == offset }
     }

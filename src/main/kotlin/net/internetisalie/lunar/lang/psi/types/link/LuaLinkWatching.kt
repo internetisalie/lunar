@@ -1,7 +1,7 @@
 package net.internetisalie.lunar.lang.psi.types.link
 
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.newvfs.ManagingFS
 
 /** An answer and the reads recorded while it was computed, in one level. */
 internal class LuaRecorded<T>(
@@ -97,7 +97,7 @@ internal class LuaLinkWatching(
                 }
             }
 
-        private fun fileOf(fileId: Int): VirtualFile? = VirtualFileManager.getInstance().findFileById(fileId)
+        private fun fileOf(fileId: Int): VirtualFile? = ManagingFS.getInstance().findFileById(fileId)
 
         /**
          * Design §3.5 Watches, after a relink: answers again every watch whose reads hold a cell whose value
@@ -162,7 +162,7 @@ private object LuaWatchOrder {
     private fun pathOf(key: LuaExportKey): String = (key as? LuaExportKey.Declaration)?.path.orEmpty()
 
     private fun urlOf(fileId: Int): String =
-        VirtualFileManager
+        ManagingFS
             .getInstance()
             .findFileById(fileId)
             ?.url

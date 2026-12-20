@@ -3,8 +3,8 @@ package net.internetisalie.lunar.lang.psi.types.link
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.VirtualFileWithId
+import com.intellij.openapi.vfs.newvfs.ManagingFS
 import com.intellij.util.indexing.FileBasedIndex
 import net.internetisalie.lunar.lang.path.PathConfiguration
 import net.internetisalie.lunar.lang.path.resolveModuleCandidates
@@ -184,7 +184,7 @@ internal class LuaLinkFiles(
         return patternHits.filter { it in all } + rest
     }
 
-    private fun fileOf(fileId: Int): VirtualFile? = VirtualFileManager.getInstance().findFileById(fileId)
+    private fun fileOf(fileId: Int): VirtualFile? = ManagingFS.getInstance().findFileById(fileId)
 
     private companion object {
         val NO_READS = LongArray(0)

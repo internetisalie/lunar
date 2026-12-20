@@ -8,7 +8,7 @@ import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.ModificationTracker
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.newvfs.ManagingFS
 import com.intellij.util.concurrency.ThreadingAssertions
 import net.internetisalie.lunar.lang.psi.types.LuaSourceChangeTracker
 import org.jetbrains.annotations.TestOnly
@@ -175,7 +175,7 @@ class LuaLinkService internal constructor(
 
     /** R1's module file for [name], resolved by a query that publishes the lookup; null for none. */
     internal fun moduleFile(name: String): VirtualFile? =
-        module(name)?.takeIf { it >= 0 }?.let { VirtualFileManager.getInstance().findFileById(it) }
+        module(name)?.takeIf { it >= 0 }?.let { ManagingFS.getInstance().findFileById(it) }
 
     /** Attempts until one publishes or needs no publish; a lost `compareAndSet` retries after `checkCanceled()`. */
     private tailrec fun <T> attempts(
@@ -279,7 +279,7 @@ class LuaLinkService internal constructor(
     internal fun freshDigest(key: LuaExportKey): ByteArray {
         val session = freshSession()
         published.get().files.keys.forEach { id ->
-            VirtualFileManager.getInstance().findFileById(id)?.let { session.ensureLinked(it) }
+            ManagingFS.getInstance().findFileById(id)?.let { session.ensureLinked(it) }
         }
         return LuaLinkWatching(session, session.recorder, 0L).watch(key).digest
     }

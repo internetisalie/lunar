@@ -4,7 +4,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.roots.ProjectRootManager
-import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.newvfs.ManagingFS
 import net.internetisalie.lunar.lang.path.PathConfiguration
 import net.internetisalie.lunar.lang.psi.types.LuaSourceChangeTracker
 import net.internetisalie.lunar.settings.LuaProjectSettings
@@ -154,7 +154,7 @@ internal class LuaLinkFileStates(
         exact: Boolean,
     ): LuaLinkFileState {
         val file = cells.file
-        val virtualFile = VirtualFileManager.getInstance().findFileById(file.fileId)
+        val virtualFile = ManagingFS.getInstance().findFileById(file.fileId)
         return LuaLinkFileState(
             file = file,
             digest = LuaFileSummaryExternalizer.digestOf(file.summary),

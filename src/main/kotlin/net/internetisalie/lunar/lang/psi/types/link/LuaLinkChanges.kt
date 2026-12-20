@@ -4,6 +4,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.newvfs.ManagingFS
 
 /**
  * What design §3.5 steps 2 and 3 found: the cells to seed, the cells removed, the dirty entries, and how many
@@ -227,7 +228,7 @@ internal class LuaLinkChanges(
 
     private fun isInContent(file: VirtualFile): Boolean = ProjectFileIndex.getInstance(project).isInContent(file)
 
-    private fun fileOf(fileId: Int): VirtualFile? = VirtualFileManager.getInstance().findFileById(fileId)
+    private fun fileOf(fileId: Int): VirtualFile? = ManagingFS.getInstance().findFileById(fileId)
 }
 
 /**
