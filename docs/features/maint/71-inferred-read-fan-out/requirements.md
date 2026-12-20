@@ -18,7 +18,7 @@ records the file as a raw source, so any edit to it rebuilds the reader. [[MAINT
 declared-type reads by re-resolving and comparing; doing the same here needs the dependency's
 snapshot built inside a tracker check (`getModificationCount`), which [[MAINT-67]] does not do.
 
-Goal (v0.21.23): every type-corpus file's snapshot builds in under 250 ms, cold and after an edit, with the per-file p99 under 100 ms; met when the snapshot-cost sweep prints `release READY`.
+Goal (v0.21.24): every type-corpus file's snapshot builds in under 250 ms, cold and after an edit, with the per-file p99 under 100 ms; met when the snapshot-cost sweep prints `release READY`.
 
 ## Evidence
 [[MAINT-67]] risks-and-gaps DR-02: freezing settled-read sources as well as declared-type ones

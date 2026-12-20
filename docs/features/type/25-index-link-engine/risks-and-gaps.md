@@ -21,7 +21,7 @@ Each premise the design treats as fixed, and whether it is fixed.
 | A name's owners and a patch's readers are found by key, project-wide | chosen | This makes the file graph independent of which file is queried first (design §3.4). It costs index lookups per wanted key, which DR-04 and DR-08 report |
 | A summary's digest covers no source offset | chosen | Offsets move on every edit above them; the digest must move only when a summary's structure does (design §3.1). DR-07 checks the consequence |
 | The engine is the parity oracle | chosen, with a known error rate | DR-02 estimates the engine's error rate among mismatches. Parity is therefore measured where the engine is right, by sample (design §4.2) |
-| The MAINT-60 sweep is the speed gate | fixed | It is the v0.21.23 release gate |
+| The MAINT-60 sweep is the speed gate | fixed | It is the v0.21.24 release gate |
 | Parity of findings counts user-visible findings only | chosen | A `HYPOTHESIS` is not a diagnostic (`LuaTypeGraph.kt:1615`): no inspection reports it and the annotator is silent. DR-20 counts the differing files whose findings differ in hypotheses only (its Results: the 654 differing files); counting them would gate on what no user sees |
 
 ## Critical Risks

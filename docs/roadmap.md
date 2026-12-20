@@ -81,10 +81,10 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 > 3. **No regressions:** the MAINT-55 ratchet stays green, and the MAINT-54 audit is unchanged except for
 >    recorded corrections.
 
-> **v0.21.23 goal — LuaLS-scale code at editor speed.** Every type-corpus file's snapshot builds in under
+> **v0.21.24 goal — LuaLS-scale code at editor speed.** Every type-corpus file's snapshot builds in under
 > 250 ms, cold and after an edit, with the per-file p99 under 100 ms (MAINT-60). Met when MAINT-60's sweep,
 > run on the libvirt builder at the release candidate's commit, prints `release READY` (MAINT-60-07).
-> Carried from v0.21.22, which shipped with the goal unmet. Work order: own build (MAINT-68, BUG-126, BUG-96),
+> Carried from v0.21.22, which shipped with the goal unmet; v0.21.23 shipped the debugger and type-checker fixes without it. Work order: own build (MAINT-68, BUG-126, BUG-96),
 > reach (MAINT-62), then BUG-104 so findings stop depending on machine speed. The edit cascade is
 > TYPE-25's: the index-then-link engine stops an edit at the first unchanged export.
 
@@ -138,13 +138,13 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-72 | An unannotated parameter takes nil from a caller in the same file instead of reading as `any` | todo | S | — | found by MAINT-55 DR-07; blocks re-measuring the `uncertain-nil` deviation | ✓ |
 | BUG-73 | An `a and b or c` value keeps a nil arm despite the `or` default | todo | S | — | found by MAINT-55 DR-07; blocks re-measuring the `uncertain-nil` deviation | ✓ |
 | BUG-74 | A `@class` method reads as `fun(a) \| fun()`, so a correct call is checked against the empty arm | todo | S | — | found by MAINT-55 DR-07: 113 of 129 `undeclared-arity` reports | ✓ |
-| MAINT-73 | Cold parse of definition-library files: first-touch AST and LuaCATS parsing holds the cold reach misses (MAINT-68 risks Gap 2.1) | todo | M | — | v0.21.23 goal | ✓ |
-| MAINT-74 | Rockspec discovery reruns on every edit: its cache depends on PsiModificationTracker (MAINT-68 risks Gap 2.2) | todo | S | — | v0.21.23 goal | ✓ |
-| MAINT-62 | Reach cost: 20 cold reads slow only because they build many small dependency snapshots, named in the item's file table | todo | M | MAINT-60 *(sweep, done)* | v0.21.23 goal | ✓ |
+| MAINT-73 | Cold parse of definition-library files: first-touch AST and LuaCATS parsing holds the cold reach misses (MAINT-68 risks Gap 2.1) | todo | M | — | v0.21.24 goal | ✓ |
+| MAINT-74 | Rockspec discovery reruns on every edit: its cache depends on PsiModificationTracker (MAINT-68 risks Gap 2.2) | todo | S | — | v0.21.24 goal | ✓ |
+| MAINT-62 | Reach cost: 20 cold reads slow only because they build many small dependency snapshots, named in the item's file table | todo | M | MAINT-60 *(sweep, done)* | v0.21.24 goal | ✓ |
 | MAINT-64 | Walk flattenings that change findings: classify each digest difference and ship the flattenings whose differences are corrections (DR-06); holds no file itself | todo | M | MAINT-60 *(sweep, done)* | MAINT-61, MAINT-62, MAINT-63 | ✓ |
-| BUG-96 | Own build of fallo's 514-line `init.lua` (a generic `Result<T, E>` class) never finishes: 60 s cold deadline hit, edit pass not run | in_progress | M | MAINT-60 *(sweep, done)* | v0.21.23 goal; MAINT-56 weights re-measured after it | ✓ |
-| BUG-97 | Luals `script/parser/compile.lua` builds in up to 43.6 s and is the dominant dependency of the `script/vm` files, so an edit under `script/vm` costs a minute of type inference | in_progress | M | MAINT-60 *(sweep, done)* | v0.21.23 goal; MAINT-56 weights re-measured after it | ✓ |
-| BUG-126 | druid's 818-line `druid_instance.lua` builds a type graph with a closure of 1.19 M entries (compile.lua: 158 840 for 5 164 lines); own build 5–10 s, cold and after every edit | todo | M | — | v0.21.23 goal | ✓ |
+| BUG-96 | Own build of fallo's 514-line `init.lua` (a generic `Result<T, E>` class) never finishes: 60 s cold deadline hit, edit pass not run | in_progress | M | MAINT-60 *(sweep, done)* | v0.21.24 goal; MAINT-56 weights re-measured after it | ✓ |
+| BUG-97 | Luals `script/parser/compile.lua` builds in up to 43.6 s and is the dominant dependency of the `script/vm` files, so an edit under `script/vm` costs a minute of type inference | in_progress | M | MAINT-60 *(sweep, done)* | v0.21.24 goal; MAINT-56 weights re-measured after it | ✓ |
+| BUG-126 | druid's 818-line `druid_instance.lua` builds a type graph with a closure of 1.19 M entries (compile.lua: 158 840 for 5 164 lines); own build 5–10 s, cold and after every edit | todo | M | — | v0.21.24 goal | ✓ |
 | BUG-130 | A method's arguments in its own file are re-imported by other files as its parameter demand and checked against its declared `---@param` (lazynvim `runner.lua:173`, `LazyTask.log`); hidden as HYPOTHESIS on main, an ERROR once BUG-96 Part 3 shares class conversions | todo | M | — | found by BUG-96 Part 3 (§8.10), 2026-12-03 | ✓ |
 | BUG-131 | A module's inferred export may omit fields assigned after its table is constructed (`local D = {}; D.name = …; return D`); seen via `getModuleType` by TYPE-25 DR-01, unconfirmed in the editor | todo | S | — | — | ✓ |
 | BUG-136 | A class's members are credited to another class whose host local has the same name (prism `Object` gets `love.Object`'s methods; TYPE-25 DR-02) | todo | S | — | — | ✓ |

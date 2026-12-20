@@ -2,44 +2,44 @@
 
 ## [0.21] — On-demand definition libraries, and the completion fixes needed to make them work
 
-- **A `@class` local built from another value is that class** (BUG-146). A local declared `---@class B: A` and
-  initialized from a value of another type, such as `local b = a` or `local M = component.create("p")`, was typed as
-  the union of that value and `B`, so `return self` in a method declared `---@return B` was reported as
-  *`{ ... } | A | B` is not assignable to `B`*. As in LuaLS, such a local is now its class; a table constructor
-  initializer (`local M = {}`) still supplies the class's fields.
 - **A `@class` local's own table is not checked as an instance of a class** (BUG-165). The table a `---@class`
   local is declared with, as in `local a = {}`, is the class itself, but when it reached a field or variable of
   the class, as in `a.f = a` with `---@field f A`, or `return self` in a method declared `---@return A`, it was
   reported as *Missing required field 'f'*. As in LuaLS,
-  that table is no longer checked for the class's fields; a table built as an instance of the class still is.
+  that table is no longer checked for the class's fields; a table built as an instance of the class still is ([8b42ca7e](https://github.com/internetisalie/lunar/commit/8b42ca7e)).
+- **A `@class` local built from another value is that class** (BUG-146). A local declared `---@class B: A` and
+  initialized from a value of another type, such as `local b = a` or `local M = component.create("p")`, was typed as
+  the union of that value and `B`, so `return self` in a method declared `---@return B` was reported as
+  *`{ ... } | A | B` is not assignable to `B`*. As in LuaLS, such a local is now its class; a table constructor
+  initializer (`local M = {}`) still supplies the class's fields ([7435c7dc](https://github.com/internetisalie/lunar/commit/7435c7dc)).
 - **A debug session ends when its debuggee goes away** (BUG-157, BUG-158). When the debuggee closed its
   connection, the session stayed up showing *Connected*, or its last paused frames, and stepping did nothing; it now
   ends. A program that keeps running after closing its connection, as with `mobdebug.done()`, is detached rather
   than stopped. A debuggee that never connected within 5 seconds was logged as an IDE internal error; the debugger
-  now says that no debuggee connected to the port, and ends the session.
+  now says that no debuggee connected to the port, and ends the session ([4eea1adf](https://github.com/internetisalie/lunar/commit/4eea1adf)).
 - **The debugger shows shared tables and infinite numbers, and evaluates each watch once per pause**
   (BUG-159, BUG-160, BUG-523). A table that appeared in more than one place, such as `_ENV` in a second stack
   frame or `_G` inside `_ENV`, showed as `nil`, and `math.huge` was missing from its table. These now
   show the table itself, and `inf`, `-inf` and `nan`. Every watch was evaluated twice after each pause
-  and step; it is now evaluated once, and the top frame's variables are there from the start of the pause.
+  and step; it is now evaluated once, and the top frame's variables are there from the start of the pause ([a9633533](https://github.com/internetisalie/lunar/commit/a9633533)).
 - **`---@field package` fields, and LuaCATS blocks after a plain comment, are read** (BUG-137, BUG-138).
   `---@field package _f number` declared a field named `package` of type `_f`; `package` is now a scope
   keyword like `private`, `protected` and `public`, and as in LuaLS a scope word followed by a single name
   (`---@field package string`) is still the field's name. A `---` block that directly followed a plain `--`
   line was treated as a plain comment, so its classes, fields, parameters and returns were ignored; it is now
-  read as LuaCATS.
+  read as LuaCATS ([bef2c10c](https://github.com/internetisalie/lunar/commit/bef2c10c)).
 - **Debugger frames and the current line resolve for relative paths** (DEBUG-05, BUG-463). A
   debuggee that reports its files relative to the debug base directory, such as a golua host or a
   script started by a relative name, showed every frame as `<internal C>`, and a step or pause
   left no current-line marker. Lunar now resolves stack frames and pause positions against the
   session's working directory. Frames also read the untruncated file name, so a script whose path
-  is 60 characters or longer shows its frames too.
+  is 60 characters or longer shows its frames too ([14eb4fd5](https://github.com/internetisalie/lunar/commit/14eb4fd5)).
 - **A line breakpoint can be set on the first statement of any block** (BUG-485, BUG-161). The first
   statement of a file, a function body, a loop body or an `if`/`else` branch refused a Lua line
   breakpoint, and Ctrl+F8 there created a Redis Lua line breakpoint instead, which a Lua debug
   session never stops at. These lines now take a Lua line breakpoint, and Redis Lua line breakpoints
   are offered only in projects whose target is Redis or Valkey. The Breakpoints dialog also shows a
-  Redis breakpoint's line number correctly, where it showed the line above.
+  Redis breakpoint's line number correctly, where it showed the line above ([9a248cd8](https://github.com/internetisalie/lunar/commit/9a248cd8)).
 - **Debugging works in an environment Lunar provisioned** (BUG-538). The debugger needs luasocket,
   and a provisioned environment did not have it, so Debug stopped with *module 'socket' not found*.
   Provisioning an environment with LuaRocks now installs luasocket into it, and warns if that

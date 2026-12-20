@@ -20,7 +20,7 @@ read `LuaTypesSnapshot.forFile(file).getErrors()` on `druid/system/druid_instanc
 document six times, committing and reading after each.
 
 ## 2. Expected vs Actual Behavior
-**Expected.** The file's own build is under 250 ms cold and after an edit (the v0.21.23 goal), and its
+**Expected.** The file's own build is under 250 ms cold and after an edit (the v0.21.24 goal), and its
 graph is in proportion to the file.
 
 **Actual.** Measured on `7dbf50ec`, builder `libvirt`, GoLand 2026.2.3 test platform, with the

@@ -1885,7 +1885,7 @@ tooling/corpus/type-corpus.json`).
   ktlintCheck` green; and `cd tooling/corpus && python3 -m unittest test_digest_agreement` passes.
 - **Off sweep** (no bar of its own): `builder-run libvirt "test -PwithSnapshotSweep --rerun --no-build-cache --tests
   '*SnapshotCostSweep*'"` → `off/`. It is the agreement measure's base.
-- **On sweep, the v0.21.23 verdict** (recorded): `builder-run libvirt "test -PwithSnapshotSweep -PlinkedEngine
+- **On sweep, the v0.21.24 verdict** (recorded): `builder-run libvirt "test -PwithSnapshotSweep -PlinkedEngine
   --rerun --no-build-cache --tests '*SnapshotCostSweep*'"` → `on/`. Blocking: `verdict.txt` starts `engine
   linked`, and no row of `sweep.jsonl` has a `coldStatus` or `editStatus` starting `exception:`. Recorded in the PR
   body: `verdict.txt`'s p99 cold, p99 edit, misses, checks and release lines, and `ranked.tsv`'s header and first
@@ -2440,7 +2440,7 @@ story:
 - A test that TYPE-25-06 Phase 4's disposition classifies `linked-wrong`: the flip does not land while it fails.
 - A scenario of TYPE-25-06 Phase 5 shows the recursive answer or none: its PR 3 does not merge.
 
-## Value on the v0.21.23 sweep
+## Value on the v0.21.24 sweep
 The MAINT-60 sweep measures the shipping engine, so nothing changes its numbers until the switch is
 on. **TYPE-25-05 is the first story measurable on it**: the sweep can then be run with the switch on, and that
 run removes nested builds (TYPE-25-R-03) and the edit cascade behind unchanged exports (TYPE-25-R-04).
