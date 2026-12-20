@@ -5,6 +5,7 @@ profile:
     repository: lunar/lunar
     subPath: ""
   repository:
+    instructionSource: docs/engineering-contract.md
     forge:
       identities:
         implementer:

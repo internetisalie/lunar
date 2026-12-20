@@ -164,3 +164,7 @@ correct, and every surface we hand-assembled had drifted.** These rules bind han
 - **SCOPE:** These bind **new and restructured** UI. Do not open a retroactive sweep; the surviving
   `FormBuilder` run-config editors are acceptable until touched. Fix a surface when you are already
   editing it.
+
+## Where builds and tests run
+
+**Builds, code lint, test suites, integration runs, mutation proofs and IDE checks run on this project's dedicated VM, `lunar-builder` (through `tooling/gce-builder/gce-builder.sh` or `builder-run`), or in CI on `lunar-ci`.** This project leases no VM. Doc lint and `loom-cli` checks run on the host. Scratch goes in `~/.cache/claude-scratch/lunar/`, never `/tmp`.
