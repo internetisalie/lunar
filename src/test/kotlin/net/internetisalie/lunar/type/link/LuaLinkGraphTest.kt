@@ -43,7 +43,7 @@ class LuaLinkGraphTest : BasePlatformTestCase() {
                 "pg:Foo",
                 "pg:Name",
                 "pg:f",
-                "pg:string",
+                "pf:x",
             ),
             wants.keys,
         )
@@ -82,6 +82,40 @@ class LuaLinkGraphTest : BasePlatformTestCase() {
         assertTrue(stringOwners.isNotEmpty())
         stringOwners.forEach { assertTrue(it.url, graph.sccOf(FileBasedIndex.getFileId(it)) >= 0) }
         assertEquals(-1, graph.sccOf(Int.MAX_VALUE))
+    }
+
+    private fun wantsOf(file: PsiFile): Set<String> =
+        runReadAction { LuaLinkWants.of(requireNotNull(LuaSummaries.of(file.virtualFile, project))).keys }
+
+    /** BUG-164: a file that declares `@class Box` on its own table does not want the functions patched onto `Box`. */
+    fun testADeclaringSummaryDoesNotWantItsClassFunctions() {
+        val wants = wantsOf(add("box.lua", "---@class Box\nlocal Box = {}\nreturn Box\n"))
+
+        assertTrue(wants.toString(), "c:Box" in wants && "pc:Box" in wants)
+        assertFalse(wants.toString(), "pg:Box" in wants)
+    }
+
+    /** BUG-164: a member read wants the functions declared under that member name, and no longer all of `string`'s. */
+    fun testAMemberReadWantsTheFunctionsOfThatName() {
+        val wants = wantsOf(add("reader.lua", "local s = \"a,b\"\nreturn s:split(\",\")\n"))
+
+        assertTrue(wants.toString(), "pf:split" in wants)
+        assertFalse(wants.toString(), "pg:string" in wants)
+    }
+
+    /**
+     * BUG-164: a file patching `function Lib.extra()` that requires a module which requires the library declaring
+     * `@class Lib` is not in one SCC with the library: the library is a sink again.
+     */
+    fun testALibraryIsNotInTheSccOfAFileThatPatchesIt() {
+        val lib = add("lib.lua", "---@class Lib\nLib = {}\nreturn Lib\n")
+        add("q.lua", "local lib = require(\"lib\")\nreturn lib\n")
+        val patcher = add("patcher.lua", "local q = require(\"q\")\nfunction Lib.extra() return q end\n")
+
+        val graph = graphOf(patcher)
+
+        assertTrue(graph.sccOf(idOf(lib)) >= 0)
+        assertFalse(graph.sccOf(idOf(lib)) == graph.sccOf(idOf(patcher)))
     }
 
     fun testNoSummaryIsAnEmptyGraph() {

@@ -140,6 +140,39 @@ class LuaLinkerTest : BasePlatformTestCase() {
         }
     }
 
+    /** BUG-164: a function patched onto a class another file declares is read by member name, on its edge. */
+    fun testAPatchedClassFunctionIsReadThroughARequiredInstance() {
+        add("widget.lua", "---@class Widget\nlocal W = {}\nreturn W\n")
+        add("extra.lua", "function Widget.extra() return 1 end\n")
+        val u = add("u.lua", "local W = require(\"widget\")\nreturn W.extra()\n")
+
+        inSession { session ->
+            assertEquals("{number}", session.exportOf(u))
+            assertEquals(0, session.offEdgeReads)
+        }
+    }
+
+    /** BUG-164: a string function in a file with no `@class string` answers a colon call, on its edge. */
+    fun testAStringFunctionIsReadByName() {
+        add("patch.lua", "function string.split(s) return 1 end\n")
+        val u = add("u.lua", "return (\"x\"):split()\n")
+
+        inSession { session ->
+            assertEquals("{number}", session.exportOf(u))
+            assertEquals(0, session.offEdgeReads)
+        }
+    }
+
+    /** BUG-164: the `string` class lists a `function string.f()`, though its declaring file wants none. */
+    fun testTheStringClassListsAStringFunction() {
+        add("patch.lua", "function string.split(s) return 1 end\n")
+
+        inSession { session ->
+            assertTrue("split" in requireNotNull(session.linkedClass("string")).members)
+            assertEquals(0, session.offEdgeReads)
+        }
+    }
+
     /** A plain table joins its writes; a class table keeps its first (BUG-162, design §3.2 I5). */
     fun testJoinKeepsOwnUnknown() {
         val l =

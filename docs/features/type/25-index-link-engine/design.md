@@ -389,10 +389,11 @@ in the same session that hits it records what the first did.
     owner of `c:n`: if any part has `k`, the join of those parts' `fields[k]`, one contribution per part, restricted
     to the parts whose `declaredFields` holds `k` when any does;
     else the join over every part's bases, one contribution per base as above. Except: when no part declares `k`
-    and some owner of `pg:n` has a function-valued patch of path `[k]`, the answer is the join of those patches
-    (`LuaLinkPatches.classFunctions`), as the engine's class door reads `function n.k()` anywhere before a write to
-    the declaring local (BUG-163); a class's member names include those patches' names
-    (`LuaLinkPatches.classFunctionNames`);
+    and some owner of `pf:k` has a function-valued patch of path `[k]` under `pg:n`, the answer is the join of
+    those patches (`LuaLinkPatches.classFunctions`), as the engine's class door reads `function n.k()` anywhere
+    before a write to the declaring local (BUG-163); a class's member names include the names of every `pg:n`
+    owner's such patches (`LuaLinkPatches.classFunctionNames`), and a class query links the closure of each `pg:n`
+    owner as well as each `c:n` owner (`LuaLinkSession.linkClass`, BUG-164);
   - `Prim(string)`: `member(Class("string", []), k)`, as the string metatable does;
   - any other atom: `Unknown("field-of-<kind>")`.
 
@@ -560,16 +561,26 @@ reachable from its file, and that part's SCCs are the graph's SCCs.
 `LuaSummaryEntry.Owner` under:
 - `g:<name>` for each `globals` key; `c:<name>` for each `classParts` and `aliases` key;
 - for each patch, by the root of its target: `p:<module>` for `Require(module)`, `pg:<name>` for
-  `Global(name)`, `pc:<class>` for a variable declared `---@type <class>` or `---@param p <class>`.
+  `Global(name)`, `pc:<class>` for a variable declared `---@type <class>` or `---@param p <class>`;
+- `pf:<k>` as well, for a `pg:` patch of path `[k]` whose value is a function (`function name.k()`, BUG-164).
 
 `LuaSummaries.of` reads `getFileData(NAME, file, project)["#"]` (DR-03: the committed document's entry).
 `LuaSummaries.owners(key)` is `FileBasedIndex.getContainingFiles(NAME, key, allScope(project))` sorted
 by URL. Owners are exactly the files whose summary declares the name or carries the patch. A `p:` key is the module string as written, so two spellings of one module do not match.
 
 **Wants.** A summary wants, for every occurrence in its roots and reachable nodes: for `Require(m)`, module
-`m` and key `p:m`; for `Global(g)`, `g:g` and `pg:g`; for `ClassRef(n)`, a table's `className = n` and a
-`---@type`/`---@param` class root, `c:n`, `pc:n` and `pg:n`; for `Str(v)`, `c:v` and `pg:v`. Every summary also wants
-`c:string` and `pg:string`, for R3 on `Prim(string)`. The `pg:` keys are R3's class functions.
+`m` and key `p:m`; for `Global(g)`, `g:g` and `pg:g`; for `ClassRef(n)` and a `---@type`/`---@param` class root,
+`c:n`, `pc:n` and `pg:n`; for a table's own `className = n`, `c:n` and `pc:n` only; for `Str(v)`, `c:v` and `pg:v`;
+for `Field(b, k)` and `MethodCall(r, k, …)`, `pf:k`. Every summary also wants `c:string`, for R3 on `Prim(string)`.
+
+R3's class functions are read along the `pf:` wants: a summary that reads member `k` wants every file declaring
+`function n.k()` on a name it does not declare, whatever `n` is, so the lookup stays on an edge whichever class the
+receiver turns out to be. The file that declares a class does not want the functions patched onto it (BUG-164). A
+definition library declares `---@class table`, `_G`, `package` and `string` on its own tables, and every file reaches
+it through `c:string` and `g:` wants; a `pg:<class>` want there made it depend on every file that patches those
+names, which merged each patcher's require closure with the library into one SCC (snabb 26 to 44 files, ldoc 3 to
+6). Without it a definition library depends on nothing it patches, as before BUG-163. A class query, which reads
+every member name and so cannot want by name, links the `pg:` owners itself (R3).
 
 **Edges** go from a file to R1's module file for each wanted module, and to every file of `owners(key)`
 for each wanted key. A patch's cell belongs to the patcher, and every reader whose chain can match it

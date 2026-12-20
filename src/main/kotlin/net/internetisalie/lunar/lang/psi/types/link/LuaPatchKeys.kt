@@ -30,11 +30,26 @@ internal object LuaPatchKeys {
         classOf(patch.root, writesOf)?.let { return "pc:$it" }
         return when (val root = patch.root) {
             is LuaSymType.Require -> "p:${root.module}"
-            is LuaSymType.Global -> "pg:${root.name}"
+            is LuaSymType.Global -> "$GLOBAL_PREFIX${root.name}"
             else -> null
         }
     }
 
     /** A one-step patch whose value is a function: what `function C.m()` writes into a name the file does not declare. */
     fun isNameFunction(patch: LuaSummaryPatch): Boolean = patch.path.size == 1 && patch.value is LuaSymType.FunctionRef
+
+    /** BUG-164: `pf:<member>` for a `function name.member()` filed under a `pg:` key; null for any other patch. */
+    fun functionKeyOf(
+        patch: LuaSummaryPatch,
+        writesOf: (Int) -> List<LuaSymType>,
+    ): String? {
+        if (!isNameFunction(patch)) return null
+        if (keyOf(patch, writesOf)?.startsWith(GLOBAL_PREFIX) != true) return null
+        return functionKey(patch.path.single())
+    }
+
+    /** The owners of `function name.[member]()` in files that do not declare `name`, for any `name` (BUG-164). */
+    fun functionKey(member: String): String = "pf:$member"
+
+    private const val GLOBAL_PREFIX = "pg:"
 }

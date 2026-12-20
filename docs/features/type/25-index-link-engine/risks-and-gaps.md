@@ -99,6 +99,13 @@ Each premise the design treats as fixed, and whether it is fixed.
   rose (7% to 46%). One run per side does not separate that from noise, nor from the per-member `pg:<class>` owner
   lookups that R3 now makes. Narrowing is open: `pg:string` wanted only where a string method is read, and the
   class-function lookups cached per class.
+- **Resolved by BUG-164 (DR-21).** The merging was not `pg:string`: in snabb's and ldoc's SCCs no member edge is a
+  `pg:string` edge. They were closed by `pg:table`, `pg:_G` and `pg:package`, which the stdlib stubs wanted because
+  they declare `---@class table`, `_G` and `package` on their own tables. A file now wants a class it declares by `c:`
+  and `pc:` only. A member read wants `pf:<member>`, and a class query links the `pg:` owners itself (design §3.4).
+  The SCCs are back to snabb 26 and ldoc 3. telescope and blinkcmp link times do not move with the fix. Their 5% to
+  15% rise since BUG-163 is real and remains: it is the closure walk's owner lookups over twice the want keys, not
+  the class-function scans (DR-21).
 
 ### Risk 1.7: What DR-14 did not measure
 TYPE-25-04 ships the monotone link, the settled link and the DRed relink on DR-14's evidence. The first four
@@ -448,6 +455,7 @@ DR-19, which TYPE-25-05 runs in the phases its detailed plan names.
 | DR-18 | Does a deep file overflow `LuaDeclPaths`' walk on a small stack before the parser fails | TYPE-25-05 Phase 1's test | TYPE-25-05 | done |
 | DR-19 | The cost of locating member source elements on the MAINT-60 sweep | Gap 2.2 | TYPE-25-05 | done: fail on cold p99 (+50 ms), one run each; the cost is kept and gated by TYPE-25-R-09 |
 | DR-20 | Pre-gate triage: which engine differences to fix before DR-11 | TYPE-25-R-05 | TYPE-25-06 | done: four fixes in TYPE-25-06 Phase 1; BUG-146 to BUG-156, all before Phase 3 |
+| DR-21 | Which summaries want `pg:<class>`: does a class's declaring file need the functions patched onto it | Risk 1.6, BUG-164 | TYPE-25-06 | done: no; BUG-164 |
 
 ### DR-01: summary-link spike (formerly TYPE-23)
 - **Question.** Would per-file export summaries, linked with a fixpoint per `require` SCC, match the
@@ -2043,6 +2051,68 @@ relink p99 at most 25 ms in differ and gitsigns.
   - Fixed before DR-11 by their own bugs, each changing a finding or an R-07 surface: BUG-137, BUG-138, and
     BUG-146 to BUG-156, each reproduced by the tests named in its row above. BUG-152 shares the cause of
     BUG-148's `package` case (a bare `@class` on a file's first statement), and BUG-163 that of its stub-class case.
+
+### DR-21: a declaring file does not want its class functions
+- **Question.** BUG-163 gave every summary `pg:string` and every class `pg:<class>`, including the file that
+  declares the class on its own table. After that, snabb's largest SCC went from 26 to 44 files and ldoc's from 3 to
+  6, and link times rose. Which want merges the SCCs, and is the rise real?
+- **Method.** `LuaLinkExportSweepTest` (`-PwithLinkSweep`) on telescope, blinkcmp, ldoc and snabb, on the libvirt
+  builder. Sides alternate run by run. sim-app's corretto-25 worker stayed under 1% CPU in every run, and load was
+  1.9 to 4.9 on 4 cores. A throwaway probe lists each largest SCC's files, and each wanted key with an owner in the
+  same SCC. Sides:
+  - H: the commit;
+  - P: H with BUG-163's `pg:` wants removed and `classFunctions` / `classFunctionNames` answering empty, with no
+    off-edge reads;
+  - N: H with the universal `pg:string` replaced by a want per member name read;
+  - F: the fix below.
+  Evidence: `~/.cache/claude-scratch/lunar/bug-164/`.
+- **Results: the rise is real.** At `7435c7dc`, in six runs P, H, P, H, P, H, every H run was slower than every P
+  run on telescope and blinkcmp, in both orders. Link ms, median (spread), URL / reverse order:
+
+  | Member | P | H |
+  |---|---|---|
+  | telescope | 3362 (263) / 2574 (108) | 3838 (1173) / 2934 (213) |
+  | blinkcmp | 2591 (133) / 2423 (111) | 2791 (382) / 2602 (51) |
+
+- **Results: the cause is the declaring file's want.** At H, and at N, the probe finds no `pg:string` edge inside
+  either SCC.
+  - snabb's 44 files are the builder's `/usr/local/share/lua/5.1` busted, cliargs and penlight files with the
+    luajit-2.1 stdlib stubs. No `src/core` file is in it, although BUG-164's report named `core/lib.lua`.
+  - The cycle closes through `pg:table`, `pg:_G` and `pg:package`. The stubs declare `---@class table`, `_G` and
+    `package` on their own tables, so they wanted every file patching those names: `pl/compat.lua`, `pl/app.lua`,
+    cliargs's `parser.lua`, and busted's `runner.lua` and `helper_loader.lua`. Each of those reaches the stubs again
+    through `c:string` and `g:` wants.
+  - ldoc's 6 are closed by `builtin.lua`'s `pg:_G` into `markdown.lua`.
+  - N, at `7435c7dc`, three runs per side in the order H, N, P, left snabb at 44, ldoc at 6 and telescope at H's
+    time.
+- **Results: the fix.** F: a table's own `className = n` wants `c:n` and `pc:n`, not `pg:n`, in every summary, not
+  only definition libraries. `Field(b, k)` and `MethodCall(r, k, …)` want `pf:k`, the owners of a
+  `function name.k()` on any undeclared name; `classFunctions(n, k)` reads the owners of `pf:k`. A class query links
+  every `pg:n` owner (`LuaLinkSession.linkClass`), since enumeration cannot want by name. The universal `pg:string`
+  goes too, since `pf:` covers it. At `8b42ca7e`, twelve runs alternating H and F:
+
+  | Member | H | F | Largest SCC H / F |
+  |---|---|---|---|
+  | telescope | 3680 (424) / 2659 (210) | 3729 (128) / 2710 (325) | 190 / 190 |
+  | blinkcmp | 2658 (309) / 2494 (289) | 2688 (155) / 2606 (165) | 233 / 233 |
+  | snabb | 82 (16) / 87 (27) | 83 (114) / 78 (14) | 44 / **26** |
+  | ldoc | 23 (5) / 19 (4) | 23 (5) / 19 (8) | 6 / **3** |
+
+  Off-edge reads stay at 0, and SCC counts return to P's (snabb 30, ldoc 36). The `net.internetisalie.lunar.type.*`
+  tests are green, BUG-152's, BUG-162's and BUG-163's among them.
+- **Results: what costs telescope and blinkcmp.** F does not recover the rise, so one profiling pass, not repeated,
+  timed one session's export of every selected file, twice, under F and under P.
+  - Want keys over the linked files: telescope 4978 (P) against 9949 (F), blinkcmp 5726 against 11003. The new ones
+    are `pg:<class>` from `ClassRef` (about 1700) and `pf:` (about 3200).
+  - Second pass, P against F: the closure walks took 314 against 339 ms on telescope and 396 against 610 ms on
+    blinkcmp. `owners` calls took about 333 against 375 ms on telescope (`pg:` 31889 against 69139 calls; `pf:` 76485
+    calls, 38 ms) and 374 against 524 ms on blinkcmp. Index lookups of new keys took 30 to 100 ms.
+  - `classFunctions` took 0 to 11 ms on every member.
+  - So the remaining cost is the closure walk recomputing every reached file's wants and resolving each key's owners
+    in each of the 20-odd walks per session, not R3's scans. The memoised `owners` path costs about 3 µs a call.
+    Not pursued further.
+- **Verdict.** A declaring file does not need the functions patched onto its class, whether or not it is a library.
+  BUG-164 ships F. The link-time rise since BUG-163 is the cost of the extra want keys in the closure walk, unresolved.
 
 ## Technical Debt & Future Work
 - **TBD: dynamic `require(expr)`.** A hole with no module name stays unknown (design §3.6). Resolving

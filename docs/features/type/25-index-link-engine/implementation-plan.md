@@ -2005,6 +2005,7 @@ replaced until Phase 6. DR-20 is the one home for the triage this plan rests on;
 | BUG-165 (`a.__index = a` checks the host's `{}` against the class) | done | conformance case `assign-type-mismatch-030` was `false-report` under the switch; the linked engine types `__index` as the exact class, and the shared check reported the host's own `{}` as an instance missing it. A `@class` host's table constructor is no longer checked for missing fields (BUG-165 §4) |
 | BUG-153, BUG-154, BUG-156 (DR-20's suite table) | cancelled | not linked-engine defects. BUG-153 and BUG-154 are the recursive engine leaving compound `@field` types untyped, an accepted change whose expectations Phase 4 updates. BUG-156's remainder is hypotheses-only. |
 | BUG-155 (DR-20's suite table) | done | the converter's return for a function that declares and infers none |
+| BUG-164 (BUG-163's `pg:` wants merged SCCs) | done | Phase 3's switch-on MAINT-60 sweep times the link. A class's declaring file wanted the functions patched onto it, so the stdlib stubs merged every patcher's require closure into one SCC (snabb 26 to 44). It now wants `c:` and `pc:` only, and a member read wants `pf:<member>` (DR-21). The link-time rise since BUG-163 on telescope and blinkcmp remains (DR-21) |
 
 **Re-running DR-11.** DR-11's verdicts hold for the commit they ran at. Any change that lands after Phase 3's runs and
 moves a finding digest of a MAINT-60 sweep file, a corpus baseline line, or a type golden (a prerequisite's fix, a

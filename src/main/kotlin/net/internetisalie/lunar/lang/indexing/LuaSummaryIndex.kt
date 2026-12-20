@@ -37,7 +37,8 @@ class LuaSummaryIndex : FileBasedIndexExtension<String, LuaSummaryEntry>() {
     // 6 -> 7 (BUG-137/BUG-138): `@field package` is a scope, and a `---` block after a `--` line is read.
     // 7 -> 8 (BUG-152/BUG-162/BUG-163): class tables keep first writes and adopt a bare-tagged global's fields.
     // 8 -> 9 (BUG-150/BUG-151): `@field` tag offsets in locations, and each `@generic`'s bound.
-    override fun getVersion(): Int = 9
+    // 9 -> 10 (BUG-164): a `function name.member()` patch is also filed under `pf:<member>`.
+    override fun getVersion(): Int = 10
 
     override fun dependsOnFileContent(): Boolean = true
 

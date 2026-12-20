@@ -85,7 +85,8 @@ internal class LuaLinkPatches(
     /**
      * BUG-163: the functions declared on the global name of class [className] (`function C.m()`) in files with no
      * `@class C`, member [name]: `pg:C` patches of path `[name]`, which the recursive engine's class door reads as
-     * methods of `C` wherever they are declared.
+     * methods of `C` wherever they are declared. Read from the owners of `pf:<name>`, which every summary that
+     * reads member [name] wants (BUG-164).
      */
     fun classFunctions(
         className: String,
@@ -94,7 +95,7 @@ internal class LuaLinkPatches(
         val target = LuaLinkChain(classFunctionKey(className), listOf(name))
         return LuaLinkEval.union(
             eval.inputs.files
-                .owners(target.key)
+                .owners(LuaPatchKeys.functionKey(name))
                 .mapNotNull { eval.cells.summaryOf(it) }
                 .map { owner -> matching(owner, target) { it is LuaSymType.FunctionRef } },
         )

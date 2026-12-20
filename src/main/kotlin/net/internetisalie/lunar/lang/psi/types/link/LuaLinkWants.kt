@@ -14,14 +14,22 @@ data class LuaLinkWants(
         /** Every summary wants `c:string`, for R3 on `Prim(string)`. */
         const val STRING_CLASS_KEY = "c:string"
 
-        /** And `pg:string`, the functions declared on the name `string` (`function string.trim()`, BUG-163). */
-        const val STRING_FUNCTIONS_KEY = "pg:string"
-
+        /**
+         * A summary wants a class it declares on its own table by `c:` and `pc:` only: the functions declared on the
+         * class's name (BUG-163) are wanted by the summaries that read members, by member name, as `pf:<member>`.
+         * A declaring file wanting them made a definition library depend on every file that patches its classes, which
+         * merged each patcher's require closure with it into one SCC (BUG-164).
+         */
         fun of(summary: LuaFileSummary): LuaLinkWants {
-            val keys = sortedSetOf(STRING_CLASS_KEY, STRING_FUNCTIONS_KEY)
+            val keys = sortedSetOf(STRING_CLASS_KEY)
             val modules = sortedSetOf<String>()
             summary.terms.forEach { term -> addTermWants(term, keys, modules) }
-            summary.tables.forEach { table -> table.className?.let { addClassWants(it, keys) } }
+            summary.tables.forEach { table ->
+                table.className?.let { name ->
+                    keys += "c:$name"
+                    keys += "pc:$name"
+                }
+            }
             return LuaLinkWants(keys, modules)
         }
 
@@ -44,6 +52,8 @@ data class LuaLinkWants(
                     keys += "c:${term.value}"
                     keys += "pg:${term.value}"
                 }
+                is LuaSymType.Field -> keys += LuaPatchKeys.functionKey(term.name)
+                is LuaSymType.MethodCall -> keys += LuaPatchKeys.functionKey(term.name)
                 else -> Unit
             }
         }

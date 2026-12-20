@@ -76,11 +76,10 @@ internal class LuaLinkSession(
         return reader.readOut(reader.global(name))
     }
 
-    /** Class [name]'s members, after linking the closure of every owner of `c:<name>`; null when it has none. */
+    /** Class [name]'s members, after [linkClass]; null when it has no owner of `c:<name>`. */
     fun linkedClass(name: String): LuaLinkedClass? {
-        val owners = files.owners("c:$name")
-        if (owners.isEmpty()) return null
-        owners.forEach { ensureLinked(it) }
+        if (files.owners("c:$name").isEmpty()) return null
+        linkClass(name)
         return LuaLinkedClass(name, reader.classMembers(name), reader.classShape(name))
     }
 
@@ -124,8 +123,17 @@ internal class LuaLinkSession(
             is LuaExportKey.Module -> fileOf(key.fileId)?.let { ensureLinked(it) }
             is LuaExportKey.Declaration -> fileOf(key.fileId)?.takeIf { holds(it, key.path) }?.let { ensureLinked(it) }
             is LuaExportKey.Global -> files.owners("g:${key.name}").forEach { ensureLinked(it) }
-            is LuaExportKey.Class -> files.owners("c:${key.name}").forEach { ensureLinked(it) }
+            is LuaExportKey.Class -> linkClass(key.name)
         }
+    }
+
+    /**
+     * Links the closure of every owner of `c:<name>`, and of every owner of `pg:<name>`, whose functions the class
+     * lists: a file that declares the class does not want them (BUG-164).
+     */
+    private fun linkClass(name: String) {
+        files.owners("c:$name").forEach { ensureLinked(it) }
+        files.owners("pg:$name").forEach { ensureLinked(it) }
     }
 
     /** Whether [file]'s summary holds declaration [path], as [declaration] checks before it links. */
