@@ -12,11 +12,13 @@
   the union of that value and `B`, so `return self` in a method declared `---@return B` was reported as
   *`{ ... } | A | B` is not assignable to `B`*. As in LuaLS, such a local is now its class; a table constructor
   initializer (`local M = {}`) still supplies the class's fields ([7435c7dc](https://github.com/internetisalie/lunar/commit/7435c7dc)).
-- **A debug session ends when its debuggee goes away** (BUG-157, BUG-158). When the debuggee closed its
-  connection, the session stayed up showing *Connected*, or its last paused frames, and stepping did nothing; it now
-  ends. A program that keeps running after closing its connection, as with `mobdebug.done()`, is detached rather
-  than stopped. A debuggee that never connected within 5 seconds was logged as an IDE internal error; the debugger
-  now says that no debuggee connected to the port, and ends the session ([4eea1adf](https://github.com/internetisalie/lunar/commit/4eea1adf)).
+- **Debugging ends when the debuggee goes away** (BUG-157, BUG-158, BUG-169). When the debuggee closed its
+  connection, the session stayed up showing *Connected*, or its last paused frames, and stepping did nothing. Now a
+  program that exits ends the session with its exit code. A program that keeps running after closing its
+  connection, as with `mobdebug.done()`, keeps running in the session: the console says debugging has ended, its
+  output continues there, and the session ends when it exits or when you press Stop. A debuggee that never
+  connected within 5 seconds was logged as an IDE internal error; the debugger now says that no debuggee connected
+  to the port, and ends the session ([4eea1adf](https://github.com/internetisalie/lunar/commit/4eea1adf)).
 - **The debugger shows shared tables and infinite numbers, and evaluates each watch once per pause**
   (BUG-159, BUG-160, BUG-523). A table that appeared in more than one place, such as `_ENV` in a second stack
   frame or `_G` inside `_ENV`, showed as `nil`, and `math.huge` was missing from its table. These now

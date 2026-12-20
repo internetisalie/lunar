@@ -102,6 +102,9 @@ onto a fresh feature branch; the SHAs above are stable references even if a bran
 | BUG-166 | A test after a linked-engine test can see the engine switch flip and restart the daemon mid-highlighting | todo | C | — | — | ✓ |
 | BUG-167 | A member a class only writes is required of every instance literal; LuaLS requires only `---@field`s | todo | M | — | TYPE-25-06 (DR-11) may count it; found by BUG-165 | ✓ |
 | BUG-168 | Returning or assigning a @class host local as its class reports `{ ... } \| A is not assignable to A` | todo | M | — | found by BUG-165 | ✓ |
+| BUG-170 | Watches and evaluation ignore the selected stack frame | todo | S | — | found by the 2026-12-20 live recheck | ✓ |
+| BUG-172 | After the debuggee disconnects and the program keeps running, the Variables view still says Connected | todo | C | — | found by BUG-169 | ✓ |
+| BUG-171 | A table's collapsed summary and inline value still show serpent's nil placeholders | todo | C | — | found by the 2026-12-20 live recheck | ✓ |
 | TYPE-15 | Too many arguments to an unannotated function, as a weak warning from its own inspection (today a hidden hypothesis), with an *Add parameter* fix | todo | S | BUG-74 | withdraws MAINT-55's `undeclared-arity` deviation | ✓ |
 | TYPE-16 | `@overload` signatures in the type engine: a call fitting any overload is accepted and typed by it, one fitting none is reported | todo | M | — | TYPE-18; seen on go-screeps (12 false *Too many arguments* errors on `getRangeTo(x, y)`) | ✓ |
 | TYPE-17 | Inline generic function types `fun<T>(...)` in `@field` and `@type` (LuaLS #1170, 3.17.0) | todo | S | TYPE-14 *(done)* | — | ✓ |

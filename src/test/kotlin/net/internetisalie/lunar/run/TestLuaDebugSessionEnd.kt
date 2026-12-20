@@ -1,10 +1,16 @@
 package net.internetisalie.lunar.run
 
 import com.intellij.execution.DefaultExecutionResult
+import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.execution.filters.TextConsoleBuilderFactory
+import com.intellij.execution.process.OSProcessHandler
+import com.intellij.execution.process.ProcessEvent
 import com.intellij.execution.process.ProcessHandler
+import com.intellij.execution.process.ProcessListener
+import com.intellij.execution.process.ProcessOutputTypes
 import com.intellij.openapi.ui.MessageType
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.Key
 import com.intellij.xdebugger.DefaultDebugProcessHandler
 import com.intellij.xdebugger.XDebugSession
 import net.internetisalie.lunar.BaseDocumentTest
@@ -17,17 +23,20 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
  * The end of a debug session that has no debuggee to talk to.
  *
- * BUG-157: a debuggee that closes its connection ends the session (the process handler terminates), rather than
- * leaving a session that shows "Connected" over a closed socket; a launched program still running is detached, not
- * killed. BUG-158: a debuggee that never connects is reported
- * to the user as a debugger error, not logged as an IDE internal error.
+ * BUG-157: a debuggee that closes its connection ends debugging, rather than leaving a session that shows "Connected"
+ * over a closed socket. BUG-169: a launched program still running then stays attached, so its output keeps flowing and
+ * the session ends when it exits. BUG-158: a debuggee that never connects is reported to the user as a debugger error,
+ * not logged as an IDE internal error.
  */
 class TestLuaDebugSessionEnd : BaseDocumentTest() {
     private val reportedErrors = CopyOnWriteArrayList<String>()
@@ -49,18 +58,28 @@ class TestLuaDebugSessionEnd : BaseDocumentTest() {
         }
     }
 
-    /** BUG-157: a launched program that closes the connection and keeps running (`mobdebug.done()`) is detached. */
+    /**
+     * BUG-169: a real program that closes the connection and keeps running (`mobdebug.done()`) is neither detached nor
+     * destroyed. Its output after the disconnect still reaches the handler, and the session ends with its exit code.
+     */
     @Test
-    fun testDisconnectDetachesAProgramStillRunning() {
+    fun testDisconnectKeepsAProgramStillRunningAttached() {
         val port = freePort()
-        val program = LaunchedProgram()
+        val stopDir = createTempDirectory("bug-169")
+        val stopFile = stopDir.resolve("stop").toFile()
+        val program = OSProcessHandler(GeneralCommandLine("sh", "-c", TICKING_PROGRAM, "sh", stopFile.path))
+        val ticks = countTicks(program)
         startDebugProcess(port, program)
         try {
             runThenDisconnect(port)
-            assertTrue(program.waitFor(SESSION_END_WAIT_MS), "session still up after the debuggee disconnected")
-            assertEquals(listOf("detach"), program.calls, "a running program must be detached, not destroyed")
+            assertFalse(program.waitFor(LuaDebugProcess.EXIT_GRACE_MS + SETTLE_MS), "session ended under its program")
+            assertTrue(ticksArrive(ticks), "the program's output stopped reaching the handler after the disconnect")
+            stopFile.createNewFile()
+            assertTrue(program.waitFor(SESSION_END_WAIT_MS), "session still up after the program exited")
+            assertEquals(TICKING_PROGRAM_EXIT_CODE, program.exitCode, "the program's own exit code")
         } finally {
             program.destroyProcess()
+            stopDir.toFile().deleteRecursively()
         }
     }
 
@@ -108,6 +127,33 @@ class TestLuaDebugSessionEnd : BaseDocumentTest() {
         val process = LuaDebugProcess(recordingSession(port), DefaultExecutionResult(console, handler))
         process.createConsole()
         process.sessionInitialized()
+    }
+
+    /** Counts the `tick` lines the program writes to stdout. */
+    private fun countTicks(handler: ProcessHandler): AtomicInteger {
+        val ticks = AtomicInteger()
+        handler.addProcessListener(
+            object : ProcessListener {
+                override fun onTextAvailable(
+                    event: ProcessEvent,
+                    outputType: Key<*>,
+                ) {
+                    if (outputType == ProcessOutputTypes.STDOUT && event.text.contains("tick")) ticks.incrementAndGet()
+                }
+            },
+        )
+        return ticks
+    }
+
+    /** Whether at least two more ticks arrive, so one was written wholly after this call. */
+    private fun ticksArrive(ticks: AtomicInteger): Boolean {
+        val seen = ticks.get()
+        val deadline = System.currentTimeMillis() + SESSION_END_WAIT_MS
+        while (ticks.get() <= seen + 1) {
+            if (System.currentTimeMillis() > deadline) return false
+            Thread.sleep(RETRY_MS)
+        }
+        return true
     }
 
     /** The live session's ending (`session.txt` lines 126-128): `RUN` / `200 OK`, then the debuggee's FIN. */
@@ -196,5 +242,10 @@ class TestLuaDebugSessionEnd : BaseDocumentTest() {
         const val EXIT_AFTER_DISCONNECT_MS: Long = 100
         const val DESTROYED_EXIT_CODE: Int = 137
         const val RETRY_MS: Long = 50
+        const val SETTLE_MS: Long = 1_000
+        const val TICKING_PROGRAM_EXIT_CODE: Int = 3
+
+        /** Prints `tick` every 100 ms until the file named by `$1` exists, then exits with 3. */
+        const val TICKING_PROGRAM = "while [ ! -e \"$1\" ]; do echo tick; sleep 0.1; done; exit 3"
     }
 }

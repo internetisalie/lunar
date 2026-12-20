@@ -46,19 +46,23 @@ and otherwise gives the launched program `EXIT_GRACE_MS` (1 s) to exit:
   handler's own termination ends the session. The user sees the session end with the console's usual *Process
   finished with exit code N*, the program's real exit code.
 - **The program is still running** (it called `mobdebug.done()`, or, as in the live session, the debuggee is a
-  different process from the one launched): the console prints *The debuggee closed its connection. The debug
-  session has ended; the program keeps running and its further output is not shown here.*, and the handler is
-  detached with `ProcessHandler.detachProcess()`. The debug session ends and the program is not killed. The platform's
-  detach notification then prints *Process finished with exit code 0*, which describes the detach, not the program.
+  different process from the one launched): debugging ends but the session does not. The handler stays attached, so
+  the program's output keeps reaching the console, and the console prints *The debuggee closed its connection.
+  Debugging has ended; the program keeps running, and its output continues below. Press Stop to end it.* A paused
+  session is resumed, and breakpoints and stepping are inert because the controller is closed. The session ends when
+  the program exits, with its real exit code, or when the user presses Stop, which destroys the program. Detaching
+  the handler instead would close the program's stdout pipe and kill it at its next print (BUG-169).
 
 Closing the controller cancels the session's coroutine scope, and a debuggee that disconnects while the connection is
 still being set up cancelled the connect coroutine, whose `catch (e: Exception)` logged that cancellation as an IDE
 internal error; the connect coroutine now rethrows `CancellationException`. The callback is the disconnect bridge
-DEBUG-05 design §2.4 specifies for attach sessions (an attach session's `DefaultDebugProcessHandler` detaches the
-same way); re-listening after a disconnect (DEBUG-05-13) is not part of this fix.
+DEBUG-05 design §2.4 specifies for attach sessions: a session with no program, whose handler is a
+`DefaultDebugProcessHandler`, is ended by destroying that handler. Re-listening after a disconnect (DEBUG-05-13) is
+not part of this fix.
 
 Regression tests in `TestLuaDebugSessionEnd` replay the live session's ending (`RUN` / `200 OK`, then the debuggee's
 FIN) against a real `LuaDebugProcess`: `testDebuggeeDisconnectEndsSession` asserts the session ends,
-`testDisconnectDetachesAProgramStillRunning` that a running program is detached and not destroyed, and
+`testDisconnectKeepsAProgramStillRunningAttached` (BUG-169) that a real running program is neither detached nor
+destroyed, keeps delivering output, and ends the session with its own exit code, and
 `testDisconnectLeavesAnExitingProgramAlone` that a program exiting just after the FIN is neither destroyed nor
 detached and keeps its exit code.

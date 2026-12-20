@@ -27,6 +27,7 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.ui.Messages
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.util.coroutines.childScope
+import com.intellij.xdebugger.DefaultDebugProcessHandler
 import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.XSourcePosition
@@ -149,14 +150,21 @@ class LuaDebugProcess(
     }
 
     /**
-     * Runs on the reader's thread. A program that exits as its connection closes ends the session through its own
-     * termination; one that keeps running (`mobdebug.done()`) is detached, so the session ends and the program goes on.
+     * Runs on the reader's thread, after the controller has closed. A program that exits as its connection closes ends
+     * the session through its own termination. A session with no program (a [DefaultDebugProcessHandler]) ends here.
+     * A program that keeps running (`mobdebug.done()`) stays attached: detaching would close its stdout pipe and kill
+     * it at its next write (BUG-169). Only debugging ends: a paused session is resumed, and the session itself ends
+     * when the program exits or on Stop.
      */
     private fun endSessionOnDisconnect() {
         val handler = executionResult.processHandler ?: return
         if (myClosing || handler.waitFor(EXIT_GRACE_MS)) return
-        myExecutionConsole.print(LuaBundle.message("debug.disconnected.detached") + "\n", SYSTEM_OUTPUT)
-        handler.detachProcess()
+        if (handler is DefaultDebugProcessHandler) {
+            handler.destroyProcess()
+            return
+        }
+        myExecutionConsole.print(LuaBundle.message("debug.disconnected.running") + "\n", SYSTEM_OUTPUT)
+        session.sessionResumed()
     }
 
     private fun reportNoDebuggee() {
@@ -196,7 +204,7 @@ class LuaDebugProcess(
     companion object {
         private val log = Logger.getInstance(LuaDebugProcess::class.java)
 
-        /** How long a disconnected debuggee's program has to exit before it is detached instead. */
-        private const val EXIT_GRACE_MS: Long = 1_000
+        /** How long a disconnected debuggee's program has to exit before the session goes on without a debugger. */
+        internal const val EXIT_GRACE_MS: Long = 1_000
     }
 }
