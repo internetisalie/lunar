@@ -1407,11 +1407,12 @@ class LuaTypeGraph {
 
                 // If the field is missing, it's only an error if it's required (non-optional).
                 // BUG-75: a table literal written to a member is not a construction of the member's class;
-                // asked last because it walks the PSI.
+                // BUG-165: nor is a `@class` host's own table. Asked last because they walk the PSI.
                 if (phase == CheckPhase.REPORT &&
                     isRequired &&
                     !LuaTypeAlgebra.isOptional(readType) &&
-                    !LuaMemberAssignmentSites.isWrittenToMember(valueElement)
+                    !LuaMemberAssignmentSites.isWrittenToMember(valueElement) &&
+                    !LuaCatsHosting.isClassHostTable(valueElement)
                 ) {
                     addError(ElementError(valueElement, "Missing required field '$key'", ErrorSeverity.ERROR))
                 }

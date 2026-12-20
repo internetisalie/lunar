@@ -79,6 +79,12 @@ class LuaLinkedPreGateTest : LuaLinkedTestCase() {
         assertNoneContains(main, "is not assignable to Progress")
     }
 
+    /** BUG-165: `a.__index = a` writes the class's own table into a field the linked engine types as the class. */
+    fun testAClassHostTableWrittenToItsOwnFieldIsNotAnInstance() {
+        val file = add("a.lua", "---@class A", "local a = {}", "a.__index = a")
+        assertEquals(emptyList<String>(), findings(file))
+    }
+
     fun testRequiredParamStillCountsCrossFile() {
         val use = optionalCallee("---@param t table")
         val found = messages(use)

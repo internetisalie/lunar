@@ -7,6 +7,11 @@
   the union of that value and `B`, so `return self` in a method declared `---@return B` was reported as
   *`{ ... } | A | B` is not assignable to `B`*. As in LuaLS, such a local is now its class; a table constructor
   initializer (`local M = {}`) still supplies the class's fields.
+- **A `@class` local's own table is not checked as an instance of a class** (BUG-165). The table a `---@class`
+  local is declared with, as in `local a = {}`, is the class itself, but when it reached a field or variable of
+  the class, as in `a.f = a` with `---@field f A`, or `return self` in a method declared `---@return A`, it was
+  reported as *Missing required field 'f'*. As in LuaLS,
+  that table is no longer checked for the class's fields; a table built as an instance of the class still is.
 - **A debug session ends when its debuggee goes away** (BUG-157, BUG-158). When the debuggee closed its
   connection, the session stayed up showing *Connected*, or its last paused frames, and stepping did nothing; it now
   ends. A program that keeps running after closing its connection, as with `mobdebug.done()`, is detached rather

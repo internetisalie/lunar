@@ -771,7 +771,7 @@ class LuaTypesVisitor : LuaRecursiveVisitor() {
         elementNodes[o] = varNodes
 
         val cats = o.catsComment
-        if (cats == null || !hostsClass(cats)) {
+        if (cats == null || !LuaCatsHosting.hostsClass(cats)) {
             graph.flowList(rhsNodes, varNodes)
             cats?.let { comment ->
                 varNodes.forEach { LuaTypeGraphBridge.injectTypeAnnotation(comment, o, it, graph, o) }
@@ -780,10 +780,6 @@ class LuaTypesVisitor : LuaRecursiveVisitor() {
         }
         flowClassHost(o, cats, LocalFlows(exprs, rhsNodes, varNodes))
     }
-
-    /** A `@class` with no `@type`: `injectTypeAnnotation` reads a `@type` first. */
-    private fun hostsClass(cats: LuaCatsComment): Boolean =
-        cats.getTypeTagList().isEmpty() && cats.getClassTagList().isNotEmpty()
 
     /** A local declaration's initializer expressions, their nodes, and its variables, position for position. */
     private class LocalFlows(

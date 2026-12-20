@@ -1,7 +1,6 @@
 # lunar type golden v1
 # source-sha256 1d46b7ed3893d95c7f130e59440fd16597fe8e28545c3a4e70174a1e47568f6d
 [errors]
-ERROR|Missing required field 'name'|(488,490)|LuaTableConstructorImpl
 ERROR|{ ... } | LunarFixtureBuilder is not assignable to LunarFixtureBuilder|(545,624)|LuaFuncDeclImpl
 HYPOTHESIS|LunarFixtureBuilder | { ... } | LunarFixtureBuilder is not assignable to LunarFixtureBuilder|(545,624)|LuaFuncDeclImpl
 HYPOTHESIS|fun(name) | fun(name) is not assignable to fun(name)|(1010,1018)|LuaMethodExprImpl

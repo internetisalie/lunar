@@ -8,7 +8,9 @@ import com.intellij.psi.util.PsiTreeUtil
 import net.internetisalie.lunar.lang.psi.LuaAssignmentStatement
 import net.internetisalie.lunar.lang.psi.LuaBlock
 import net.internetisalie.lunar.lang.psi.LuaCommentOwner
+import net.internetisalie.lunar.lang.psi.LuaExprList
 import net.internetisalie.lunar.lang.psi.LuaLocalVarDecl
+import net.internetisalie.lunar.lang.psi.LuaTableConstructor
 import net.internetisalie.lunar.luacats.lang.psi.LuaCatsComment
 
 /**
@@ -100,6 +102,19 @@ internal object LuaCatsHosting {
      */
     fun assignmentCats(statement: LuaAssignmentStatement): LuaCatsComment? =
         getAllCatsComments(statement).lastOrNull { it.typeTagList.isNotEmpty() || it.classTagList.isNotEmpty() }
+
+    /** A local's comment hosts a `@class` when it has one and no `@type`, which `injectTypeAnnotation` reads first. */
+    fun hostsClass(cats: LuaCatsComment): Boolean = cats.typeTagList.isEmpty() && cats.classTagList.isNotEmpty()
+
+    /**
+     * BUG-165: [element] is the table constructor a `@class` host local is declared with, the class's own table
+     * (BUG-558), not an instance of any class. LuaLS's `missing-fields` skips a class's bound table the same way.
+     */
+    fun isClassHostTable(element: PsiElement): Boolean {
+        if (element !is LuaTableConstructor) return false
+        val decl = (element.parent as? LuaExprList)?.parent as? LuaLocalVarDecl ?: return false
+        return decl.catsComment?.let(::hostsClass) == true
+    }
 
     /** The comments a function owner (a declaration or a function expression) takes its `@param`/`@return`/`@generic` from. */
     fun functionCats(element: PsiElement): List<LuaCatsComment> =

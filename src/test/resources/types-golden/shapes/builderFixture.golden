@@ -1,7 +1,6 @@
 # lunar type golden v1
 # source-sha256 eb5f3e9f09f7c19f19ea365bb58e1301517803083ca3521ec4facd1b23e2dda2
 [errors]
-ERROR|Missing required field 'name'|(46,48)|LuaTableConstructorImpl
 ERROR|{ ... } | LB is not assignable to LB|(85,147)|LuaFuncDeclImpl
 HYPOTHESIS|LB | { ... } | LB is not assignable to LB|(85,147)|LuaFuncDeclImpl
 HYPOTHESIS|fun(name) | fun(name) is not assignable to fun(name)|(174,182)|LuaMethodExprImpl

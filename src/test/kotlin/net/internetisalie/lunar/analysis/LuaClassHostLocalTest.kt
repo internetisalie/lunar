@@ -72,4 +72,15 @@ class LuaClassHostLocalTest : BasePlatformTestCase() {
         assertEquals("number", typeOf(file, "v"))
         assertEquals(emptyList<String>(), messages(file))
     }
+
+    /** BUG-165: the host's table is the class (BUG-558), not an instance, wherever it flows. */
+    fun testTheHostTableWrittenToADeclaredFieldOfItsClassIsNotAnInstance() {
+        val file = configure("---@class A", "---@field f A", "local a = {}", "a.f = a")
+        assertEquals(emptyList<String>(), messages(file))
+    }
+
+    fun testAnInstanceTableOfTheClassStillNeedsItsFields() {
+        val file = configure("---@class A", "---@field f A", "local a = {}", "---@type A", "local o = {}")
+        assertEquals(listOf("Missing required field 'f'"), messages(file))
+    }
 }
